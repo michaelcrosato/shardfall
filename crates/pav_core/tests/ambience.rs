@@ -1,6 +1,6 @@
 //! What is heard all the time: every place its music, and more of it in a fight.
 
-use pav_core::arpg::items::Rarity;
+use pav_core::arpg::combat::Rarity;
 use pav_core::{InputFrame, Sim};
 
 #[test]

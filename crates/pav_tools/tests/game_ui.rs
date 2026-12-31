@@ -153,7 +153,15 @@ fn ui_reads_a_hook_games_hud() {
     let _one = serial();
     let mut s = Session::new("starter", 1).unwrap();
     let r = call(&mut s, "ui", json!({})).unwrap();
-    assert_eq!(texts(&window(&r, "Shards 0/5")["text"]), ["Shards 0/5", "Lives 3"], "{r}");
+    assert!(texts(&r["hud"]).contains(&"Shards 0 / 5".to_string()), "{r}");
+    // Its menu's row is a button: a click takes it.
+    call(&mut s, "play", json!({"bot": true})).unwrap();
+    let r = call(&mut s, "ui", json!({})).unwrap();
+    let menu = r["windows"].as_array().unwrap().iter().flat_map(|w| w["text"].as_array().unwrap());
+    let at = menu.clone().find(|t| t["text"] == "Play again").unwrap_or_else(|| panic!("{r}"))["at"].clone();
+    let at = [at[0].as_f64().unwrap() + 6.0, at[1].as_f64().unwrap() + 6.0];
+    call(&mut s, "ui", json!({"click": at})).unwrap();
+    assert_eq!(call(&mut s, "play", json!({})).unwrap()["outcome"], "playing");
     let mut s = Session::new("empty", 1).unwrap();
     assert!(call(&mut s, "ui", json!({})).unwrap_err().to_string().contains("no game UI"));
 }

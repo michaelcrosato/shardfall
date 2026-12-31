@@ -439,21 +439,9 @@ impl Sim {
         let Some(dest) = self.state.game.as_mut().and_then(|g| g.travel.take()) else { return };
         let Some(place) = Place::from_code(dest) else { return };
         let g = self.state.game.take().unwrap();
-        let tick = self.state.tick;
-        let mut fresh = Sim::empty(self.state.seed);
-        fresh.config = self.config.clone();
-        fresh.state.rng = self.state.rng.clone();
-        // New entity ids and region versions so nothing is mistaken for the old place.
-        fresh.state.entities.next = self.state.entities.next + 1;
+        let mut fresh = self.elsewhere();
         scene::build_place(&mut fresh, place, *g);
-        let bump = (tick + 1) << 20;
-        for c in fresh.state.statics.chunks.values_mut() {
-            std::sync::Arc::make_mut(c).version += bump;
-        }
-        fresh.state.tick = tick;
-        fresh.state.scene = place.scene();
-        self.config = fresh.config.clone();
-        self.restore(fresh.state);
+        self.arrive(fresh, place.scene());
         events.push(SimEvent::Travel { place: dest });
     }
 
@@ -1743,7 +1731,9 @@ impl Game {
         // One stray is a matter of a blow; three begin a fight, eight are one.
         let fight = ((foes - 1.0) / 7.0).clamp(0.0, 1.0);
         let fight = if foes >= 2.0 { 0.25 + 0.75 * fight } else { 0.0 };
+        let moment = self.trial.as_ref().is_some_and(|t| t.seconds <= 30.0);
         let (music, echo, wet) = match self.place {
+            _ if moment => ("trials", 0.45, 0.45),
             Place::Town => ("town", 0.3, 0.35),
             Place::Trials => ("trials", 0.45, 0.45),
             Place::Arena => ("forge", 0.5, 0.5),

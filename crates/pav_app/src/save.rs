@@ -34,11 +34,15 @@ pub struct Best {
 }
 
 /// Text kept under a name: a file beside the executable, or an item of the browser's storage.
-struct Slot(&'static str);
+struct Slot(std::borrow::Cow<'static, str>);
 
-const HERO: Slot = Slot("shardfall_save");
-const BEST: Slot = Slot("shardfall_best");
-const PREFS: Slot = Slot("shardfall_prefs");
+const fn slot(name: &'static str) -> Slot {
+    Slot(std::borrow::Cow::Borrowed(name))
+}
+
+const HERO: Slot = slot("shardfall_save");
+const BEST: Slot = slot("shardfall_best");
+const PREFS: Slot = slot("shardfall_prefs");
 
 impl Slot {
     #[cfg(not(target_arch = "wasm32"))]
@@ -66,12 +70,12 @@ impl Slot {
 
     #[cfg(target_arch = "wasm32")]
     fn read(&self) -> Option<String> {
-        Self::storage()?.get_item(self.0).ok()?
+        Self::storage()?.get_item(&self.0).ok()?
     }
 
     #[cfg(target_arch = "wasm32")]
     fn write(&self, text: &str) -> bool {
-        Self::storage().and_then(|s| s.set_item(self.0, text).ok()).is_some()
+        Self::storage().and_then(|s| s.set_item(&self.0, text).ok()).is_some()
     }
 }
 
@@ -154,8 +158,20 @@ pub fn replace() {
     stored.text = None;
 }
 
-/// Saves the running game's hero, where it is the player's own.
+/// Where a game of `pav_core::games` keeps its own (`Game::keep`): `<key>_save`.
+fn kept(key: &str) -> Slot {
+    Slot(format!("{key}_save").into())
+}
+
+/// Saves the running game's hero, where it is the player's own, or what a `games` game keeps.
 pub fn save_from(sim: &pav_core::Sim) {
+    if let Some((key, Some(v))) = sim.play().map(|g| (g.key(), g.keep())) {
+        static LAST: Mutex<String> = Mutex::new(String::new());
+        let (text, mut last) = (v.to_string(), LAST.lock().unwrap());
+        if *last != text && kept(key).write(&text) {
+            *last = text;
+        }
+    }
     if let Some(g) = sim.state.game.as_ref().filter(|g| g.keeps_hero()) {
         write(&g.hero, &g.roster);
     }
@@ -163,6 +179,11 @@ pub fn save_from(sim: &pav_core::Sim) {
 
 /// Puts what was saved into a freshly built game scene: the player's hero, a run's best.
 pub fn restore_into(sim: &mut pav_core::Sim) -> Option<u32> {
+    if let Some(g) = &mut sim.state.play
+        && let Some(v) = kept(g.key()).read().and_then(|t| serde_json::from_str(&t).ok())
+    {
+        g.restore(&v);
+    }
     let g = sim.state.game.as_mut()?;
     if let Some(run) = &mut g.run {
         run.best = best().run;

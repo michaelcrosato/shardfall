@@ -235,6 +235,14 @@ pub struct App {
     plaza_saved: Option<(Option<(String, u32)>, u32)>,
     /// The player has had control (said to 52in1 once).
     played: bool,
+    /// A `games` game's own menu is open; the row taken from it, for the game's next tick; it
+    /// has a pause of its own, which was asked for.
+    game_menu: bool,
+    kept_at: Instant,
+    game_choice: Option<(u8, i8)>,
+    game_pause: Option<bool>,
+    /// The mouse is to be held for a game's view.
+    mouse_wanted: bool,
     /// The plaza's Language window.
     language_open: bool,
     /// A round on the AI Hub (the page was opened for a session): no splash or menus.
@@ -250,10 +258,13 @@ pub struct App {
 impl App {
     fn new(mut settings: Settings) -> Self {
         let in_round = crate::hub::active();
+        let mut round_game = None;
         if in_round {
             // A session opens straight into the round: the round's world replaces this one
             // once the hub has said who plays.
             settings.splash = false;
+            let key = settings.scene.split('/').next().unwrap_or_default();
+            round_game = pav_core::games::find(key).map(|_| settings.scene.clone());
             settings.scene = "empty".into();
         }
         let scene_name = settings.scene.clone();
@@ -346,8 +357,13 @@ impl App {
             opened: false,
             plaza_saved: None,
             played: false,
+            game_menu: false,
+            kept_at: Instant::now(),
+            game_choice: None,
+            game_pause: None,
+            mouse_wanted: false,
             language_open: false,
-            round: in_round.then(crate::round::Round::new),
+            round: in_round.then(|| crate::round::Round::new(round_game)),
             round_at: None,
             round_input: true,
             hub_settings: crate::hub::settings(),
@@ -633,7 +649,8 @@ impl App {
                 || self.look_ui.open
                 || self.guide.station
                 || self.guide.field
-                || self.language_open)
+                || self.language_open
+                || self.game_menu)
     }
 
     /// Gamepad in menus: D-pad down opens the hero's panels (L1 / R1 turn them), Circle goes
@@ -705,7 +722,7 @@ impl App {
             && was != self.padnav.focused()
             && (!input.taps.is_empty() || input.stick.length() > 0.5)
         {
-            self.blip("ui.move");
+            self.blip("tick.move");
         }
         self.pad_events.extend(events);
         // Menus have the pad: nothing reaches the game.
@@ -719,7 +736,7 @@ impl App {
 
     /// Circle or Esc: back a page in the pause menu, or close what is open.
     fn back(&mut self) {
-        self.blip("ui.back");
+        self.blip("tick.back");
         let ui = &mut self.game_ui;
         if self.menu_open && self.menu_page != crate::menu::Page::Main {
             self.menu_page = crate::menu::Page::Main;
@@ -737,6 +754,21 @@ impl App {
         } else {
             self.set_menu(false);
         }
+    }
+
+    /// Holds and hides the mouse for a game that turns its view by it, or lets it go. (A browser
+    /// only does it on a click, so a click asks again.)
+    fn grab(window: &winit::window::Window, hold: bool) {
+        use winit::window::CursorGrabMode as Mode;
+        let done = if hold {
+            window.set_cursor_grab(Mode::Locked).or_else(|_| window.set_cursor_grab(Mode::Confined))
+        } else {
+            window.set_cursor_grab(Mode::None)
+        };
+        if let Err(e) = done {
+            log::debug!("mouse: {e}");
+        }
+        window.set_cursor_visible(!hold);
     }
 
     /// A menu's own sound.
@@ -894,6 +926,11 @@ impl App {
         let Some(host) = &self.host else { return };
         if open && self.round.is_some() {
             // In a round the hub runs the session: no pause, title screen or quitting.
+            return;
+        }
+        if open && let Some(asked) = &mut self.game_pause {
+            // The game has a pause of its own.
+            *asked = true;
             return;
         }
         if open && !self.menu_open {
@@ -1211,6 +1248,20 @@ impl App {
             || prev.live_edit_ticket != curr.live_edit_ticket;
         let game_input = game_input && !studio_active;
         let game_input = game_input && round_input;
+        // A `games` game's own menu, pause and mouse (`pav_core::games::screen`).
+        let own = curr.hud.screen.as_deref().filter(|_| !studio_active);
+        let (menu, pause, look) = own.map_or((false, false, false), |s| (s.menu.is_some(), s.own_menu, s.mouse_look));
+        self.game_menu = menu && !self.menu_open;
+        if pause != self.game_pause.is_some() {
+            self.game_pause = pause.then_some(false);
+        }
+        let mouse_look = look && !menu && !self.menu_open && !covered;
+        if mouse_look != self.mouse_wanted {
+            self.mouse_wanted = mouse_look;
+            if let Some(g) = &self.gfx {
+                Self::grab(&g.window, mouse_look);
+            }
+        }
         if studio_mode != self.studio_mode {
             let keep_object_redo = studio_mode == StudioMode::World && self.asset_ui.open && self.asset_ui.creation_removed();
             let keep_creature_redo =
@@ -1504,11 +1555,22 @@ impl App {
                 }
                 i.pressed |= pressed;
                 i.aim = aim;
+                let pad = &self.input.pad;
+                i.raw.left = axis;
+                i.raw.right = pad.right;
+                i.raw.triggers = Vec2::new(pad.l2, pad.r2);
+                i.raw.look += self.input.look(mouse_look, dt);
+                let at = self.input.cursor / size.max(Vec2::ONE) * 2.0 - 1.0;
+                i.raw.pointer = Vec2::new(at.x, -at.y);
+                i.raw.menu |= self.game_pause.as_mut().is_some_and(std::mem::take);
                 if let Some(t) = self.latency.pending.take() {
                     host.shared.input_stamp.lock().unwrap().get_or_insert(t);
                 }
             } else {
                 *i = InputFrame::default();
+            }
+            if let Some((choice, turn)) = self.game_choice.take() {
+                (i.raw.choice, i.raw.turn) = (choice, turn);
             }
         }
 
@@ -1547,6 +1609,8 @@ impl App {
             _ => focus,
         };
         self.rig.update(focus, dt);
+        let own = |f: &pav_core::RenderFrame| f.hud.screen.as_ref().and_then(|s| s.camera);
+        self.rig.own = own(&curr).filter(|_| !studio_active).map(|c| own(&prev).map_or(c, |p| p.toward(&c, alpha)));
         self.builder.now = self.started.elapsed().as_secs_f64();
         let events: Vec<_> = std::mem::take(&mut *host.shared.events.lock().unwrap());
         let events = if studio_active { Vec::new() } else { events };
@@ -1557,6 +1621,11 @@ impl App {
             }
             Some(_) => {}
             None => self.keeper = Default::default(),
+        }
+        // (What a `games` game keeps is compared, and written when it is another.)
+        if curr.game.is_none() && self.kept_at.elapsed().as_secs_f32() > 1.0 {
+            self.kept_at = Instant::now();
+            host.exec(|sim| crate::save::save_from(sim));
         }
         if let Some(a) = &self.audio {
             let (_, right) = self.rig.ground_axes();
@@ -1807,6 +1876,7 @@ impl App {
         let guide = &mut self.guide;
         let mut guide_out = Vec::new();
         let mut game_cmds = Vec::new();
+        let mut game_choice = None;
         // The plaza: its names, welcome and the card of the station the player is at; the rift
         // offers the saved hero, and the trials' hourglass knows the best run (read once a visit).
         if curr.hud.plaza.is_none() {
@@ -1892,6 +1962,11 @@ impl App {
             }
             crate::hud::course_hud(&ctx, &hud_ctx);
             pav_ui::game_lines(&ctx, hud_ctx.hud);
+            if let Some(s) = hud_ctx.hud.screen.as_ref().filter(|_| !menu_open) {
+                let ppp = ctx.pixels_per_point();
+                let proj = pav_ui::arpg_ui::Projector { vp: view_proj, size: egui::vec2(w as f32, h as f32) / ppp };
+                game_choice = pav_ui::screen::draw(&ctx, s, &proj).or(game_choice);
+            }
             if let Some(d) = hud_ctx.hud.drive.as_ref().filter(|_| !menu_open) {
                 pav_ui::drive::gear(&ctx, d, touch_ui);
             }
@@ -1994,6 +2069,7 @@ impl App {
             }
         });
         self.menu_page = menu_page;
+        self.game_choice = self.game_choice.take().or(game_choice);
         if prefs != self.prefs {
             self.prefs = prefs;
             crate::save::save_prefs(&self.prefs);
@@ -2051,7 +2127,7 @@ impl App {
         if out.platform_output.events.iter().any(clicked)
             && let Some(a) = &self.audio
         {
-            a.play("ui.take", Default::default());
+            a.play("tick.take", Default::default());
         }
         state.platform_output(&gfx.window, out.platform_output);
         let ppp = out.pixels_per_point;
@@ -2761,6 +2837,9 @@ impl ApplicationHandler for App {
                 if state == ElementState::Pressed && button == MouseButton::Left && !consumed {
                     self.latency.press();
                 }
+                if let Some(g) = self.gfx.as_ref().filter(|_| self.mouse_wanted && state == ElementState::Pressed) {
+                    Self::grab(&g.window, true);
+                }
                 // In the game the right button is a skill; the middle button turns the camera.
                 let turn = if self.input.game && self.studio_mode == StudioMode::World {
                     MouseButton::Middle
@@ -2790,6 +2869,12 @@ impl ApplicationHandler for App {
                 self.input.cursor = p;
             }
             _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _el: &ActiveEventLoop, _id: winit::event::DeviceId, event: winit::event::DeviceEvent) {
+        if let winit::event::DeviceEvent::MouseMotion { delta } = event {
+            self.input.motion += Vec2::new(delta.0 as f32, delta.1 as f32);
         }
     }
 
@@ -2915,6 +3000,15 @@ fn round_frame(
             sim.config = cfg;
         });
         *scene_name = "level/1".into();
+        round.built();
+    }
+    if let Some((scene, seed)) = out.build_game {
+        let name = scene.clone();
+        host.exec(move |sim| match pav_core::Sim::new(&scene, seed) {
+            Ok(fresh) => *sim = fresh,
+            Err(e) => log::error!("{e:#}"),
+        });
+        *scene_name = name;
         round.built();
     }
     if let Some((id, seed)) = out.build_trial {

@@ -19,7 +19,10 @@ use crate::frame::SimEvent;
 use crate::input::InputFrame;
 use crate::sim::Sim;
 
+pub mod screen;
 pub mod starter;
+
+pub use screen::Screen;
 
 /// Every game the engine knows. `load scene=<key>` (or `<key>/<rest>`) builds it.
 pub static GAMES: &[Entry] =
@@ -80,6 +83,27 @@ pub trait Game: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
         Vec::new()
     }
 
+    /// What it shows and takes over besides: its own HUD, menus, camera and mouse
+    /// (`screen::Screen`).
+    fn screen(&self, _sim: &Sim) -> Screen {
+        Screen::default()
+    }
+
+    /// What to keep for the player's next visit (the best score, how far they came). The app
+    /// stores it a moment after it changes, on 52in1 on every device of theirs, and gives it to
+    /// `restore` when the game starts. Ids and numbers, with room for what a newer build adds.
+    fn keep(&self) -> Option<serde_json::Value> {
+        None
+    }
+
+    fn restore(&mut self, _kept: &serde_json::Value) {}
+
+    /// How well it goes, higher is better, and in a few words ("41 shards"): what players of a
+    /// round on 52in1 are ranked by, side by side or against each other's ghosts.
+    fn score(&self, _sim: &Sim) -> Option<(f64, String)> {
+        None
+    }
+
     /// The game's state for tools and tests (`play`), as JSON.
     fn status(&self, _sim: &Sim) -> serde_json::Value {
         serde_json::Value::Null
@@ -90,8 +114,9 @@ pub trait Game: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
     }
 
     /// The input a good player would give this tick. `play bot=true` and the tests drive the
-    /// player with it; teach it every new rule, and keep a test that it wins.
-    fn bot(&self, _sim: &Sim) -> InputFrame {
+    /// player with it; teach it every new rule, and keep a test that it wins. (What it works out
+    /// and keeps for itself belongs in a `#[serde(skip)]` field.)
+    fn bot(&mut self, _sim: &Sim) -> InputFrame {
         InputFrame::default()
     }
 }
@@ -173,8 +198,17 @@ impl GameBox {
         self.0.outcome()
     }
 
-    pub fn bot(&self, sim: &Sim) -> InputFrame {
-        self.0.bot(sim)
+    pub fn screen(&self, sim: &Sim) -> Screen {
+        self.0.screen(sim)
+    }
+    pub fn keep(&self) -> Option<serde_json::Value> {
+        self.0.keep()
+    }
+    pub fn restore(&mut self, kept: &serde_json::Value) {
+        self.0.restore(kept)
+    }
+    pub fn score(&self, sim: &Sim) -> Option<(f64, String)> {
+        self.0.score(sim)
     }
 }
 
@@ -219,7 +253,11 @@ trait DynGame: Send + Sync {
     fn prompts(&self, sim: &Sim) -> Vec<(&'static str, String)>;
     fn status(&self, sim: &Sim) -> serde_json::Value;
     fn outcome(&self) -> Outcome;
-    fn bot(&self, sim: &Sim) -> InputFrame;
+    fn bot(&mut self, sim: &Sim) -> InputFrame;
+    fn screen(&self, sim: &Sim) -> Screen;
+    fn keep(&self) -> Option<serde_json::Value>;
+    fn restore(&mut self, kept: &serde_json::Value);
+    fn score(&self, sim: &Sim) -> Option<(f64, String)>;
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
@@ -252,8 +290,20 @@ impl<G: Game> DynGame for G {
     fn outcome(&self) -> Outcome {
         Game::outcome(self)
     }
-    fn bot(&self, sim: &Sim) -> InputFrame {
+    fn bot(&mut self, sim: &Sim) -> InputFrame {
         Game::bot(self, sim)
+    }
+    fn screen(&self, sim: &Sim) -> Screen {
+        Game::screen(self, sim)
+    }
+    fn keep(&self) -> Option<serde_json::Value> {
+        Game::keep(self)
+    }
+    fn restore(&mut self, kept: &serde_json::Value) {
+        Game::restore(self, kept)
+    }
+    fn score(&self, sim: &Sim) -> Option<(f64, String)> {
+        Game::score(self, sim)
     }
     fn as_any(&self) -> &dyn Any {
         self
@@ -275,8 +325,11 @@ impl Sim {
     }
 
     /// The running game's bot input (none without a game).
-    pub fn bot_input(&self) -> InputFrame {
-        self.play().map(|g| g.bot(self)).unwrap_or_default()
+    pub fn bot_input(&mut self) -> InputFrame {
+        let Some(mut g) = self.state.play.take() else { return InputFrame::default() };
+        let input = g.0.bot(self);
+        self.state.play = Some(g);
+        input
     }
 
     pub(crate) fn play_pre(&mut self, input: &InputFrame, dt: f32, events: &mut Vec<SimEvent>) -> BTreeMap<EntityId, InputFrame> {
@@ -298,6 +351,37 @@ impl Sim {
 
     pub(crate) fn play_prompts(&self) -> Vec<(String, String)> {
         self.play().map(|g| g.prompts(self).into_iter().map(|(a, w)| (a.to_string(), w)).collect()).unwrap_or_default()
+    }
+
+    /// Asks for the running game to be built anew at the end of this tick: from its start
+    /// (None), or as the scene `<key>/<rest>`, its next level. What it keeps (`Game::keep`) goes
+    /// with it. For a game's `pre` and `post`.
+    pub fn play_scene(&mut self, rest: Option<&str>) {
+        self.state.play_next = Some(rest.unwrap_or_default().to_string());
+    }
+
+    pub(crate) fn play_travel(&mut self, events: &mut Vec<SimEvent>) {
+        let Some(rest) = self.state.play_next.take() else { return };
+        let Some((key, kept)) = self.play().map(|g| (g.key(), g.keep())) else { return };
+        let scene = if rest.is_empty() { key.to_string() } else { format!("{key}/{rest}") };
+        let mut fresh = self.elsewhere();
+        if let Err(e) = crate::scenes::build(&mut fresh, &scene) {
+            log::error!("{scene}: {e:#}");
+            self.say(format!("{scene}: {e:#}"));
+            return;
+        }
+        if let (Some(g), Some(kept)) = (&mut fresh.state.play, kept) {
+            g.restore(&kept);
+        }
+        self.arrive(fresh, scene);
+        events.push(SimEvent::Travel { place: u32::MAX });
+    }
+
+    /// The running game's own screen and score, for the frame.
+    pub(crate) fn play_screen(&self) -> (Option<std::sync::Arc<Screen>>, Option<(f64, String)>) {
+        let Some(g) = self.play() else { return (None, None) };
+        let s = g.screen(self);
+        ((s != Screen::default()).then(|| s.into()), g.score(self))
     }
 
     /// Plays the running game with its bot until it is won or lost, or `ticks` pass.

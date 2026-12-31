@@ -178,10 +178,10 @@ fn main() -> Result<()> {
             let scene = args.get("scene").and_then(|v| v.as_str()).unwrap_or("playground").to_string();
             let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(1);
             let mut session = Session::new(&scene, seed)?;
-            if name != "step" && name != "bench" {
-                if let Some(t) = args.get("ticks").and_then(|v| v.as_u64()) {
-                    session.step(t);
-                }
+            // (`ticks` is the tool's own where it takes one: `play`, `input`, `bench`...)
+            let own = tools::TOOLS.iter().any(|t| t.name == name && t.args.iter().any(|a| a.name == "ticks"));
+            if let Some(t) = args.get("ticks").and_then(|v| v.as_u64()).filter(|_| !own) {
+                session.step(t);
             }
             let output = tools::call(&mut session, name, &args)
                 .and_then(|output| pav_tools::creature_tools::finish_one_shot(&mut session, output));

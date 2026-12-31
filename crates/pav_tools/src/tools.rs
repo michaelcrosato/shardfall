@@ -126,8 +126,13 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "camera",
-        help: "Apply a camera preset (no args lists them).",
-        args: &[arg("preset", "string", "preset name")],
+        help: "Apply a camera preset (no args lists them), or look from a point of your own (eye= at=) until the next preset.",
+        args: &[
+            arg("preset", "string", "preset name"),
+            arg("eye", "array", "[x, y, z] where from"),
+            arg("at", "array", "[x, y, z] looked at (default: the player)"),
+            arg("fov", "number", "degrees (default 60)"),
+        ],
         run: t_camera,
     },
     Tool {
@@ -164,12 +169,16 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "input",
-        help: "Drive the player: hold a move direction/buttons for N ticks (press = only on the first tick).",
+        help: "Drive the player: hold a move direction/buttons for N ticks (press, look and menu: the first tick only).",
         args: &[
             arg("move", "array", "[x, z] world direction, e.g. [1, 0] = east, [0, -1] = north"),
             arg("hold", "string", "held buttons, comma separated: jump,crouch,crawl,use,focus,interact,sprint,primary"),
             arg("press", "string", "buttons pressed on the first tick"),
             arg("aim", "array", "[x, y, z] aim point (bomb throws)"),
+            arg("look", "array", "[x, y] turn a game's view (radians)"),
+            arg("sticks", "array", "[lx, ly, rx, ry] as pushed (games)"),
+            arg("triggers", "array", "[l2, r2] 0..1 (games)"),
+            arg("menu", "boolean", "Esc / Options, for a game's own pause"),
             arg("ticks", "integer", "ticks to run (default 1)"),
         ],
         run: t_input,
@@ -377,6 +386,7 @@ pub static TOOLS: &[Tool] = &[
             arg("bot", "boolean", "its bot plays until won or lost"),
             arg("ticks", "integer", "bot run cap (3600)"),
             arg("seeds", "integer", "bot runs on seeds 1..N"),
+            arg("choose", "integer", "take this row of its menu"),
         ],
         run: crate::play_tools::t_play,
     },
@@ -1299,6 +1309,23 @@ fn t_set(s: &mut Session, a: &Args) -> Result<Output> {
 
 fn t_camera(s: &mut Session, a: &Args) -> Result<Output> {
     let presets = pav_view::CameraParams::PRESETS;
+    let point = |key: &str| -> Result<Option<glam::Vec3>> {
+        match vec_arg(a, key)? {
+            None => Ok(None),
+            Some(v) if v.len() == 3 => Ok(Some(glam::Vec3::new(v[0], v[1], v[2]))),
+            Some(_) => bail!("{key} is a point [x, y, z]"),
+        }
+    };
+    if let Some(eye) = point("eye")? {
+        let at = point("at")?.unwrap_or(s.sim.state.focus);
+        let c =
+            pav_core::games::screen::Camera { fov: get_f32(a, "fov", 60.0)?, ..pav_core::games::screen::Camera::new(eye, at) };
+        s.free_camera = Some(c);
+        s.sync_camera();
+        return Ok(Output::Json(json!({ "eye": eye.to_array(), "at": at.to_array(), "fov": c.fov })));
+    }
+    s.free_camera = None;
+    s.sync_camera();
     match get_str(a, "preset") {
         None => Ok(Output::Json(json!(presets.iter().map(|p| p.0).collect::<Vec<_>>()))),
         Some(name) => {
@@ -1492,17 +1519,35 @@ fn t_input(s: &mut Session, a: &Args) -> Result<Output> {
     let press = buttons_arg(a, "press")?;
     let aim = vec_arg(a, "aim")?.filter(|v| v.len() == 3).map(|v| glam::Vec3::new(v[0], v[1], v[2]));
     let n = get_u64(a, "ticks", 1)?.max(1);
-    for i in 0..n {
-        let f = pav_core::InputFrame {
-            move_dir: dir.clamp_length_max(1.0),
-            vertical: 0.0,
-            aim,
-            held: held | if i == 0 { press } else { 0 },
-            pressed: if i == 0 { press } else { 0 },
-            cmd: None,
-        };
+    let list = |key: &str, len: usize| -> Result<Vec<f32>> {
+        let v = vec_arg(a, key)?.unwrap_or_else(|| vec![0.0; len]);
+        if v.len() != len {
+            bail!("{key} takes {len} numbers");
+        }
+        Ok(v)
+    };
+    let (look, sticks, triggers) = (list("look", 2)?, list("sticks", 4)?, list("triggers", 2)?);
+    let raw = pav_core::input::Raw {
+        left: if a.contains_key("sticks") { glam::Vec2::new(sticks[0], sticks[1]) } else { glam::Vec2::new(dir.x, -dir.y) },
+        right: glam::Vec2::new(sticks[2], sticks[3]),
+        triggers: glam::Vec2::new(triggers[0], triggers[1]),
+        look: glam::Vec2::new(look[0], look[1]),
+        menu: get_bool(a, "menu", false)?,
+        ..Default::default()
+    };
+    let mut f = pav_core::InputFrame {
+        move_dir: dir.clamp_length_max(1.0),
+        aim,
+        held: held | press,
+        pressed: press,
+        raw,
+        ..Default::default()
+    };
+    for _ in 0..n {
         s.sim.step(&f);
         s.sync_camera();
+        f.held = held;
+        f.spend();
     }
     s.keep_events();
     Ok(Output::Json(player_json(s)))

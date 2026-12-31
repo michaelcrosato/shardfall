@@ -138,7 +138,7 @@ impl AudioOut {
         }
     }
 
-    /// Plays a sound of the bank (a menu's `ui.move`).
+    /// Plays a sound of the bank (a menu's `tick.move`).
     pub fn play(&self, name: &str, p: Play) {
         let _ = self.tx.send(Cmd::Play(name.into(), p));
     }

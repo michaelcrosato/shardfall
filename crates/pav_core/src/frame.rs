@@ -291,6 +291,12 @@ pub struct HudFrame {
     /// A `games` game's prompts (`Game::prompts`): an action (`pav_ui::controls`) and what it
     /// does; the window draws the device's own glyphs for each.
     pub prompts: Vec<(String, String)>,
+    /// A `games` game's own HUD, menu, camera and mouse (`Game::screen`), and how well it goes
+    /// (`Game::score`).
+    pub screen: Option<std::sync::Arc<crate::games::Screen>>,
+    pub score: Option<(f64, String)>,
+    /// That game is won or lost.
+    pub over: bool,
     /// The pavilion's plaza (`crate::plaza`), while the player is on it.
     pub plaza: Option<PlazaHud>,
     /// The car the player drives (`crate::vehicle`): its gear for the HUD.

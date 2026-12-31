@@ -18,12 +18,39 @@ fn the_starter_bot_wins_on_ten_seeds() {
 #[test]
 fn standing_still_gets_caught() {
     let mut sim = Sim::new("starter", 1).unwrap();
-    assert_eq!(sim.frame().hud.lines, ["Shards 0/5", "Lives 3"]);
+    let says = |sim: &mut Sim| sim.frame().hud.screen.unwrap().read();
+    assert_eq!(says(&mut sim), ["Shards 0 / 5", "0.0 s"]);
     for _ in 0..60 * 60 {
         sim.step(&InputFrame::default());
     }
     assert_eq!(sim.outcome(), Outcome::Lost);
-    assert_eq!(sim.frame().hud.lines, ["Shards 0/5", "Lives 0", "Game over"]);
+    let end = says(&mut sim);
+    assert_eq!(end[2..], ["menu: Caught!", "1. Try again"]);
+}
+
+#[test]
+fn the_menu_plays_again_and_the_best_time_is_kept() {
+    let mut sim = Sim::new("starter", 2).unwrap();
+    sim.state.play.as_mut().unwrap().restore(&serde_json::json!({ "best": 999.0 }));
+    assert_eq!(sim.run_bot(60 * 60).0, Outcome::Won);
+    let kept = sim.play().unwrap().keep().unwrap();
+    assert!(kept["best"].as_f64().unwrap() < 999.0, "{kept}");
+    let tick = sim.state.tick;
+    let mut again = InputFrame::default();
+    again.raw.choice = 1;
+    sim.step(&again);
+    assert_eq!(sim.outcome(), Outcome::Playing);
+    assert_eq!(sim.state.tick, tick + 1, "time goes on, so rewind and replays do too");
+    assert_eq!(sim.play().unwrap().keep().unwrap(), kept, "and what it keeps");
+    // The replay plays both games to the same end.
+    (0..200).for_each(|_| {
+        let f = sim.bot_input();
+        sim.step(&f)
+    });
+    let mut copy = Sim::new("starter", 2).unwrap();
+    copy.state.play.as_mut().unwrap().restore(&serde_json::json!({ "best": 999.0 }));
+    sim.recording.iter().for_each(|f| copy.step(f));
+    assert_eq!(copy.state_hash(), sim.state_hash());
 }
 
 #[test]

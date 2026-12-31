@@ -55,6 +55,8 @@ pub struct RoundOut {
     pub build_shared: Option<u64>,
     /// Build this trial from the seed.
     pub build_trial: Option<(String, u64)>,
+    /// Build this scene of a `pav_core::games` game from the seed.
+    pub build_game: Option<(String, u64)>,
     /// Hold the world still.
     pub hold: bool,
     /// Let the player steer.
@@ -76,6 +78,9 @@ pub struct Round {
     pub ghosts: BTreeMap<u32, Ghost>,
     /// This player's depth and kills.
     pub standing: (u32, u64),
+    /// The page's own game (a scene of `pav_core::games`), when it isn't Shardfall; and its score.
+    game: Option<String>,
+    score: Option<(f64, String)>,
     /// Milliseconds on the hub's clock (negative in the countdown).
     pub hub_time: f64,
     /// A shared world (`crate::coop`).
@@ -92,7 +97,8 @@ pub struct Round {
 }
 
 impl Round {
-    pub fn new() -> Self {
+    /// `game`: the scene the page opens on, when that is a game of `pav_core::games`.
+    pub fn new(game: Option<String>) -> Self {
         Self {
             info: None,
             phase: Phase::Joining,
@@ -105,6 +111,8 @@ impl Round {
             look_sent: false,
             ghosts: BTreeMap::new(),
             standing: (1, 0),
+            game,
+            score: None,
             hub_time: f64::NEG_INFINITY,
             coop: None,
             finish_due: false,
@@ -143,7 +151,9 @@ impl Round {
             if let Some(info) = hub::info() {
                 log::info!("round {}: {} players, mode {}, seed {}", info.round, info.players.len(), info.mode, info.seed);
                 let seat = info.players.iter().position(|p| p.id == info.me).unwrap_or(0);
-                if info.shared() {
+                if let Some(game) = &self.game {
+                    out.build_game = Some((game.clone(), info.seed));
+                } else if info.shared() {
                     self.coop = Some(crate::coop::Coop::new(&info));
                     out.build_shared = Some(info.seed);
                 } else if info.moments() {
@@ -172,6 +182,13 @@ impl Round {
                 self.hero_down = g.hero.as_ref().is_none_or(|h| h.dead);
             }
         }
+        if self.game.is_some() && frame.hud.score.is_some() {
+            self.score.clone_from(&frame.hud.score);
+            // (Its own end, a win or a loss, is the round's result.)
+            if frame.hud.over && self.phase == Phase::Playing {
+                self.report();
+            }
+        }
         for e in hub::events() {
             self.event(e);
         }
@@ -186,7 +203,11 @@ impl Round {
             self.last_progress = self.clock;
             let (depth, kills) = self.standing;
             let label = pav_core::lines::logical("session.progress", &[("depth", depth.into()), ("kills", kills.into())]);
-            hub::progress(pav_core::arpg::round::score(depth, kills), &label);
+            let (score, label) = match (&self.game, &self.score) {
+                (Some(_), s) => s.clone().unwrap_or_default(),
+                _ => (pav_core::arpg::round::score(depth, kills), label),
+            };
+            hub::progress(score, &label);
         }
         if info.ghost() && live {
             self.send_ghost(frame, dt);
@@ -275,6 +296,10 @@ impl Round {
             let mut r = self.trial_result();
             r["time"] = hub::time().max(0.0).round().into();
             hub::result(&r);
+            return;
+        }
+        if self.game.is_some() {
+            hub::result(&serde_json::json!({ "score": self.score.as_ref().map_or(0.0, |s| s.0) }));
             return;
         }
         let (depth, kills) = self.standing;

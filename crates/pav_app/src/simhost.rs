@@ -311,7 +311,7 @@ impl Clock {
             } else {
                 let mut i = sh.input.lock().unwrap();
                 let mut frame = *i;
-                i.pressed = 0;
+                i.spend();
                 frame.cmd = sh.cmds.lock().unwrap().pop_front();
                 frame
             };

@@ -64,9 +64,48 @@ pub struct InputFrame {
     /// A menu action this tick (Shardfall: equip, sell, travel...), queued one per tick.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmd: Option<crate::arpg::GameCmd>,
+    /// The devices as they are, for a game that wants more than a walker's input.
+    #[serde(default, skip_serializing_if = "Raw::idle")]
+    pub raw: Raw,
+}
+
+/// The devices as they are: the same on a pad, keys and mouse, or a touch screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Raw {
+    /// The left stick or the move keys as pushed: x right, y up (`move_dir` is the same turned
+    /// by the camera).
+    pub left: Vec2,
+    pub right: Vec2,
+    /// L2 and R2 (0..1).
+    pub triggers: Vec2,
+    /// How far the view was turned since the last tick (radians, x right, y up): the mouse, in
+    /// a game whose screen has `mouse_look`, or the right stick.
+    pub look: Vec2,
+    /// The pointer on the screen: -1..1, x right, y up.
+    pub pointer: Vec2,
+    /// Esc or Options was pressed, in a game whose screen has `own_menu`.
+    pub menu: bool,
+    /// The row of the game's own menu that was taken (1 the first; 0 none), and which way a row
+    /// with a value was turned (-1 or 1; 0 taken).
+    pub choice: u8,
+    pub turn: i8,
+}
+
+impl Raw {
+    pub fn idle(&self) -> bool {
+        *self == Raw::default()
+    }
 }
 
 impl InputFrame {
+    /// Forgets what happens once: a tick has had it.
+    pub fn spend(&mut self) {
+        self.pressed = 0;
+        self.cmd = None;
+        self.raw.look = Vec2::ZERO;
+        (self.raw.menu, self.raw.choice, self.raw.turn) = (false, 0, 0);
+    }
     pub fn down(&self, b: u32) -> bool {
         self.held & b != 0
     }

@@ -52,6 +52,8 @@ impl Gpu {
 pub struct Session {
     pub sim: Sim,
     pub camera: CameraRig,
+    /// Where captures are taken from, when not from the game's camera (`camera eye=`).
+    pub free_camera: Option<pav_core::games::screen::Camera>,
     pub view: ViewSettings,
     pub input: InputFrame,
     pub gpu: Option<Gpu>,
@@ -119,6 +121,7 @@ impl Session {
         let mut s = Self {
             sim,
             camera,
+            free_camera: None,
             view: ViewSettings::default(),
             input: InputFrame::default(),
             gpu: None,
@@ -147,6 +150,7 @@ impl Session {
         Self {
             sim,
             camera,
+            free_camera: None,
             view,
             input: InputFrame::default(),
             gpu,
@@ -199,7 +203,7 @@ impl Session {
     pub fn step(&mut self, ticks: u64) {
         for _ in 0..ticks {
             self.sim.step(&self.input);
-            self.input.pressed = 0;
+            self.input.spend();
         }
         self.keep_events();
         self.sync_camera();
@@ -248,6 +252,7 @@ impl Session {
     /// Applies a room's camera defaults when the player enters/leaves it, and level camera
     /// cues, the way the game does (without blending). Called after every step.
     pub fn sync_camera(&mut self) {
+        self.camera.own = self.free_camera.or_else(|| self.sim.play().and_then(|g| g.screen(&self.sim).camera));
         use pav_core::params::{ParamValue, apply_map};
         if self.live || self.sim.studio_active() {
             return;
@@ -525,5 +530,6 @@ impl Session {
 
 /// A game's UI is on screen: Shardfall's, or a `pav_core::games` game's HUD lines.
 pub fn has_ui(frame: &RenderFrame) -> bool {
-    frame.game.is_some() || !frame.hud.lines.is_empty() || frame.hud.plaza.is_some() || frame.hud.drive.is_some()
+    let hud = &frame.hud;
+    frame.game.is_some() || !hud.lines.is_empty() || hud.screen.is_some() || hud.plaza.is_some() || hud.drive.is_some()
 }

@@ -83,7 +83,7 @@ fn banner(p: &egui::Painter, at: Pos2, line: &str, size: f32, color: Color32) {
 }
 
 const BRASS: Color32 = Color32::from_rgb(168, 134, 82);
-const GOLD: Color32 = Color32::from_rgb(255, 214, 140);
+pub(crate) const GOLD: Color32 = Color32::from_rgb(255, 214, 140);
 const INK: Color32 = Color32::from_rgb(240, 232, 214);
 
 /// A liquid orb: dark glass in a brass rim, filled from the bottom, lighter toward the top.

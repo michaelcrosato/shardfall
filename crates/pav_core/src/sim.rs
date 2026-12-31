@@ -133,6 +133,9 @@ pub struct SimState {
     /// A game from `crate::games` (the starter, or one an agent added), when this scene is one.
     #[serde(default)]
     pub play: Option<crate::games::GameBox>,
+    /// The scene that game asked for (`Sim::play_scene`): built at the end of the tick.
+    #[serde(default)]
+    pub play_next: Option<String>,
     /// The animation stage freezes this world and publishes its own render frame.
     #[serde(default)]
     pub animation_preview: Option<crate::animation_preview::PreviewState>,
@@ -210,6 +213,7 @@ impl Sim {
                 crumbles: Vec::new(),
                 game: None,
                 play: None,
+                play_next: None,
                 animation_preview: None,
                 studio_mode: Some(crate::prop_preview::StudioMode::World),
                 prop_preview: None,
@@ -243,6 +247,29 @@ impl Sim {
         fresh.config = self.config.clone();
         *self = fresh;
         Ok(())
+    }
+
+    /// An empty world for the next place to be built in, within this tick: the same random
+    /// stream goes on, and entity ids are new, so nothing is mistaken for the old place's.
+    pub(crate) fn elsewhere(&self) -> Sim {
+        let mut fresh = Sim::empty(self.state.seed);
+        fresh.config = self.config.clone();
+        fresh.state.rng = self.state.rng.clone();
+        fresh.state.entities.next = self.state.entities.next + 1;
+        fresh
+    }
+
+    /// Goes on in `fresh` (made by `elsewhere`) from this tick.
+    pub(crate) fn arrive(&mut self, mut fresh: Sim, scene: String) {
+        let tick = self.state.tick;
+        let bump = (tick + 1) << 20;
+        for c in fresh.state.statics.chunks.values_mut() {
+            std::sync::Arc::make_mut(c).version += bump;
+        }
+        fresh.state.tick = tick;
+        fresh.state.scene = scene;
+        self.config = fresh.config.clone();
+        self.restore(fresh.state);
     }
 
     pub fn dt(&self) -> f32 {
@@ -747,6 +774,7 @@ impl Sim {
         let p = prof::scope("game_post");
         self.game_post(dt, raw_dt, &mut events);
         self.play_post(dt, &mut events);
+        self.play_travel(&mut events);
         self.game_travel(&mut events);
         drop(p);
 
@@ -1016,6 +1044,7 @@ impl Sim {
             Some(v) => self.state.entities.get(v).and_then(|e| e.character.as_ref()).map(|c| c.invuln).unwrap_or(0.0),
             None => self.player().and_then(|p| p.character.as_ref()).map(|c| c.invuln).unwrap_or(0.0),
         };
+        let (screen, score) = self.play_screen();
         let hud = crate::frame::HudFrame {
             course: c.hud(self.state.tick, self.dt()),
             last_result: c.last.clone(),
@@ -1033,6 +1062,9 @@ impl Sim {
             pad_note: c.pad_note.clone(),
             lines: self.play_hud(),
             prompts: self.play_prompts(),
+            screen,
+            score,
+            over: self.outcome() != crate::games::Outcome::Playing,
             plaza: self.plaza_hud(),
             drive: self.drive_hud(),
         };

@@ -87,6 +87,8 @@ pub fn sounds_for(ev: &SimEvent) -> Vec<(String, f32, f32)> {
         SimEvent::Potion { .. } => one("potion", 1.0, 1.0),
         SimEvent::Block { .. } => one("block", 1.0, 1.0),
         SimEvent::LevelUp { .. } => one("level_up", 1.0, 1.0),
+        // (A game of `pav_core::games` that starts anew makes its own.)
+        SimEvent::Travel { place: u32::MAX } => Vec::new(),
         SimEvent::Travel { .. } => one("travel", 1.0, 1.0),
         SimEvent::Spawned { .. } | SimEvent::ExitRoom { .. } => Vec::new(),
     }

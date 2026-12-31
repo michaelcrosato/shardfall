@@ -13,6 +13,7 @@ pub mod glyph;
 pub mod headless;
 pub mod padnav;
 pub mod plaza;
+pub mod screen;
 pub mod splash;
 pub mod tools;
 pub mod touch;

@@ -1525,6 +1525,14 @@ pub fn t_ui(s: &mut Session, a: &Args) -> Result<Output> {
         s.keep_events();
         s.sync_camera();
         reply["did"] = json!(did);
+        if let Some((choice, turn)) = drawn.choice {
+            let mut f = pav_core::InputFrame::default();
+            (f.raw.choice, f.raw.turn) = (choice, turn);
+            s.sim.step(&f);
+            s.keep_events();
+            s.sync_camera();
+            reply["did"] = json!([format!("row {choice} of the game's menu")]);
+        }
         if let Some(key) = drawn.plaza {
             // A plaza station's button: the window opens what it names (the rift: `load scene=town`).
             reply["station"] = json!(key);

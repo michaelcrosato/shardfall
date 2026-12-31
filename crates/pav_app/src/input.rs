@@ -294,6 +294,8 @@ pub struct Input {
     pub keys: HashSet<KeyCode>,
     pub mouse: HashSet<MouseButton>,
     pub cursor: Vec2,
+    /// How far the mouse itself moved since it was last asked (counts, y down).
+    pub motion: Vec2,
     pub mouse_active: bool,
     pub gilrs: Option<gilrs::Gilrs>,
     /// A scripted gamepad (`--pad-script FILE`): tests and agents drive controller flows.
@@ -510,6 +512,7 @@ impl Input {
             keys: HashSet::new(),
             mouse: HashSet::new(),
             cursor: Vec2::ZERO,
+            motion: Vec2::ZERO,
             mouse_active: false,
             gilrs,
             pad_script: None,
@@ -555,6 +558,15 @@ impl Input {
     pub fn clear(&mut self) {
         self.keys.clear();
         self.mouse.clear();
+    }
+
+    /// How far a game's view was turned in `dt` seconds (radians, x right, y up): by the right
+    /// stick, and by the mouse while it is held for that.
+    pub fn look(&mut self, mouse: bool, dt: f32) -> Vec2 {
+        let moved = std::mem::take(&mut self.motion);
+        let r = self.pad.right;
+        let stick = r * r.length() * 3.2 * dt;
+        if mouse { stick + Vec2::new(moved.x, -moved.y) * 0.0022 } else { stick }
     }
 
     /// Reads gamepad events and state (the first connected pad). `extra` is what the page reads

@@ -387,12 +387,12 @@ layer = [
 ]
 
 # --- menus
-[sound.ui.move]
+[sound.tick.move]
 vary = 0
 takes = 1
 wet = 0
 layer = [{ wave = "sine", freq = [900, 820], decay = 0.035, volume = 0.05 }]
-[sound.ui.take]
+[sound.tick.take]
 vary = 0
 takes = 1
 wet = 0.1
@@ -400,7 +400,7 @@ layer = [
   { wave = "triangle", freq = 660, decay = 0.05, volume = 0.09 },
   { wave = "triangle", freq = 990, delay = 0.04, decay = 0.1, volume = 0.09 },
 ]
-[sound.ui.back]
+[sound.tick.back]
 vary = 0
 takes = 1
 wet = 0.1

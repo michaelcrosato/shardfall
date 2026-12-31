@@ -1,5 +1,6 @@
 //! The starter game, and the template for a new one: collect every shard while slimes chase
-//! you round the walls. Three lives; a slime's touch sends everyone back to the start.
+//! you round the walls. Three lives; a slime's touch sends everyone back to the start. It has a
+//! HUD and a menu of its own, keeps the best time, and can be played in rounds on 52in1.
 //!
 //! To start a game of your own, copy this file and `starter.toml` to `<key>.rs` and
 //! `<key>.toml`, change `KEY`, add its line to `GAMES` in `mod.rs`, then change the rules.
@@ -13,7 +14,8 @@ use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Game, GameBox, Outcome};
+use super::screen::{Anchor, Draw, Place};
+use super::{Game, GameBox, Outcome, Screen};
 use crate::color::Color;
 use crate::entity::{Behavior, EntityId, Spawn};
 use crate::frame::SimEvent;
@@ -65,6 +67,8 @@ pub struct Starter {
     /// Seconds the player is still safe from slimes.
     pub grace: f32,
     pub time: f32,
+    /// The fastest win so far (`keep`).
+    pub best: Option<f32>,
     pub outcome: Outcome,
     /// The walkable grid. It follows from the level alone, so it isn't saved: rebuilt when
     /// missing (after a snapshot load).
@@ -99,6 +103,7 @@ pub fn build(sim: &mut Sim, _rest: Option<&str>) -> Result<()> {
         grace: rules.grace,
         rules,
         time: 0.0,
+        best: None,
         outcome: Outcome::Playing,
         nav: None,
     };
@@ -112,13 +117,16 @@ impl Game for Starter {
     fn pre(
         &mut self,
         sim: &mut Sim,
-        _input: &InputFrame,
+        input: &InputFrame,
         _dt: f32,
         _events: &mut Vec<SimEvent>,
     ) -> BTreeMap<EntityId, InputFrame> {
         let mut out = BTreeMap::new();
         if self.outcome != Outcome::Playing {
-            // Decided: everyone stands still.
+            // Decided: everyone stands still, and the menu's first row plays again.
+            if input.raw.choice == 1 {
+                sim.play_scene(None);
+            }
             for &id in sim.state.player.iter().chain(&self.slimes) {
                 out.insert(id, InputFrame::default());
             }
@@ -168,7 +176,8 @@ impl Game for Starter {
         }
         if self.shards.is_empty() {
             self.outcome = Outcome::Won;
-            sim.say(format!("All shards in {:.1} s!", self.time));
+            self.best = Some(self.best.map_or(self.time, |b| b.min(self.time)));
+            events.push(SimEvent::sound("course.finish", p));
             return;
         }
 
@@ -180,7 +189,6 @@ impl Game for Starter {
             events.push(SimEvent::Hit { pos: p + Vec3::Y, strength: 1.0, target: Some(pid) });
             if self.lives == 0 {
                 self.outcome = Outcome::Lost;
-                sim.say("Caught! Game over");
                 return;
             }
             sim.say(format!("Caught! {} lives left", self.lives));
@@ -193,19 +201,52 @@ impl Game for Starter {
         }
     }
 
-    fn hud(&self, _sim: &Sim) -> Vec<String> {
-        let mut lines =
-            vec![format!("Shards {}/{}", self.total - self.shards.len(), self.total), format!("Lives {}", self.lives)];
-        match self.outcome {
-            Outcome::Won => lines.push(format!("You win! {:.1} s", self.time)),
-            Outcome::Lost => lines.push("Game over".into()),
-            Outcome::Playing => {}
+    /// The HUD (shards, lives, the way to the nearest shard) and, at the end, the menu.
+    fn screen(&self, sim: &Sim) -> Screen {
+        let mut s = Screen::default();
+        let (got, total) = (self.total - self.shards.len(), self.total);
+        s.text(Anchor::TopLeft, 18.0, 12.0, 26.0, format!("Shards {got} / {total}")).title().color("#9fe8ff");
+        for i in 0..self.rules.lives {
+            let left = i < self.lives;
+            let dot = Place::Screen(Anchor::TopLeft, 28.0 + 26.0 * i as f32, 62.0);
+            s.add(dot, Draw::Circle { r: 9.0 }).color(if left { "#ff6b6b" } else { "#00000080" });
         }
-        lines
+        s.text(Anchor::TopRight, -18.0, 14.0, 20.0, format!("{:.1} s", self.time));
+        let player = sim.state.player.and_then(|id| sim.feet(id)).unwrap_or_default();
+        let near = |e: &&crate::entity::Entity| (e.pos - player).length_squared();
+        let shards = self.shards.iter().filter_map(|&id| sim.state.entities.get(id));
+        if let Some(e) = shards.min_by(|a, b| near(a).total_cmp(&near(b))) {
+            s.arrow(e.pos).color("#9fe8ff");
+        }
+        let best = self.best.map(|b| format!("Best: {b:.1} s")).unwrap_or_default();
+        match self.outcome {
+            Outcome::Playing => {}
+            Outcome::Won => s.menu(format!("All shards in {:.1} s!", self.time), best, ["Play again"]),
+            Outcome::Lost => s.menu("Caught!", best, ["Try again"]),
+        }
+        s
     }
 
     fn prompts(&self, _sim: &Sim) -> Vec<(&'static str, String)> {
+        if self.outcome != Outcome::Playing {
+            return Vec::new();
+        }
         vec![("move", "Collect the shards, keep clear of the slimes".to_string())]
+    }
+
+    fn keep(&self) -> Option<serde_json::Value> {
+        self.best.map(|b| json!({ "best": round(b) }))
+    }
+
+    fn restore(&mut self, kept: &serde_json::Value) {
+        self.best = kept["best"].as_f64().map(|b| b as f32);
+    }
+
+    /// In a round on 52in1: every shard counts, and the sooner the last one the better.
+    fn score(&self, _sim: &Sim) -> Option<(f64, String)> {
+        let got = self.total - self.shards.len();
+        let speed = if self.outcome == Outcome::Won { (1000.0 / self.time.max(1.0)) as f64 } else { 0.0 };
+        Some((got as f64 * 100.0 + speed.round(), format!("{got} shards")))
     }
 
     fn status(&self, sim: &Sim) -> serde_json::Value {
@@ -229,7 +270,7 @@ impl Game for Starter {
 
     /// Takes the shortest walk to a shard that keeps clear of slimes (cells near them count
     /// as walls); with every shard cut off, makes for the reachable spot farthest from them.
-    fn bot(&self, sim: &Sim) -> InputFrame {
+    fn bot(&mut self, sim: &Sim) -> InputFrame {
         let mut input = InputFrame::default();
         let Some(p) = sim.state.player.and_then(|id| sim.feet(id)) else { return input };
         let Some(mut grid) = self.nav.as_deref().cloned().or_else(|| NavGrid::for_room(sim)) else { return input };

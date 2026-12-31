@@ -115,6 +115,7 @@ pub fn quantized(i: &InputFrame) -> InputFrame {
         held: i.held & 0xffff,
         pressed: i.pressed & 0xffff,
         cmd: i.cmd,
+        raw: Default::default(),
     }
 }
 

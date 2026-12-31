@@ -113,7 +113,7 @@ impl Coop {
     fn take_input(host: &SimHost) -> InputFrame {
         let mut slot = host.shared.input.lock().unwrap();
         let mut i = *slot;
-        slot.pressed = 0;
+        slot.spend();
         drop(slot);
         i.cmd = host.shared.cmds.lock().unwrap().pop_front();
         i
