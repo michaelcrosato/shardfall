@@ -30,7 +30,7 @@ pub const PART_FIELDS: &[(&str, &str)] = &[
     ("pitch", "degrees about x; default 0"),
     ("roll", "degrees about z; default 0"),
     ("color", "#rrggbb; default #e8704a"),
-    ("look", "flat | cel | lit | unlit | cutout (drawn flat); default cel"),
+    ("look", "flat | cel | lit | unlit | rift (a portal's whirl) | cutout (drawn flat); default cel"),
     ("emissive", "glow 0-32; above 0.5 also lights its surroundings; default 0"),
     ("solid", "part of the collider; default true"),
 ];
@@ -44,7 +44,7 @@ pub const SHAPES: &[(&str, &[&str], &str)] = &[
     ("cylinder", &["radius", "half_height"], "radius, half_height along y; height 2*half_height"),
 ];
 
-pub const LOOKS: &[&str] = &["flat", "cel", "lit", "unlit", "cutout"];
+pub const LOOKS: &[&str] = &["flat", "cel", "lit", "unlit", "rift", "cutout"];
 
 /// Patch operations: their fields, and the field-guide line.
 pub const OPS: &[(&str, &[&str], &str)] = &[

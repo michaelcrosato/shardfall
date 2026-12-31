@@ -205,6 +205,7 @@ pub const PRESETS: &[&str] = &[
     "magic",
     "steam",
     "dust",
+    "motes",
     "bubbles",
     "confetti",
 ];

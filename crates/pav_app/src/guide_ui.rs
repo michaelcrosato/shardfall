@@ -28,8 +28,8 @@ pub struct GuideUi {
 
 const ACCENT: Color32 = Color32::from_rgb(255, 214, 140);
 
-fn heading(icon: &str, text: &str) -> egui::CollapsingHeader {
-    egui::CollapsingHeader::new(RichText::new(format!("{icon}  {text}")).strong().color(ACCENT))
+fn heading(text: &str) -> egui::CollapsingHeader {
+    egui::CollapsingHeader::new(RichText::new(text).strong().color(ACCENT))
 }
 
 /// "Title: text" as a bold title and its text.
@@ -86,12 +86,12 @@ impl GuideUi {
                     );
                 }
                 if !l.what.is_empty() {
-                    heading("👁", "What you're seeing").default_open(true).show(ui, |ui| {
+                    heading("What you're seeing").default_open(true).show(ui, |ui| {
                         ui.label(&l.what);
                     });
                 }
                 if !l.how.is_empty() {
-                    heading("⚙", "How it works").default_open(true).show(ui, |ui| {
+                    heading("How it works").default_open(true).show(ui, |ui| {
                         for (i, step) in l.how.iter().enumerate() {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(RichText::new(format!("{}.", i + 1)).strong().color(ACCENT));
@@ -102,7 +102,7 @@ impl GuideUi {
                 }
                 let pads = def.pads();
                 if pads.iter().any(|(_, n)| !n.is_empty()) {
-                    heading("▣", "The pads").default_open(false).show(ui, |ui| {
+                    heading("The pads").default_open(false).show(ui, |ui| {
                         for (label, note) in pads.iter().filter(|(_, n)| !n.is_empty()) {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(RichText::new(*label).strong().monospace());
@@ -112,7 +112,7 @@ impl GuideUi {
                     });
                 }
                 if !l.knobs.is_empty() {
-                    heading("🔧", "Tweak it live").default_open(true).show(ui, |ui| {
+                    heading("Tweak it live").default_open(true).show(ui, |ui| {
                         ui.label(
                             RichText::new("The same settings as the F1 panel; pads and leaving the room set them back.")
                                 .small()
@@ -122,21 +122,21 @@ impl GuideUi {
                     });
                 }
                 if !def.try_list.is_empty() {
-                    heading("👉", "Try this").default_open(false).show(ui, |ui| {
+                    heading("Try this").default_open(false).show(ui, |ui| {
                         for t in &def.try_list {
                             ui.label(format!("• {t}"));
                         }
                     });
                 }
                 if !l.uses.is_empty() {
-                    heading("🎮", "Where games use it").default_open(false).show(ui, |ui| {
+                    heading("Where games use it").default_open(false).show(ui, |ui| {
                         for u in &l.uses {
                             titled(ui, u);
                         }
                     });
                 }
                 if !l.ask.is_empty() {
-                    heading("💬", "Ask for it like…").default_open(false).show(ui, |ui| {
+                    heading("Ask for it like…").default_open(false).show(ui, |ui| {
                         ui.label(
                             RichText::new("Words to use when you ask for this in your own game. Click one to copy it.")
                                 .small()
@@ -153,12 +153,12 @@ impl GuideUi {
                     });
                 }
                 if !l.cost.is_empty() {
-                    heading("⏱", "What it costs").default_open(false).show(ui, |ui| {
+                    heading("What it costs").default_open(false).show(ui, |ui| {
                         ui.label(&l.cost);
                     });
                 }
                 if !l.code.is_empty() {
-                    heading("⌨", "The engine's code").default_open(false).show(ui, |ui| {
+                    heading("The engine's code").default_open(false).show(ui, |ui| {
                         for (i, c) in l.code.iter().enumerate() {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(&c.title).strong());
@@ -184,7 +184,7 @@ impl GuideUi {
                 }
                 let words: Vec<&guide::Term> = l.terms.iter().filter_map(|t| guide::term(t)).collect();
                 if !words.is_empty() {
-                    heading("📖", "Words").default_open(false).show(ui, |ui| {
+                    heading("Words").default_open(false).show(ui, |ui| {
                         for t in words {
                             term_row(ui, t);
                         }
@@ -230,12 +230,12 @@ impl GuideUi {
                 });
                 let q = self.filter.to_lowercase();
                 let words: Vec<&guide::Term> = if q.is_empty() { guide::terms().iter().collect() } else { guide::search(&q) };
-                heading("📖", &format!("Words ({})", words.len())).default_open(true).show(ui, |ui| {
+                heading(&format!("Words ({})", words.len())).default_open(true).show(ui, |ui| {
                     for t in words {
                         term_row(ui, t);
                     }
                 });
-                heading("💬", "What to ask for, room by room").default_open(!q.is_empty()).show(ui, |ui| {
+                heading("What to ask for, room by room").default_open(!q.is_empty()).show(ui, |ui| {
                     ui.label(RichText::new("Click a phrase to copy it; the room name takes you there.").small().weak());
                     let mut wing = String::new();
                     for r in rooms {

@@ -288,6 +288,7 @@ impl PropPreviewState {
             player: Some(subject),
             puppet_def: config.puppet.clone(),
             room: None,
+            scenery: None,
             config,
             events: Vec::new(),
             projectiles: Vec::new(),

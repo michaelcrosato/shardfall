@@ -174,6 +174,23 @@ pub fn preset(name: &str) -> (ParticleBurst, f32) {
             },
             20.0,
         ),
+        // Specks drifting in still air, catching the light.
+        "motes" => (
+            ParticleBurst {
+                area: Vec3::new(1.0, 0.8, 1.0),
+                vel: Vec3::new(0.05, 0.06, 0.02),
+                spread: 0.12,
+                gravity: 0.0,
+                drag: 0.5,
+                life: (3.0, 6.0),
+                size: (0.022, 0.014),
+                color0: Vec4::new(0.9, 0.8, 0.6, 0.55),
+                color1: Vec4::new(0.7, 0.62, 0.5, 0.0),
+                turbulence: 0.5,
+                ..b
+            },
+            8.0,
+        ),
         "bubbles" => (
             ParticleBurst {
                 area: Vec3::new(0.4, 0.05, 0.4),
@@ -218,8 +235,9 @@ pub fn preset(name: &str) -> (ParticleBurst, f32) {
                 drag: 1.0,
                 life: (0.45, 0.9),
                 size: (0.3, 0.04),
-                color0: Vec4::new(4.0, 1.7, 0.45, 0.9),
-                color1: Vec4::new(1.2, 0.2, 0.05, 0.0),
+                // (Overlapping flames add up: each is dim enough that the heart stays orange.)
+                color0: Vec4::new(1.7, 0.58, 0.13, 0.7),
+                color1: Vec4::new(0.8, 0.13, 0.03, 0.0),
                 turbulence: 1.5,
                 ..b
             },
@@ -272,7 +290,7 @@ pub fn light(def: &LightDef, pos: Vec3, t: f32, seed: f32) -> rs::PointLight {
         k *= 0.55 + 0.45 * (t * def.pulse * std::f32::consts::TAU + seed).sin();
     }
     let c = Color::try_hex(&def.color).map(|c| Vec3::from(c.0)).unwrap_or(Vec3::ONE);
-    rs::PointLight { position: pos + def.offset, color: c * k, radius: def.radius, shadows: def.shadows }
+    rs::PointLight { position: pos + def.offset, color: c * k, radius: def.radius, shadows: def.shadows, halo: true }
 }
 
 /// An object's distortion at time `t`.
@@ -340,24 +358,28 @@ pub fn event_bursts(e: &pav_core::frame::SimEvent, out: &mut Vec<ParticleBurst>)
         }
         E::Slain { pos, size } => {
             let s = size.max(0.3);
-            out.push(with("dust", *pos + Vec3::Y * 0.2, (14.0 * s * 2.0) as u32, &|b| {
-                b.area = Vec3::new(s, 0.2, s);
-                b.spread = 1.6;
-                b.size = (0.35 * s, 0.9 * s);
+            // A low puff that never hides the fight, and what they were made of flying off it.
+            out.push(with("dust", *pos + Vec3::Y * 0.12, (9.0 * s) as u32 + 3, &|b| {
+                b.area = Vec3::new(s * 0.6, 0.08, s * 0.6);
+                b.spread = 1.8;
+                b.size = (0.14 * s, 0.5 * s);
+                b.color0.w = 0.38;
             }));
-            out.push(with("embers", *pos + Vec3::Y * 0.6, 14, &|b| {
-                b.vel = Vec3::Y * 2.2;
-                b.spread = 1.2;
-                b.color0 = Vec4::new(1.0, 0.85, 0.6, 1.0) * 1.3;
+            out.push(with("sparks", *pos + Vec3::Y * 0.7, 16, &|b| {
+                b.vel = Vec3::Y * 2.4;
+                b.spread = 3.4;
+                b.color0 = Vec4::new(1.0, 0.82, 0.55, 1.0) * 1.6;
+                b.floor = Some(pos.y);
             }));
         }
         E::Slam { pos, radius } => {
             let r = *radius;
-            out.push(with("dust", *pos + Vec3::Y * 0.15, (r * 18.0) as u32, &|b| {
-                b.area = Vec3::new(r * 0.6, 0.05, r * 0.6);
-                b.spread = 3.0;
-                b.vel = Vec3::Y * 0.8;
-                b.size = (0.4, 1.2);
+            out.push(with("dust", *pos + Vec3::Y * 0.08, (r * 9.0) as u32, &|b| {
+                b.area = Vec3::new(r * 0.7, 0.03, r * 0.7);
+                b.spread = 2.6;
+                b.vel = Vec3::Y * 0.3;
+                b.size = (0.2, 0.75);
+                b.color0.w = 0.35;
             }));
             out.push(with("sparks", *pos + Vec3::Y * 0.2, 20, &|b| {
                 b.spread = 5.0;

@@ -401,6 +401,8 @@ pub struct Data {
     /// Level themes (game/themes.toml) and the designed levels (game/levels.toml).
     pub themes: BTreeMap<String, super::world::ThemeDef>,
     pub levels: Vec<super::world::LevelDef>,
+    /// Short challenges (game/trials.toml).
+    pub trials: Vec<super::trials::TrialDef>,
     /// Playable characters (game/heroes.toml), in Hall of Heroes order.
     pub characters: Vec<CharacterDef>,
     /// Level dressing sets (game/props.toml), which themes name in `props`.
@@ -497,6 +499,7 @@ fn load_files() -> Result<Data, String> {
         bosses: Vec::new(),
         themes: BTreeMap::new(),
         levels: Vec::new(),
+        trials: Vec::new(),
         characters: Vec::new(),
         props: BTreeMap::new(),
     };
@@ -641,6 +644,15 @@ fn load_files() -> Result<Data, String> {
         }
     }
     d.levels = file.level;
+    let text = source("trials").ok_or("game/trials.toml is missing")?;
+    let file: super::trials::TrialsFile = toml::from_str(&text).map_err(|e| format!("game/trials.toml: {e}"))?;
+    for (i, t) in file.trial.iter().enumerate() {
+        t.check(&d).map_err(|e| format!("game/trials.toml: {e}"))?;
+        if file.trial[..i].iter().any(|o| o.id == t.id) {
+            return Err(format!("game/trials.toml: two trials are called '{}'", t.id));
+        }
+    }
+    d.trials = file.trial;
     d.props = table("props")?;
     super::world::dress::check_sets(&d.props)?;
     for (k, t) in &d.themes {

@@ -1,0 +1,173 @@
+//! Trials (`arpg::trials`, game/trials.toml): every copy builds the same one from the round's
+//! seed, its goal decides it, every one can be reached in its time by playing it (the bot
+//! does), a run at the hourglass goes on until three are missed, and 52in1's page names them all.
+
+use pav_core::arpg::bot::Bot;
+use pav_core::arpg::data::data;
+use pav_core::arpg::trials::{Goal, Kind, MISSES, TrialView};
+use pav_core::input::buttons;
+use pav_core::{InputFrame, Sim};
+
+fn trial(sim: &Sim) -> TrialView {
+    let g = sim.state.game.as_ref().unwrap();
+    g.trial.as_ref().unwrap().view(g)
+}
+
+/// The bot's try at a trial: what it came to, and the seconds it took.
+fn attempt(id: &str, seed: u64) -> (TrialView, f32) {
+    let mut sim = Sim::new(&format!("trial/{id}"), seed).unwrap();
+    let mut bot = Bot::default();
+    let mut ticks = 0u32;
+    while !trial(&sim).over && ticks < 60 * 610 {
+        let f = bot.input(&sim);
+        sim.step(&f);
+        ticks += 1;
+    }
+    (trial(&sim), ticks as f32 / 60.0)
+}
+
+#[test]
+fn every_copy_builds_the_same_trial_and_none_is_decided_before_play() {
+    for t in &data().trials {
+        let scene = format!("trial/{}", t.id);
+        let mut a = Sim::new(&scene, 77).unwrap();
+        let mut b = Sim::new(&scene, 77).unwrap();
+        for _ in 0..30 {
+            a.step(&InputFrame::default());
+            b.step(&InputFrame::default());
+        }
+        assert_eq!(a.state_hash(), b.state_hash(), "{} differs between copies", t.id);
+        let v = trial(&a);
+        assert!(!v.over && v.outcome.is_none(), "{} decided before play", t.id);
+        assert!(v.left < v.seconds && v.left > v.seconds - 1.0, "{}: the clock runs with play", t.id);
+        assert!(v.score < v.target && v.target > 0, "{}: {} of {}", t.id, v.score, v.target);
+        assert!(v.label().chars().count() <= 24, "{}: a label is at most 24 letters", t.id);
+        assert!(!v.title().contains("trial."), "{}: its goal is a line, {}", t.id, v.title());
+        let g = a.state.game.as_ref().unwrap();
+        assert!(!v.stage || g.spots.is_empty(), "{}: no way out of a stage", t.id);
+    }
+}
+
+#[test]
+fn both_sides_of_a_mirrored_stage_come_up() {
+    let marks: Vec<f32> =
+        (1..=12).map(|seed| trial(&Sim::new("trial/wind-ride", seed).unwrap()).mark.unwrap().x.signum()).collect();
+    assert!(marks.contains(&1.0) && marks.contains(&-1.0), "{marks:?}");
+}
+
+/// Every moment can be done in its time, on most seeds (52in1: "most players reach it on their
+/// first try, but not nearly all"; the bot stands in for a player who knows what to do).
+#[test]
+fn every_moment_can_be_done_in_its_time() {
+    let mut out = Vec::new();
+    for t in data().trials.iter().filter(|t| t.kind == Kind::Moment) {
+        let tries: Vec<(TrialView, f32)> = (1..=8).map(|seed| attempt(&t.id, seed)).collect();
+        let won = tries.iter().filter(|(v, _)| v.outcome == Some(true)).count();
+        let line = tries.iter().map(|(v, s)| format!("{}/{} {s:.1}s", v.score, v.target)).collect::<Vec<_>>().join(", ");
+        println!("{:<12} {won}/8 of {} s: {line}", t.id, t.seconds);
+        for (v, s) in &tries {
+            assert_eq!(v.score == v.target, v.outcome == Some(true), "{}: the score reaches the target with the goal", t.id);
+            assert!(*s <= v.seconds + 0.1, "{}: ends by its time", t.id);
+        }
+        if won < 4 {
+            out.push(format!("{}: {won} of 8 ({line})", t.id));
+        }
+    }
+    assert!(out.is_empty(), "too hard:\n{}", out.join("\n"));
+}
+
+/// Doing nothing never reaches a moment's goal: there is something to do in every one.
+#[test]
+fn standing_still_misses_every_moment() {
+    let mut easy = Vec::new();
+    for t in data().trials.iter().filter(|t| t.kind == Kind::Moment) {
+        for seed in 1..=4 {
+            let mut sim = Sim::new(&format!("trial/{}", t.id), seed).unwrap();
+            while !trial(&sim).over {
+                sim.step(&InputFrame::default());
+            }
+            if trial(&sim).outcome == Some(true) {
+                easy.push(format!("{} (seed {seed})", t.id));
+            }
+        }
+    }
+    assert!(easy.is_empty(), "cleared by standing still: {}", easy.join(", "));
+}
+
+#[test]
+fn a_fallen_hero_misses_the_trial_and_stays_down() {
+    let mut sim = Sim::new("trial/pack", 3).unwrap();
+    sim.step(&InputFrame::default());
+    {
+        let g = sim.state.game.as_mut().unwrap();
+        let hid = g.hero_id.unwrap();
+        g.actors.get_mut(&hid).unwrap().life = 0.0;
+        g.actors.get_mut(&hid).unwrap().dead = true;
+    }
+    for _ in 0..60 * 5 {
+        sim.step(&InputFrame::default());
+    }
+    assert_eq!(trial(&sim).outcome, Some(false));
+    let g = sim.state.game.as_ref().unwrap();
+    assert!(g.hero_actor().unwrap().dead, "no respawn in a trial");
+    assert!(g.loot.is_empty(), "a stage drops nothing");
+}
+
+#[test]
+fn time_decides_each_kind_of_goal_its_own_way() {
+    for (id, outcome) in [("swarm", Some(true)), ("pack", Some(false)), ("slaughter", None)] {
+        let mut sim = Sim::new(&format!("trial/{id}"), 5).unwrap();
+        sim.step(&InputFrame::default());
+        sim.state.game.as_mut().unwrap().trial.as_mut().unwrap().left = 0.05;
+        for _ in 0..10 {
+            sim.step(&InputFrame::default());
+        }
+        let v = trial(&sim);
+        assert!(v.over, "{id}");
+        assert_eq!(v.outcome, outcome, "{id}");
+    }
+}
+
+#[test]
+fn a_run_goes_on_until_three_are_missed_and_starts_again() {
+    let mut sim = Sim::new("trials", 9).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    let (mut ticks, mut last) = (0, 0);
+    // Standing still misses most of them (and lives through a survival now and then).
+    while !trial(&sim).run.unwrap().2 && ticks < 60 * 120 {
+        seen.insert(trial(&sim).id);
+        sim.step(&InputFrame::default());
+        let missed = trial(&sim).run.unwrap().1;
+        assert!(missed == last || missed == last + 1);
+        last = missed;
+        ticks += 1;
+    }
+    let (_, missed, over) = trial(&sim).run.unwrap();
+    assert!(over && missed == MISSES, "{missed} missed after {ticks} ticks");
+    assert!(seen.len() >= 3, "a run deals different moments: {seen:?}");
+    // It waits for the player, who presses on into a new one.
+    for _ in 0..120 {
+        sim.step(&InputFrame::default());
+    }
+    assert!(trial(&sim).run.unwrap().2, "it waits");
+    sim.step(&InputFrame { pressed: buttons::PRIMARY, held: buttons::PRIMARY, ..Default::default() });
+    sim.step(&InputFrame::default());
+    assert_eq!(trial(&sim).run, Some((0, 0, false)), "a new run");
+    assert!(!trial(&sim).over);
+}
+
+#[test]
+fn the_pages_tags_name_the_games_trials() {
+    // web/hub.json's challenges are the tags the page carries: one per trial, in order.
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/hub.json");
+    let cfg: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let ours: Vec<serde_json::Value> = data().trials.iter().map(|t| serde_json::json!(t.tag())).collect();
+    assert_eq!(
+        cfg["challenges"],
+        serde_json::json!(ours),
+        "copy this into web/hub.json's challenges:\n{}",
+        serde_json::json!(ours)
+    );
+    assert!(data().trials.iter().filter(|t| t.kind == Kind::Moment).count() >= 5, "52in1 deals from at least five moments");
+    assert!(data().trials.iter().all(|t| t.goal != Goal::Most || t.target > 0));
+}

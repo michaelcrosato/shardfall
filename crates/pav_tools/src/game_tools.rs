@@ -45,10 +45,11 @@ fn hero_json(s: &Session) -> Result<Value> {
         "stash": g.hero.stash.len(),
         // The other playable characters' heroes, waiting in the Hall of Heroes.
         "hall": g.roster.iter().map(|(k, h)| json!({ "character": k, "level": h.level, "max_depth": h.max_depth })).collect::<Vec<_>>(),
-        // A moment for the 52in1 hub (scene moment/<id>): its clock, what is left and the outcome.
-        "moment": g.moment.as_ref().map(|m| {
-            let v = m.view(g);
-            json!({ "id": v.id, "left": round3(v.left), "remaining": v.remaining, "outcome": v.outcome })
+        // A trial (scene trial/<id>, or the run `trials`): its clock, its score and the outcome.
+        "trial": g.trial.as_ref().map(|t| {
+            let v = t.view(g);
+            json!({ "id": v.id, "left": round3(v.left), "score": v.score, "target": v.target, "outcome": v.outcome,
+                "over": v.over, "run": v.run.map(|(cleared, missed, over)| json!({ "cleared": cleared, "missed": missed, "over": over })) })
         }),
     }))
 }

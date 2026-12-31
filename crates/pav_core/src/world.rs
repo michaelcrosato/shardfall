@@ -107,6 +107,10 @@ pub struct World {
     pub footprint: Vec<(Vec2, Vec2)>,
     /// Corridor ends (feet positions) leading out into the wilderness.
     pub exits: Vec<Vec3>,
+    /// The plaza's file (`crate::plaza`): what the hub is built from, and the view and camera
+    /// that hold wherever no room's do.
+    #[serde(default)]
+    pub plaza: Option<Arc<RoomDef>>,
     pub current_room: Option<u16>,
     /// Values replaced by the current room's overrides (restored on exit).
     pub saved_params: BTreeMap<String, ParamValue>,
@@ -122,6 +126,22 @@ pub struct World {
 impl World {
     pub fn room(&self, key: &str) -> Option<&RoomSlot> {
         self.rooms.iter().find(|r| r.key == key)
+    }
+    /// The room file whose `[camera]` and `[view]` hold where the player is: their room's, else
+    /// the plaza's (the open air of the whole pavilion, wilderness included). None in scenes
+    /// without a pavilion.
+    pub fn scenery(&self) -> Option<crate::frame::RoomInfo> {
+        match self.current_room.and_then(|i| self.rooms.get(i as usize)) {
+            Some(r) => {
+                Some(crate::frame::RoomInfo { id: r.id, key: r.key.clone(), def: r.def.clone(), quarters: r.place.quarters })
+            }
+            None => self.plaza.clone().map(|def| crate::frame::RoomInfo {
+                id: u16::MAX,
+                key: crate::plaza::FILE.into(),
+                def,
+                quarters: 0,
+            }),
+        }
     }
     pub fn footprint(&self) -> Footprint {
         Footprint { rects: self.footprint.clone() }
@@ -223,68 +243,8 @@ fn corridor_len(w: &World, di: usize) -> f32 {
 fn hub_blocks(w: &World) -> (Vec<Block>, Vec<Decor>) {
     let mut blocks = Vec::new();
     let mut decor = Vec::new();
-    let stone_a = Color::hex("#d8d2c4");
-    let stone_b = Color::hex("#cbc3b2");
-    let wall = Color::hex("#e2d6bd");
-    // Plaza floor: 4x4 big tiles.
-    let t = PLAZA_HALF * 2.0 / 4.0;
-    for i in 0..4 {
-        for j in 0..4 {
-            let x0 = -PLAZA_HALF + i as f32 * t;
-            let z0 = -PLAZA_HALF + j as f32 * t;
-            let c = if (i + j) % 2 == 0 { stone_a } else { stone_b };
-            blocks.push(Block::new(Vec3::new(x0, -0.5, z0), Vec3::new(x0 + t, 0.0, z0 + t), c));
-        }
-    }
-    // Fountain.
-    decor.push(Decor {
-        shape: Shape::Cylinder { half_height: 0.3, radius: 2.4 },
-        pos: Vec3::new(0.0, 0.3, 0.0),
-        rot: Quat::IDENTITY,
-        color: Color::hex("#bfb6a3"),
-        look: Look::Cel,
-        emissive: 0.0,
-        solid: true,
-        collider: None,
-        sway: Sway::None,
-        material: None,
-    });
-    decor.push(Decor {
-        shape: Shape::Cylinder { half_height: 0.05, radius: 2.0 },
-        pos: Vec3::new(0.0, 0.58, 0.0),
-        rot: Quat::IDENTITY,
-        color: Color::hex("#5d9bd6"),
-        look: Look::Flat,
-        emissive: 0.0,
-        solid: false,
-        collider: None,
-        sway: Sway::None,
-        material: None,
-    });
-    decor.push(Decor {
-        shape: Shape::Sphere { radius: 0.45 },
-        pos: Vec3::new(0.0, 1.4, 0.0),
-        rot: Quat::IDENTITY,
-        color: Color::hex("#ffe2a0"),
-        look: Look::Unlit,
-        emissive: 1.4,
-        solid: false,
-        collider: None,
-        sway: Sway::None,
-        material: None,
-    });
-    decor.push(Decor {
-        shape: Shape::Cylinder { half_height: 0.5, radius: 0.18 },
-        pos: Vec3::new(0.0, 0.9, 0.0),
-        rot: Quat::IDENTITY,
-        color: Color::hex("#bfb6a3"),
-        look: Look::Cel,
-        emissive: 0.0,
-        solid: true,
-        collider: None,
-        sway: Sway::None,
-        material: None,
-    });
+    let wall = Color::hex("#cbb596");
+    let coping = Color::hex("#8d7a66");
     // Plaza perimeter: low walls with openings for the corridors.
     for f in DIRS {
         let d = f.dir();
@@ -293,18 +253,21 @@ fn hub_blocks(w: &World) -> (Vec<Block>, Vec<Decor>) {
             // From the corridor opening to the plaza corner.
             let a = d * PLAZA_HALF + side * s * (CORRIDOR_HALF + 0.0);
             let b = d * (PLAZA_HALF - 0.6) + side * s * PLAZA_HALF;
-            blocks.push(Block::new(a.min(b), a.max(b) + Vec3::Y * 0.9, wall));
+            let (lo, hi) = (a.min(b), a.max(b));
+            blocks.push(Block::new(lo, hi + Vec3::Y * 0.9, wall).with_material("MAT/brick_wall"));
+            let over = Vec3::new(0.08, 0.0, 0.08);
+            blocks.push(Block::new(lo - over + Vec3::Y * 0.9, hi + over + Vec3::Y * 1.02, coping).with_material("MAT/wall_cap"));
         }
     }
     // Corridors: floor, low side walls with door gaps, lamps.
-    let floor = Color::hex("#c9bfa9");
+    let floor = Color::hex("#a3917f");
     for (di, f) in DIRS.iter().enumerate() {
         let d = f.dir();
         let side = Vec3::new(-d.z, 0.0, d.x);
         let len = corridor_len(w, di);
         let a = d * PLAZA_HALF - side * CORRIDOR_HALF;
         let b = d * len + side * CORRIDOR_HALF;
-        blocks.push(Block::new(a.min(b) - Vec3::Y * 0.5, a.max(b), floor));
+        blocks.push(Block::new(a.min(b) - Vec3::Y * 0.5, a.max(b), floor).with_material("MAT/cobblestone"));
         for s in [-1.0f32, 1.0] {
             // Door gaps on this side (positions along d).
             let mut gaps: Vec<f32> = w
@@ -334,7 +297,7 @@ fn hub_blocks(w: &World) -> (Vec<Block>, Vec<Decor>) {
                 }
                 let p0 = d * s0 + side * s * CORRIDOR_HALF;
                 let p1 = d * s1 + side * s * (CORRIDOR_HALF - 0.4);
-                blocks.push(Block::new(p0.min(p1), p0.max(p1) + Vec3::Y * 0.8, wall));
+                blocks.push(Block::new(p0.min(p1), p0.max(p1) + Vec3::Y * 0.8, wall).with_material("MAT/brick_wall"));
             }
         }
         let mut x = PLAZA_HALF + 4.0;
@@ -372,16 +335,13 @@ fn hub_blocks(w: &World) -> (Vec<Block>, Vec<Decor>) {
     (blocks, decor)
 }
 
-/// The signs naming each corridor's wings (nearest first, one per line): a board on the low
-/// plaza wall either side of the opening, facing the plaza and leaning back so the names read
-/// from a high camera as well as a low one. Fixed in place, they never swing through a wall,
-/// and they stay below the view's height cut (2.4 m above the player's feet), so walking up
-/// to one never slices it.
-fn wing_signs(w: &World) -> Vec<(Decor, crate::zones::Label)> {
-    const LEAN: f32 = 35.0;
-    const WIDTH: f32 = 6.4;
-    const DEPTH: f32 = 0.08;
-    const WALL_TOP: f32 = 0.9;
+/// The signs naming each corridor's wings (nearest first, one per line): one board per corridor
+/// on two posts beside its mouth, facing south, where the camera usually is, and leaning back so
+/// the names read from above.
+fn wing_signs(w: &World) -> Vec<(Vec<Decor>, crate::zones::Label)> {
+    const LEAN: f32 = 28.0;
+    const DEPTH: f32 = 0.09;
+    const FOOT: f32 = 0.75;
     let mut out = Vec::new();
     for f in DIRS {
         let mut wings: Vec<&str> = Vec::new();
@@ -393,48 +353,60 @@ fn wing_signs(w: &World) -> Vec<(Decor, crate::zones::Label)> {
         if wings.is_empty() {
             continue;
         }
-        let titles: Vec<&str> = wings.iter().map(|w| wing_title(w)).collect();
+        // An arrow says which way: the board stands beside the corridor, not in it.
+        let arrow = match f {
+            Facing::North => "^",
+            Facing::South => "v",
+            Facing::East => ">",
+            Facing::West => "<",
+        };
+        let titles: Vec<String> = wings.iter().map(|w| format!("{arrow} {}", wing_title(w))).collect();
         let longest = titles.iter().map(|t| t.chars().count()).max().unwrap_or(1) as f32;
-        let (s, c) = LEAN.to_radians().sin_cos();
-        // About 0.55 em per letter in the text font, a margin either side, and the top at most
-        // 2.2 m up (clear of the height cut).
         let lines = titles.len() as f32;
-        let size = 0.6f32.min((WIDTH - 0.6) / (0.55 * longest)).min(((2.2 - WALL_TOP) / c - 0.4) / (1.15 * lines));
-        let height = lines * 1.15 * size + 0.4;
-        let d = f.dir();
-        let side = Vec3::new(-d.z, 0.0, d.x);
-        let facing = f.opposite();
-        // The text's frame, as the view lays out a leaning wall label.
-        let right = Vec3::Y.cross(facing.dir()).normalize();
-        let up = Vec3::Y * c - facing.dir() * s;
-        let front = right.cross(up);
+        // About 0.55 em per letter in the text font, a margin either side.
+        let size = 0.32f32.min(2.6 / (0.55 * longest));
+        let half = Vec3::new(0.55 * longest * size * 0.5 + 0.2, (lines * 1.15 * size + 0.24) * 0.5, DEPTH * 0.5);
+        let x = CORRIDOR_HALF + 0.35 + half.x;
+        let edge = PLAZA_HALF - 0.95;
+        let foot = match f {
+            Facing::North => Vec3::new(-x, 0.0, -edge),
+            Facing::South => Vec3::new(x, 0.0, edge),
+            Facing::East => Vec3::new(PLAZA_HALF - 0.7 - half.x, 0.0, -CORRIDOR_HALF - 0.5),
+            Facing::West => Vec3::new(half.x + 0.7 - PLAZA_HALF, 0.0, -CORRIDOR_HALF - 0.5),
+        };
+        // The text's frame, as the view lays out a leaning wall label facing south.
+        let (s, c) = LEAN.to_radians().sin_cos();
+        let (up, front) = (Vec3::new(0.0, c, -s), Vec3::new(0.0, s, c));
+        let middle = foot + Vec3::Y * FOOT + up * half.y;
+        let wood = |shape: Shape, pos: Vec3, rot: Quat, color: &str, solid: bool| Decor {
+            shape,
+            pos,
+            rot,
+            color: Color::hex(color),
+            look: Look::Cel,
+            emissive: 0.0,
+            solid,
+            collider: None,
+            sway: Sway::None,
+            material: Some("MAT/oak_planks".into()),
+        };
+        let tilt = Quat::from_mat3(&glam::Mat3::from_cols(Vec3::X, up, front));
+        let mut parts = vec![wood(Shape::Box { half }, middle - front * half.z, tilt, "#5a4330", false)];
         for k in [-1.0f32, 1.0] {
-            // The board's front bottom edge rests on the wall top, its inner half.
-            let base = d * (PLAZA_HALF - 0.45) + side * k * (CORRIDOR_HALF + 0.5 + WIDTH * 0.5) + Vec3::Y * WALL_TOP;
-            let middle = base + up * (height * 0.5);
-            let board = Decor {
-                shape: Shape::Box { half: Vec3::new(WIDTH * 0.5, height * 0.5, DEPTH * 0.5) },
-                pos: middle - front * (DEPTH * 0.5),
-                rot: Quat::from_mat3(&glam::Mat3::from_cols(right, up, front)),
-                color: Color::hex("#4a3b2c"),
-                look: Look::Cel,
-                emissive: 0.0,
-                solid: false,
-                collider: None,
-                sway: Sway::None,
-                material: None,
-            };
-            let label = crate::zones::Label {
-                text: titles.join("\n"),
-                pos: middle + front * 0.015,
-                size,
-                color: Color::hex("#f3e7cf"),
-                mode: crate::zones::LabelMode::Wall,
-                facing,
-                lean: LEAN,
-            };
-            out.push((board, label));
+            let post = Vec3::new(0.06, (FOOT + 0.12) * 0.5, 0.06);
+            let at = foot + Vec3::new(k * (half.x - 0.22), post.y, -0.06);
+            parts.push(wood(Shape::Box { half: post }, at, Quat::IDENTITY, "#4a3625", true));
         }
+        let label = crate::zones::Label {
+            text: titles.join("\n"),
+            pos: middle + front * 0.015,
+            size,
+            color: Color::hex("#f7ead0"),
+            mode: crate::zones::LabelMode::Wall,
+            facing: Facing::South,
+            lean: LEAN,
+        };
+        out.push((parts, label));
     }
     out
 }
@@ -445,22 +417,39 @@ impl Sim {
         let mut w = layout_pavilion(&defs);
         w.errors = errors.into_iter().map(|(k, e)| format!("{k}: {e}")).collect();
         self.state.world = w;
-        self.state.spawn = Vec3::new(0.0, 0.0, 6.0);
+        self.load_plaza();
+        self.state.spawn = crate::plaza::START;
         self.spawn_player();
         self.state.focus = self.state.spawn;
         self.update_streaming(usize::MAX);
     }
 
+    /// Reads the plaza's file for the hub to be built from.
+    fn load_plaza(&mut self) {
+        let (def, error) = crate::room::builtin(crate::plaza::FILE);
+        self.state.world.plaza = Some(def);
+        if let Some(error) = error {
+            log::warn!("{error}");
+            self.state.world.errors.push(error);
+        }
+    }
+
     /// Builds a room's content into its region (layout + objects).
     pub fn build_room(&mut self, id: u16) {
         let Some(slot) = self.state.world.rooms.get(id as usize).cloned() else { return };
-        let region = RegionKey::Room(id);
-        let built = slot.def.layout.build_at(self, &slot.place, Some(region));
+        self.furnish(&slot.key, &slot.def, &slot.place, RegionKey::Room(id));
+        self.state.world.rooms[id as usize].built = true;
+    }
+
+    /// Builds what a room file holds (its layout, objects, joints, chains, characters and
+    /// labels) into `region`, placed by `place`.
+    pub fn furnish(&mut self, key: &str, def: &RoomDef, place: &Placement, region: RegionKey) {
+        let built = def.layout.build_at(self, place, Some(region));
         for warn in built.warnings {
-            log::warn!("room {}: {warn}", slot.key);
+            log::warn!("room {key}: {warn}");
         }
         let mut named: BTreeMap<String, EntityId> = BTreeMap::new();
-        for o in &slot.def.objects {
+        for o in &def.objects {
             if o.asset.is_some() {
                 let placed = o
                     .placed()
@@ -471,18 +460,24 @@ impl Sim {
                             .with_params(&params)
                     })
                     .and_then(|copy| copy.with_roles(o.roles.clone()))
-                    .and_then(|copy| {
-                        self.place_prop(copy, slot.place.point(o.pos), slot.place.quat() * o.local_rot(), Some(region))
-                    });
+                    .and_then(|copy| self.place_prop(copy, place.point(o.pos), place.quat() * o.local_rot(), Some(region)));
                 match placed {
                     Ok(id) => {
+                        let e = self.state.entities.get_mut(id).unwrap();
+                        // A prop moves and carries effects like any other object.
+                        e.behavior = o.behavior.clone();
+                        if let Some(v) = &mut e.visual {
+                            v.light = o.light.clone().map(Box::new).or(v.light.take());
+                            v.particles = o.particles.clone().map(Box::new).or(v.particles.take());
+                            v.distortion = o.distortion.clone().map(Box::new).or(v.distortion.take());
+                        }
                         if !o.name.is_empty() {
-                            self.state.entities.get_mut(id).unwrap().name = o.name.clone();
+                            e.name = o.name.clone();
                             named.entry(o.name.clone()).or_insert(id);
                         }
                     }
                     Err(error) => {
-                        let error = format!("room {}: {error}", slot.key);
+                        let error = format!("room {}: {error}", key);
                         log::warn!("{error}");
                         self.state.world.errors.push(error);
                     }
@@ -491,13 +486,7 @@ impl Sim {
             }
             if let Some(vd) = &o.vehicle {
                 let name = if o.name.is_empty() { "vehicle" } else { &o.name };
-                let id = self.spawn_vehicle(
-                    name,
-                    vd.clone(),
-                    slot.place.point(o.pos),
-                    slot.place.quat() * o.local_rot(),
-                    Some(region),
-                );
+                let id = self.spawn_vehicle(name, vd.clone(), place.point(o.pos), place.quat() * o.local_rot(), Some(region));
                 if !o.name.is_empty() {
                     named.entry(o.name.clone()).or_insert(id);
                 }
@@ -510,8 +499,8 @@ impl Sim {
             v.particles = o.particles.clone().map(Box::new);
             v.distortion = o.distortion.clone().map(Box::new);
             v.sway = o.sway;
-            let rot = slot.place.quat() * o.local_rot();
-            let mut sp = Spawn::new(if o.name.is_empty() { "object" } else { &o.name }, slot.place.point(o.pos))
+            let rot = place.quat() * o.local_rot();
+            let mut sp = Spawn::new(if o.name.is_empty() { "object" } else { &o.name }, place.point(o.pos))
                 .visual(v)
                 .body(o.body)
                 .rot(rot)
@@ -533,67 +522,66 @@ impl Sim {
             }
         }
         self.tie_soft_bodies(&named);
-        for j in &slot.def.joints {
+        for j in &def.joints {
             let Some(&a) = named.get(&j.a) else {
-                log::warn!("room {}: joint object '{}' not found", slot.key, j.a);
+                log::warn!("room {}: joint object '{}' not found", key, j.a);
                 continue;
             };
             let b = if j.b.is_empty() { None } else { named.get(&j.b).copied() };
             if !j.b.is_empty() && b.is_none() {
-                log::warn!("room {}: joint object '{}' not found", slot.key, j.b);
+                log::warn!("room {}: joint object '{}' not found", key, j.b);
                 continue;
             }
             let mut kind = j.joint.clone();
             match &mut kind {
                 crate::joints::JointKind::Hinge { axis, .. } | crate::joints::JointKind::Slider { axis, .. } => {
-                    *axis = slot.place.rotate(*axis)
+                    *axis = place.rotate(*axis)
                 }
                 _ => {}
             }
             let pose = |id: EntityId| self.state.entities.get(id).map(|e| (e.pos, e.rot));
             let Some(pa) = pose(a) else { continue };
             let pb = b.and_then(|b| pose(b).map(|(p, q)| (b, p, q)));
-            let at_b = slot.place.point(j.at_b.unwrap_or(j.at));
-            let link = crate::joints::JointLink::between(kind, slot.place.point(j.at), at_b, pa, pb);
+            let at_b = place.point(j.at_b.unwrap_or(j.at));
+            let link = crate::joints::JointLink::between(kind, place.point(j.at), at_b, pa, pb);
             self.add_joint(a, link);
         }
-        for c in &slot.def.chains {
-            self.build_chain(c, &slot.place, region, &named);
+        for c in &def.chains {
+            self.build_chain(c, place, region, &named);
         }
-        for n in &slot.def.npcs {
-            let def = match n.puppet() {
+        for n in &def.npcs {
+            let puppet = match n.puppet() {
                 Ok(d) => d,
                 Err(e) => {
-                    log::warn!("room {}: {e}", slot.key);
+                    log::warn!("room {}: {e}", key);
                     continue;
                 }
             };
             // A seated performer stands where its seat's `sit` socket puts it.
-            let (pos, yaw) = slot.def.seat_spot(n).ok().flatten().unwrap_or((n.pos, n.yaw));
-            let feet = slot.place.point(pos);
-            let dir = slot.place.rotate(Vec3::new(yaw.to_radians().sin(), 0.0, yaw.to_radians().cos()));
+            let (pos, yaw) = def.seat_spot(n).ok().flatten().unwrap_or((n.pos, n.yaw));
+            let feet = place.point(pos);
+            let dir = place.rotate(Vec3::new(yaw.to_radians().sin(), 0.0, yaw.to_radians().cos()));
             let facing = dir.x.atan2(dir.z);
             let points = match &n.ai {
                 crate::ai::AiDef::Patrol { points, .. } | crate::ai::AiDef::Guard { points, .. } => {
-                    points.iter().map(|p| slot.place.point(Vec3::new(p[0], n.pos.y, p[1]))).collect()
+                    points.iter().map(|p| place.point(Vec3::new(p[0], n.pos.y, p[1]))).collect()
                 }
                 _ => Vec::new(),
             };
             let mut ai = crate::ai::Ai::new(n.ai.clone(), feet, points, n.speed, n.hop, facing);
             match n.perform() {
                 Ok(p) => ai.perform = p,
-                Err(e) => log::warn!("room {}: {e}", slot.key),
+                Err(e) => log::warn!("room {}: {e}", key),
             }
             let name = if n.name.is_empty() { "npc" } else { &n.name };
-            self.spawn_npc(name, feet, facing, def, Some(ai), Some(region));
+            self.spawn_npc(name, feet, facing, puppet, Some(ai), Some(region));
         }
-        for l in &slot.def.labels {
+        for l in &def.labels {
             if let Some(p) = l.pos {
-                let label = l.to_label(&slot.place, p);
+                let label = l.to_label(place, p);
                 self.state.statics.add_label_to(region, label);
             }
         }
-        self.state.world.rooms[id as usize].built = true;
     }
 
     /// Ties soft bodies with `attach` to the named object's body.
@@ -794,6 +782,7 @@ impl Sim {
         w.props_spawned = std::mem::take(&mut st.world.props_spawned);
         w.interest = std::mem::take(&mut st.world.interest);
         st.world = w;
+        self.load_plaza();
         // Keep the player in the same spot of their room if it moved.
         if let (Some((key, old)), Some(pid)) = (player_room, self.state.player) {
             if let Some(new) = self.state.world.room(&key).map(|r| r.place) {
@@ -848,7 +837,7 @@ impl Sim {
         let Some(pid) = self.state.player else { return false };
         let (p, dir) = match self.state.world.current_room.and_then(|i| self.state.world.rooms.get(i as usize)) {
             Some(r) => (r.outside, -r.inward),
-            None => (Vec3::new(0.0, 0.0, 6.0), Vec3::Z),
+            None => (crate::plaza::START, -Vec3::Z),
         };
         self.set_position(pid, p);
         self.face(pid, dir);
@@ -882,12 +871,8 @@ impl Sim {
             if st.statics.activate(&mut st.physics, RegionKey::Hub) {
                 self.wake_entities(RegionKey::Hub);
             } else {
-                let (mut blocks, mut decor) = hub_blocks(&st.world);
-                // The stations where the player finds the game and the tools (`plaza`); the
-                // welcome line over them is the window's (a line, in the player's language).
-                let (more_blocks, more_decor) = crate::plaza::blocks();
-                blocks.extend(more_blocks);
-                decor.extend(more_decor);
+                let (blocks, mut decor) = hub_blocks(&st.world);
+                decor.extend(crate::plaza::marks());
                 for b in blocks {
                     st.statics.add_to(&mut st.physics, RegionKey::Hub, b);
                 }
@@ -895,8 +880,10 @@ impl Sim {
                     st.statics.add_decor(&mut st.physics, RegionKey::Hub, d);
                 }
                 // Signs beside each corridor mouth naming its wings.
-                for (board, label) in wing_signs(&st.world) {
-                    st.statics.add_decor(&mut st.physics, RegionKey::Hub, board);
+                for (parts, label) in wing_signs(&st.world) {
+                    for part in parts {
+                        st.statics.add_decor(&mut st.physics, RegionKey::Hub, part);
+                    }
                     st.statics.add_label_to(RegionKey::Hub, label);
                 }
                 // Room names on the corridor floor in front of each door.
@@ -908,14 +895,17 @@ impl Sim {
                             text: name,
                             pos: r.outside + r.inward * 0.6 + Vec3::Y * 0.03,
                             size: 0.55,
-                            color: Color::hex("#5a4a36"),
+                            color: Color::hex("#ffe9c4"),
                             mode: crate::zones::LabelMode::Floor,
                             facing: Facing::South,
                             lean: 0.0,
                         },
                     );
                 }
-                crate::plaza::spawn(self);
+                // The plaza itself, from its file.
+                if let Some(def) = self.state.world.plaza.clone() {
+                    self.furnish(crate::plaza::FILE, &def, &Placement::new(def.layout.origin, 0), RegionKey::Hub);
+                }
             }
             self.state.world.hub_built = true;
         } else if !hub_near && self.state.statics.is_active(RegionKey::Hub) {

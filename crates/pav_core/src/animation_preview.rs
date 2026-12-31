@@ -320,6 +320,7 @@ impl PreviewState {
             player: Some(subject),
             puppet_def: (*self.puppet).clone(),
             room: None,
+            scenery: None,
             config,
             events: Vec::new(),
             projectiles: Vec::new(),

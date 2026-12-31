@@ -43,14 +43,30 @@ pub struct LightSettings {
     /// Sun compass direction (degrees).
     pub sun_azimuth: f32,
     pub sun_intensity: f32,
+    /// The sunlight's colour (sRGB hex; empty: a warm white).
+    pub sun_color: String,
     pub ambient: f32,
+    /// The fill light's colours from above and from the ground (sRGB hex; empty: a neutral
+    /// day). Cool above and warm below under a low warm sun is evening.
+    pub sky_color: String,
+    pub ground_color: String,
     pub shadows: bool,
     pub shadow_radius: f32,
 }
 
 impl Default for LightSettings {
     fn default() -> Self {
-        Self { sun_elevation: 58.0, sun_azimuth: 215.0, sun_intensity: 0.55, ambient: 1.0, shadows: true, shadow_radius: 30.0 }
+        Self {
+            sun_elevation: 58.0,
+            sun_azimuth: 215.0,
+            sun_intensity: 0.55,
+            sun_color: String::new(),
+            ambient: 1.0,
+            sky_color: String::new(),
+            ground_color: String::new(),
+            shadows: true,
+            shadow_radius: 30.0,
+        }
     }
 }
 
@@ -59,7 +75,10 @@ impl Tunable for LightSettings {
         v.float("sun_elevation", &mut self.sun_elevation, 5.0, 90.0, "Sun height (degrees)");
         v.float("sun_azimuth", &mut self.sun_azimuth, 0.0, 360.0, "Sun compass direction (degrees)");
         v.float("sun_intensity", &mut self.sun_intensity, 0.0, 2.0, "Direct light strength");
+        v.color("sun_color", &mut self.sun_color, "Sunlight colour (hex; empty = warm white)");
         v.float("ambient", &mut self.ambient, 0.0, 2.0, "Sky/ground fill light multiplier");
+        v.color("sky_color", &mut self.sky_color, "Fill light from above (hex; empty = neutral)");
+        v.color("ground_color", &mut self.ground_color, "Fill light from the ground (hex; empty = neutral)");
         v.bool("shadows", &mut self.shadows, "Sun shadows");
         v.float("shadow_radius", &mut self.shadow_radius, 5.0, 120.0, "Shadowed area around the camera (m)");
     }
@@ -393,7 +412,11 @@ pub struct ViewSettings {
     pub water_speed: f32,
     pub water_fade: f32,
     pub water_rain: f32,
+    /// The sky: its colour at the horizon (the fog's and the void's too), its colour overhead
+    /// (empty: one flat colour) and how many stars show (0 = none).
     pub sky: String,
+    pub sky_top: String,
+    pub stars: f32,
     pub fog: bool,
     pub fog_start: f32,
     pub fog_end: f32,
@@ -440,6 +463,8 @@ impl Default for ViewSettings {
             water_fade: 1.4,
             water_rain: 0.0,
             sky: "#8fb8d8".into(),
+            sky_top: String::new(),
+            stars: 0.0,
             fog: true,
             fog_start: 48.0,
             fog_end: 80.0,
@@ -468,14 +493,53 @@ pub fn room_view_map(
 }
 
 impl ViewSettings {
-    /// Applies a map of view settings (paths as in `pav params prefix=view`, without `view.`),
-    /// including the text-valued `sky` colour. Returns unknown keys.
+    /// Applies a map of view settings (paths as in `pav params prefix=view`, without `view.`).
+    /// Returns unknown keys.
     pub fn apply(&mut self, map: &std::collections::BTreeMap<String, pav_core::params::ParamValue>) -> Vec<String> {
-        let mut rest = map.clone();
-        if let Some(pav_core::params::ParamValue::Text(t)) = rest.remove("sky") {
-            self.sky = t;
+        pav_core::params::apply_map(self, map)
+    }
+
+    /// These settings on the way to `to` (`t` 0..1): the light, the sky, the air and the grading
+    /// change smoothly, everything else is already `to`'s. For walking from one place's look
+    /// into another's.
+    pub fn blend(&self, to: &ViewSettings, t: f32) -> ViewSettings {
+        let mut v = to.clone();
+        if t >= 1.0 {
+            return v;
         }
-        pav_core::params::apply_map(self, &rest)
+        let f = |a: f32, b: f32| a + (b - a) * t;
+        let turn = |a: f32, b: f32| (a + ((b - a + 540.0).rem_euclid(360.0) - 180.0) * t).rem_euclid(360.0);
+        let hex = |a: &str, b: &str, own: &str| {
+            let read = |s: &str| Color::try_hex(s).unwrap_or(Color::hex(own));
+            if a == b { b.to_string() } else { pav_core::color::to_hex(read(a).lerp(read(b), t)) }
+        };
+        let (l, n) = (&self.light, &to.light);
+        v.light.sun_elevation = f(l.sun_elevation, n.sun_elevation);
+        v.light.sun_azimuth = turn(l.sun_azimuth, n.sun_azimuth);
+        v.light.sun_intensity = f(l.sun_intensity, n.sun_intensity);
+        v.light.ambient = f(l.ambient, n.ambient);
+        // (The colours the empty strings stand for: see where the scene's lights are set.)
+        v.light.sun_color = hex(&l.sun_color, &n.sun_color, "#fff9ef");
+        v.light.sky_color = hex(&l.sky_color, &n.sky_color, "#bfc6d4");
+        v.light.ground_color = hex(&l.ground_color, &n.ground_color, "#a29c95");
+        v.sky = hex(&self.sky, &to.sky, "#8fb8d8");
+        if !(self.sky_top.is_empty() && to.sky_top.is_empty()) {
+            let of = |v: &ViewSettings| if v.sky_top.is_empty() { v.sky.clone() } else { v.sky_top.clone() };
+            v.sky_top = hex(&of(self), &of(to), "#8fb8d8");
+        }
+        v.stars = f(self.stars, to.stars);
+        v.exposure = f(self.exposure, to.exposure);
+        v.saturation = f(self.saturation, to.saturation);
+        v.bloom = f(self.bloom, to.bloom);
+        v.haze = f(self.haze, to.haze);
+        v.haze_height = f(self.haze_height, to.haze_height);
+        v.shafts = f(self.shafts, to.shafts);
+        v.halos = f(self.halos, to.halos);
+        if self.fog && to.fog {
+            v.fog_start = f(self.fog_start, to.fog_start);
+            v.fog_end = f(self.fog_end, to.fog_end);
+        }
+        v
     }
 
     /// How far along the ground the camera may sit from the player (`CameraRig::max_reach`):
@@ -534,6 +598,9 @@ impl Tunable for ViewSettings {
         v.float("water_speed", &mut self.water_speed, 0.3, 4.0, "Ripple speed (m/s)");
         v.float("water_fade", &mut self.water_fade, 0.2, 8.0, "Seconds for a ripple to lose half its height");
         v.float("water_rain", &mut self.water_rain, 0.0, 3.0, "Raindrops per square metre per second on water");
+        v.color("sky", &mut self.sky, "Sky at the horizon, and the fog (hex)");
+        v.color("sky_top", &mut self.sky_top, "Sky overhead (hex; empty = the same)");
+        v.float("stars", &mut self.stars, 0.0, 1.0, "Stars in the sky (0 = none)");
         v.bool("fog", &mut self.fog, "Distance fog (hides streaming edges)");
         v.float("fog_start", &mut self.fog_start, 5.0, 300.0, "Fog starts at this distance from the camera target (m)");
         v.float("fog_end", &mut self.fog_end, 10.0, 400.0, "Fog is complete at this distance (m)");
@@ -581,6 +648,9 @@ fn v3(c: Color) -> Vec3 {
 }
 
 fn style_of(look: Look, ov: StyleOverride) -> Style {
+    if look == Look::Rift {
+        return Style::Rift;
+    }
     match ov {
         StyleOverride::Flat => return Style::Flat,
         StyleOverride::Cel => return Style::Cel,
@@ -592,6 +662,7 @@ fn style_of(look: Look, ov: StyleOverride) -> Style {
         Look::Cel => Style::Cel,
         Look::Lit => Style::Lit,
         Look::Unlit => Style::Unlit,
+        Look::Rift => Style::Rift,
     }
 }
 
@@ -860,6 +931,7 @@ impl ViewBuilder {
                             color: Vec3::new(1.0, 0.6, 0.25) * 6.0 * fade,
                             radius: radius * 5.0,
                             shadows: false,
+                            halo: true,
                         });
                     }
                     // Smoke puffs drifting up.
@@ -1139,13 +1211,22 @@ impl ViewBuilder {
         let (el, az) = (l.sun_elevation.to_radians(), l.sun_azimuth.to_radians());
         let to_sun = Vec3::new(az.sin() * el.cos(), el.sin(), -az.cos() * el.cos());
         scene.sun.direction = -to_sun;
-        scene.sun.color = Vec3::new(1.0, 0.95, 0.86) * l.sun_intensity;
+        let tint = |hex: &str, own: Vec3| Color::try_hex(hex).map_or(own, v3);
+        scene.sun.color = tint(&l.sun_color, Vec3::new(1.0, 0.95, 0.86)) * l.sun_intensity;
         scene.sun.shadows = l.shadows;
         scene.sun.shadow_radius = l.shadow_radius;
         scene.sun.shadow_center = rig.target;
-        scene.ambient.sky *= l.ambient;
-        scene.ambient.ground *= l.ambient;
+        scene.ambient.sky = tint(&l.sky_color, scene.ambient.sky) * l.ambient;
+        scene.ambient.ground = tint(&l.ground_color, scene.ambient.ground) * l.ambient;
         scene.clear_color = v3(Color::try_hex(&settings.sky).unwrap_or(Color::hex("#8fb8d8")));
+        scene.sky = Color::try_hex(&settings.sky_top).map(|top| rs::Sky { top: v3(top), stars: settings.stars });
+        // Smoke and dust take the light they are in: pale in the sun, dim underground.
+        let light = (scene.ambient.sky + scene.ambient.ground) * 0.5 + scene.sun.color * 0.5;
+        for b in scene.particles.iter_mut().filter(|b| !b.additive) {
+            for c in [&mut b.color0, &mut b.color1] {
+                *c = (c.truncate() * light).extend(c.w);
+            }
+        }
 
         scene.style = rs::StyleSettings {
             flat_shadow: settings.flat_shadow,
@@ -1583,7 +1664,7 @@ fn restyle_parts(scene: &mut Scene, objects: StyleOverride, environment: StyleOv
     let pick = |style: Style, flags: u32| -> Style {
         let ov = if flags & rs::flags::OBJECT != 0 { objects } else { environment };
         match (style, ov) {
-            (Style::Unlit, _) | (_, StyleOverride::PerObject) => style,
+            (Style::Unlit | Style::Rift, _) | (_, StyleOverride::PerObject) => style,
             (_, StyleOverride::Flat) => Style::Flat,
             (_, StyleOverride::Cel) => Style::Cel,
             (_, StyleOverride::Lit) => Style::Lit,
@@ -1856,6 +1937,7 @@ pub fn emit_object(scene: &mut Scene, o: &RenderObject, ov: StyleOverride, now: 
                 color: Vec3::new(1.0, 0.2, 0.1) * 1.5,
                 radius: 2.5,
                 shadows: false,
+                halo: true,
             });
         }
     }
@@ -2162,6 +2244,7 @@ pub(crate) fn emit_prim(
             color: color * emissive,
             radius: 4.0 + emissive * 2.0,
             shadows: false,
+            halo: true,
         });
     }
 }
@@ -2222,7 +2305,13 @@ pub fn emit_shape(
         }
     }
     if emissive > 0.5 {
-        lights.push(rs::PointLight { position: pos, color: color * emissive, radius: 4.0 + emissive * 2.0, shadows: false });
+        lights.push(rs::PointLight {
+            position: pos,
+            color: color * emissive,
+            radius: 4.0 + emissive * 2.0,
+            shadows: false,
+            halo: true,
+        });
     }
 }
 

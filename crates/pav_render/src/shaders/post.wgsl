@@ -240,6 +240,9 @@ fn air_light(px: vec2<i32>, dims: vec2<i32>) -> vec4<f32> {
         let n = u32(post.sun_color.w);
         for (var i = 0u; i < n; i++) {
             let pl = point_lights[i];
+            if (pl.color.w < -0.5) {
+                continue;
+            }
             let r = pl.pos_radius.w;
             let tc = dot(pl.pos_radius.xyz - ro, rd);
             let hd = max(length(ro + rd * tc - pl.pos_radius.xyz), 0.03);

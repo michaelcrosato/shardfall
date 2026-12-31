@@ -436,7 +436,11 @@ impl Sim {
         }
         let feet = self.feet(self.state.player?)?;
         let edge = crate::world::PLAZA_HALF + 4.0;
-        (feet.x.abs() < edge && feet.z.abs() < edge).then(|| crate::frame::PlazaHud { near: crate::plaza::near(feet), feet })
+        (feet.x.abs() < edge && feet.z.abs() < edge).then(|| crate::frame::PlazaHud {
+            near: crate::plaza::near(feet),
+            feet,
+            through: crate::plaza::in_rift(feet),
+        })
     }
 
     pub fn feet(&self, id: EntityId) -> Option<Vec3> {
@@ -999,12 +1003,8 @@ impl Sim {
             }
             crate::prop_preview::StudioMode::World => {}
         }
-        let room = self
-            .state
-            .world
-            .current_room
-            .and_then(|i| self.state.world.rooms.get(i as usize))
-            .map(|r| crate::frame::RoomInfo { id: r.id, key: r.key.clone(), def: r.def.clone(), quarters: r.place.quarters });
+        let scenery = self.state.world.scenery();
+        let room = scenery.clone().filter(|_| self.state.world.current_room.is_some());
         let c = &self.state.courses;
         let viewer_pos = self.viewer.and_then(|v| self.state.entities.get(v)).map(|e| e.pos);
         let invuln = match self.viewer.filter(|_| viewer_pos.is_some()) {
@@ -1105,6 +1105,7 @@ impl Sim {
             player: if viewer_pos.is_some() { self.viewer } else { self.state.player },
             puppet_def: self.config.puppet.clone(),
             room,
+            scenery,
             config: self.config_arc.clone(),
             events: self.events.clone(),
             projectiles: self

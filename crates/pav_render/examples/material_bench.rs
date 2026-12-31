@@ -34,6 +34,7 @@ impl Table {
             Look::Cel => Style::Cel,
             Look::Lit => Style::Lit,
             Look::Unlit => Style::Unlit,
+            Look::Rift => Style::Rift,
         };
         let slot = self.rows.len() as u32;
         self.rows.push(GpuMaterial::from_words(&packed.gpu.words()));
@@ -111,6 +112,7 @@ fn room(table: &mut Table, aspect: f32, on: bool, every: Option<&str>) -> Scene 
         color: Vec3::new(1.0, 0.65, 0.35) * 1.6,
         radius: 8.0,
         shadows: false,
+        halo: true,
     });
     let id = Quat::IDENTITY;
     // Floor: 4 m tiles, as the game lays them.

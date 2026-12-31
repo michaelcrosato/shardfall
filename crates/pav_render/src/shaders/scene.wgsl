@@ -22,6 +22,8 @@ struct Globals {
     cut3: vec4<f32>,         // x front cut distance, y front cut on, z the front cut and fade keep what is below this height (the ground)
     wind: vec4<f32>,        // xy direction (world x, z), z strength, w gust speed
     push: vec4<f32>,         // xyz the pusher's feet (grass bends away), w radius (0 = none)
+    horizon: vec4<f32>,      // rgb the sky at the horizon (the clear colour)
+    sky_top: vec4<f32>,      // rgb the sky overhead; w stars (0..1)
 };
 
 struct PointLight {
@@ -210,7 +212,8 @@ fn quantize(x: f32, bands: f32) -> f32 {
 
 // `pbr`: a material's roughness and metallic; x < 0 keeps the legacy shading exactly.
 fn shade(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, emissive: f32, style: u32, flags: u32, pbr: vec2<f32>) -> vec3<f32> {
-    if (style == 3u) {
+    if (style >= 3u) {
+        // (A ball or a capsule with the rift look only glows: the whirl needs a face.)
         return apply_fog(p, albedo * max(1.0, 1.0 + emissive));
     }
     var sh = 1.0;
@@ -362,8 +365,8 @@ fn vs_mesh(v: MeshIn, i: InstIn) -> MeshOut {
     o.normal = normalize(n);
     o.color = vec4<f32>(i.color.rgb * v.color.rgb, i.color.a);
     o.params = i.params;
-    if ((i.params.w & 0xfffu) != 0u) {
-        // The part-local metric frame (unit axes along the columns), for materials.
+    if ((i.params.w & 0xfffu) != 0u || i.params.x == 4u) {
+        // The part-local metric frame (unit axes along the columns), for materials and rifts.
         let ax = vec3<f32>(length(c0), length(c1), length(c2));
         let rel = wp.xyz - i.m3.xyz;
         o.local = vec3<f32>(dot(rel, c0) / max(ax.x, 1e-6), dot(rel, c1) / max(ax.y, 1e-6), dot(rel, c2) / max(ax.z, 1e-6));
@@ -373,12 +376,45 @@ fn vs_mesh(v: MeshIn, i: InstIn) -> MeshOut {
     return o;
 }
 
+// A rift: energy whirling into the middle of a pane or a disc (it faces along the part's
+// thinnest side), in the surface's own colour with white-hot veins.
+fn rift(local: vec3<f32>, ext: vec3<f32>, base: vec3<f32>, power: f32) -> vec3<f32> {
+    var p = local.xy;
+    var e = ext.xy;
+    if (ext.y <= ext.x && ext.y <= ext.z) {
+        p = local.xz;
+        e = ext.xz;
+    } else if (ext.x < ext.z) {
+        p = local.zy;
+        e = ext.zy;
+    }
+    e = max(e, vec2<f32>(1e-4));
+    let t = g.params.x;
+    let m = p / min(e.x, e.y);
+    let r = length(m);
+    let a = atan2(m.y, m.x) + 1.8 / (r + 0.35) - t * 0.5;
+    let d = vec2<f32>(cos(a), sin(a)) * r;
+    let warp = vnoise(vec3<f32>(d * 2.1, t * 0.3), 7u);
+    let n = vnoise(vec3<f32>(d * 3.2 + warp * 2.0, t * 0.45 + 9.0), 11u);
+    let veins = pow(1.0 - abs(2.0 * vnoise(vec3<f32>(d * 2.5 + n * 1.4, t * 0.35 + 31.0), 17u) - 1.0), 7.0);
+    let rim = smoothstep(0.7, 1.05, length(p / e));
+    let heart = exp(-r * r * 4.0);
+    var c = base * (0.10 + 0.5 * n * n + 0.8 * veins + 0.9 * rim + 0.5 * heart);
+    c += mix(base, vec3<f32>(1.0), 0.7) * (veins * veins * 0.7 + heart * 0.45);
+    return c * (1.0 + power);
+}
+
 @fragment
 fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> FsOut {
     if (cut_away(in.world, in.clip.xy, in.params.y, false)) {
         discard;
     }
     var o: FsOut;
+    if (in.params.x == 4u) {
+        o.color = vec4<f32>(apply_fog(in.world, rift(in.local, in.ext, in.color.rgb, in.color.a)), 1.0);
+        o.normal = vec4<f32>(normalize(in.normal), 0.0);
+        return o;
+    }
     var albedo = in.color.rgb;
     var emis = in.color.a;
     var pbr = vec2<f32>(-1.0, 0.0);
@@ -667,4 +703,50 @@ fn fs_text(in: GlyphOut) -> FsOut {
     o.color = vec4<f32>(apply_fog(in.world, in.color.rgb), a);
     o.normal = group_out(normalize(in.normal), in.params.y, 0u);
     return o;
+}
+
+// ---- Sky --------------------------------------------------------------------------------------
+// Behind everything, on the far plane: the horizon's colour (which the fog fades to) rising into
+// the colour overhead, the sun's glow and disc where its light comes from, and stars.
+
+struct SkyOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vs_sky(@builtin(vertex_index) vi: u32) -> SkyOut {
+    let p = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u)) * 2.0 - 1.0;
+    var o: SkyOut;
+    o.pos = vec4<f32>(p, 1.0, 1.0);
+    o.ndc = p;
+    return o;
+}
+
+fn sky_hash(p: vec3<f32>) -> vec3<f32> {
+    var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yxx) * q.zyx);
+}
+
+@fragment
+fn fs_sky(i: SkyOut) -> FsOut {
+    let far = g.inv_view_proj * vec4<f32>(i.ndc, 1.0, 1.0);
+    let rd = normalize(far.xyz / far.w - g.eye.xyz);
+    let up = clamp(rd.y, 0.0, 1.0);
+    var c = mix(g.horizon.rgb, g.sky_top.rgb, pow(smoothstep(0.0, 0.62, up), 0.75));
+    let s = max(dot(rd, -g.sun_dir.xyz), 0.0);
+    let above = smoothstep(-0.02, 0.08, rd.y);
+    c += g.sun_color.rgb * above * (pow(s, 5.0) * 0.16 + pow(s, 48.0) * 0.35 + smoothstep(0.99945, 0.9997, s) * 5.0);
+    if (g.sky_top.w > 0.0 && rd.y > 0.0) {
+        let q = rd * 95.0;
+        let h = sky_hash(floor(q));
+        let d = length(fract(q) - vec3<f32>(0.35) - h * 0.3);
+        let twinkle = 0.75 + 0.25 * sin(g.params.x * (1.0 + 3.0 * h.y) + h.z * 40.0);
+        c += vec3<f32>(0.85, 0.92, 1.0) * smoothstep(0.17, 0.02, d) * step(0.93, h.x) * twinkle * g.sky_top.w * smoothstep(0.02, 0.35, rd.y);
+    }
+    var out: FsOut;
+    out.color = vec4<f32>(c, 1.0);
+    out.normal = vec4<f32>(0.0);
+    return out;
 }

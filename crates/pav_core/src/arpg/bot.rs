@@ -45,6 +45,9 @@ pub struct Bot {
     /// The level's walkable grid with its rift gates and kegs blocked, for the level (seed,
     /// depth) and the number of kegs still standing it was made for (`walk_grid`).
     walk: Option<((u64, u32, usize), Arc<NavGrid>)>,
+    /// Trials: what is left of the way to the mark, for the trial it was planned for (its id
+    /// and the tick it began).
+    way: (String, u64, Vec<Vec3>),
 }
 
 /// Rift gates take whoever comes within a metre of them; the bot's walks keep this far off.
@@ -130,6 +133,9 @@ impl Bot {
                 self.stats.dodges += 1;
                 return f;
             }
+        }
+        if let Some(f) = self.play_trial(sim, g, me, f) {
+            return f;
         }
         // Target: the nearest living monster (in levels: one close by, or one already fighting).
         let lv = g.level.as_deref();
@@ -229,6 +235,130 @@ impl Bot {
             }
         }
         f
+    }
+
+    /// A trial whose goal is not a fight: along the way to the mark (waiting for spikes to
+    /// fall), from pile to pile, up to the kegs and totems, or out of everything's way. `None`:
+    /// fight as anywhere.
+    fn play_trial(&mut self, sim: &Sim, g: &super::Game, me: Vec3, mut f: InputFrame) -> Option<InputFrame> {
+        use super::mechanics::FeatureKind;
+        use super::trials::Goal;
+        let t = g.trial.as_ref()?;
+        if t.over {
+            return Some(InputFrame::default());
+        }
+        let lv = g.level.as_deref()?;
+        let head = |f: &mut InputFrame, to: Vec3| {
+            let d = flat(to - me);
+            let n = steer(sim, me, d.normalize_or_zero(), d.length().min(1.2));
+            f.move_dir = Vec2::new(n.x, n.z);
+        };
+        match t.goal {
+            Goal::Reach => {
+                let began = sim.state.tick.saturating_sub(((t.seconds - t.left) * 60.0).round() as u64);
+                if self.way.0 != t.id || self.way.1.abs_diff(began) > 90 {
+                    self.way = (t.id.clone(), began, t.way[1..].to_vec());
+                }
+                let way = &mut self.way.2;
+                // On to the next point at each one, or past it (a rift gate carries on).
+                while way.len() > 1
+                    && (flat(way[0] - me).length() < 0.9 || flat(way[1] - me).length() + 6.0 < flat(way[0] - me).length())
+                {
+                    way.remove(0);
+                }
+                let next = *way.first()?;
+                let step = flat(next - me).normalize_or_zero() * 0.9;
+                let on = |f: &super::mechanics::Feature, half: f32, p: Vec3| {
+                    (p.x - f.pos.x).abs() < half + 0.4 && (p.z - f.pos.z).abs() < half + 0.4
+                };
+                // Spikes strike as they come up: onto a plate only with time to cross it.
+                let wait = lv.features.iter().any(|x| match &x.kind {
+                    FeatureKind::Spikes { half, period, phase, .. } if on(x, *half, me + step) && !on(x, *half, me) => {
+                        (period - 0.5 - (lv.time + phase).rem_euclid(*period)).rem_euclid(*period) < 1.0
+                    }
+                    _ => false,
+                });
+                if !wait {
+                    let d = flat(next - me).normalize_or_zero();
+                    f.move_dir = Vec2::new(d.x, d.z);
+                    // A low wall in the way: round it.
+                    if sim.raycast(me + Vec3::Y * 0.45, d, 1.6, None).is_some() {
+                        head(&mut f, next);
+                    }
+                }
+                Some(f)
+            }
+            Goal::Collect | Goal::Most if t.goal == Goal::Collect || t.gold => {
+                let near = |a: &&super::loot::GoldPile, b: &&super::loot::GoldPile| {
+                    flat(a.pos - me).length().total_cmp(&flat(b.pos - me).length())
+                };
+                head(&mut f, g.gold.iter().min_by(near)?.pos);
+                Some(f)
+            }
+            Goal::Break | Goal::Defeat => {
+                // Kegs first, and for a sleeping pack the keg is the weapon.
+                let (p, h, r) = g
+                    .actors
+                    .iter()
+                    .filter(|(_, a)| !a.dead && (a.team == Team::Neutral || (t.goal == Goal::Break && a.family == "totem")))
+                    .filter_map(|(id, a)| feet_of(sim, *id).map(|(p, h)| (p, h, a.radius)))
+                    .min_by(|a, b| flat(a.0 - me).length().total_cmp(&flat(b.0 - me).length()))?;
+                let dist = flat(p - me).length();
+                f.aim = Some(p + Vec3::Y * h * 0.5);
+                let d = data();
+                let ready = g
+                    .hero_actor()
+                    .is_some_and(|a| d.skill_id("fireball").is_some_and(|i| a.cooldown(i) <= 0.0 && a.mana >= d.skill(i).cost));
+                if dist < 9.0 && ready {
+                    f.held |= SLOT_BUTTONS[1];
+                    f.pressed |= SLOT_BUTTONS[1];
+                } else if dist < r + 1.7 {
+                    f.held |= SLOT_BUTTONS[0];
+                    f.pressed |= SLOT_BUTTONS[0];
+                } else {
+                    head(&mut f, p);
+                }
+                Some(f)
+            }
+            Goal::Survive if t.fragile => {
+                // Away from every monster and wall, and out of the line of every shot.
+                let mut away = Vec3::ZERO;
+                for (id, a) in g.actors.iter().filter(|(_, a)| a.team == Team::Monster && !a.dead) {
+                    let Some((p, _)) = feet_of(sim, *id) else { continue };
+                    let d = flat(me - p);
+                    away += d.normalize_or(Vec3::X) * (6.0 / (d.length() - a.radius).max(0.5));
+                }
+                let mut near_shot = false;
+                for s in g.shots.iter().filter(|s| s.team == Team::Monster) {
+                    let v = flat(s.vel);
+                    let to = flat(me - s.pos);
+                    let along = to.dot(v.normalize_or_zero());
+                    let side = to - v.normalize_or_zero() * along;
+                    if along > -0.5 && along < 7.0 && side.length() < 1.3 {
+                        let out = side.normalize_or(Vec3::new(-v.z, 0.0, v.x).normalize_or(Vec3::X));
+                        away += out * 14.0;
+                        near_shot |= along < 1.6;
+                    }
+                }
+                let r = lv.layout.rooms[0].rect;
+                let c = Vec3::new(r.center().x, 0.0, r.center().y);
+                let edge = flat(me - c);
+                let half = r.size() * 0.5;
+                for (d, h, n) in [(edge.x, half.x, Vec3::X), (edge.z, half.y, Vec3::Z)] {
+                    away -= n * d.signum() * (3.0 / (h - d.abs()).max(0.3)).powi(2);
+                }
+                // Round the room, not into a corner.
+                away += Vec3::new(-edge.z, 0.0, edge.x).normalize_or(Vec3::X) * 1.2;
+                let d = steer(sim, me, away.normalize_or(Vec3::X), 1.2);
+                f.move_dir = Vec2::new(d.x, d.z);
+                if near_shot && g.hero_actor().is_some_and(|a| a.dodge_cd <= 0.0) {
+                    f.pressed |= buttons::DODGE;
+                    f.held |= buttons::DODGE;
+                }
+                Some(f)
+            }
+            _ => None,
+        }
     }
 
     /// Nothing to fight: pick up what dropped nearby (what the loot filter would take), like

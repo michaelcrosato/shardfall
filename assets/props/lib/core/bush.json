@@ -1,0 +1,23 @@
+{"format":2,"name":"bush","unit":"cm","mat":"leaf",
+"description":"A low rounded bush of leaf masses that sway, with a few small blossoms.",
+"tags":["bush","shrub","hedge","foliage","garden","nature"],
+"category":"vegetation",
+"materials":{
+"bloom":{"color":"#f2a7b8"},
+"leaf":{"color":"#4f8445"},
+"leaf_hi":{"color":"#74a956"}},
+"parts":{
+"blooms":{"pos":[0,30,0],"mat":"bloom","solid":false,"parts":{
+  "a":{"type":"sphere","radius":5,"pos":[-22,28,30],"sway":"leaves"},
+  "b":{"type":"sphere","radius":5,"pos":[18,34,26],"sway":"leaves"},
+  "c":{"type":"sphere","radius":4.5,"pos":[44,14,24],"sway":"leaves"},
+  "d":{"type":"sphere","radius":4.5,"pos":[-54,10,34],"sway":"leaves"},
+  "e":{"type":"sphere","radius":5,"pos":[0,10,41],"sway":"leaves"}}},
+"body":{"type":"ellipsoid","size":[92,62,80],"pos":[0,31,0],"sway":"leaves"},
+"crown":{"type":"ellipsoid","size":[56,38,50],"pos":[4,54,2],"mat":"leaf_hi","sway":"leaves"},
+"lobe_a":{"type":"ellipsoid","size":[60,46,56],"pos":[-42,23,12],"sway":"leaves"},
+"lobe_b":{"type":"ellipsoid","size":[62,50,60],"pos":[42,25,-6],"sway":"leaves"}},
+"params":{
+"bloom":{"choices":["flowers","none"],"set":{"blooms.chance":[1,0]}}},
+"presets":{
+"plain":{"bloom":"none"}}}

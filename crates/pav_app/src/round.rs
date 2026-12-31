@@ -7,7 +7,7 @@
 //!   second; the others' heroes are drawn where they are when they're on the same depth. They
 //!   are view objects only, so they never touch this copy's world.
 //! - Shared world: `crate::coop` (several heroes in one world, kept in lockstep), co-op or versus.
-//! - Moments: each load plays one short moment (`pav_core::arpg::moments`), the same on every
+//! - Moments (52in1's challenges): each load plays one trial (`pav_core::arpg::trials`), the same on every
 //!   copy; the copy reports whether its player cleared it, then holds still.
 
 use std::collections::BTreeMap;
@@ -88,8 +88,8 @@ pub struct RoundOut {
     pub build: Option<(u64, &'static str)>,
     /// Build the shared world (every player's hero) from this seed (`Round::coop`).
     pub build_shared: Option<u64>,
-    /// Build this moment from the seed.
-    pub build_moment: Option<(String, u64)>,
+    /// Build this trial from the seed.
+    pub build_trial: Option<(String, u64)>,
     /// Hold the world still.
     pub hold: bool,
     /// Let the player steer.
@@ -119,9 +119,11 @@ pub struct Round {
     pub finish_due: bool,
     /// The players' names arrived: the app loads the fonts their scripts need.
     pub fonts_due: bool,
-    /// Moments: the moment as last seen, and whether the hero was down.
-    moment: Option<pav_core::arpg::moments::MomentView>,
+    /// Moments: the trial as last seen, and whether the hero was down.
+    trial: Option<pav_core::arpg::trials::TrialView>,
     hero_down: bool,
+    /// What the page was last told to report should the game not answer in time.
+    standby: String,
 }
 
 impl Round {
@@ -142,8 +144,9 @@ impl Round {
             coop: None,
             finish_due: false,
             fonts_due: false,
-            moment: None,
+            trial: None,
             hero_down: false,
+            standby: String::new(),
         }
     }
 
@@ -179,8 +182,8 @@ impl Round {
                     self.coop = Some(crate::coop::Coop::new(&info));
                     out.build_shared = Some(info.seed);
                 } else if info.moments() {
-                    let id = info.moment.clone().unwrap_or_else(|| pav_core::arpg::moments::MOMENTS[0].id.to_string());
-                    out.build_moment = Some((id, info.seed));
+                    let first = || pav_core::arpg::data::data().trials[0].id.clone();
+                    out.build_trial = Some((info.moment.clone().unwrap_or_else(first), info.seed));
                 } else {
                     out.build = Some((info.seed, pav_core::arpg::round::SEAT_CHARACTERS[seat % 4]));
                 }
@@ -214,8 +217,8 @@ impl Round {
                 _ => 0,
             };
             self.standing = (depth, g.hero.as_ref().map(|h| h.kills).unwrap_or(0));
-            if g.moment.is_some() {
-                self.moment = g.moment.clone();
+            if g.trial.is_some() {
+                self.trial = g.trial.clone();
                 self.hero_down = g.hero.as_ref().is_none_or(|h| h.dead);
             }
         }
@@ -243,8 +246,12 @@ impl Round {
         // holds still (no game-over screen, no next moment: the hub deals that).
         let mut decided = false;
         if info.moments() {
-            hub::moment_standing(self.moment_won());
-            decided = self.moment.as_ref().is_some_and(|m| m.outcome.is_some());
+            let now = self.trial_result().to_string();
+            if now != self.standby {
+                hub::standby(&now);
+                self.standby = now;
+            }
+            decided = self.trial.as_ref().is_some_and(|t| t.over);
             if decided && self.phase == Phase::Playing {
                 self.report();
             }
@@ -288,25 +295,34 @@ impl Round {
         }
     }
 
-    /// Moments: whether the player has cleared the moment, or would if it ended now (a moment
-    /// to survive is cleared at time-up by a hero still standing).
-    fn moment_won(&self) -> bool {
-        use pav_core::arpg::moments::Goal;
-        match &self.moment {
-            Some(m) => m.outcome.unwrap_or(m.goal == Goal::Survive && !self.hero_down),
-            None => false,
+    /// Moments: the trial's result as it stands, as the hub takes it (whether the goal is
+    /// reached, or would be if time were called now; how far the player is, out of how much, and
+    /// what that counts). A trial with no finish line has no `won`.
+    fn trial_result(&self) -> serde_json::Value {
+        use pav_core::arpg::trials::Goal;
+        let Some(t) = &self.trial else { return serde_json::json!({ "won": false, "score": 0, "target": 1 }) };
+        let mut r = serde_json::json!({ "score": t.score, "target": t.target, "label": t.label() });
+        if t.goal != Goal::Most {
+            let won = t.outcome.unwrap_or(t.goal == Goal::Survive && !self.hero_down);
+            r["won"] = won.into();
+            if won {
+                r["score"] = t.target.into();
+            }
         }
+        r
     }
 
     /// This player's result, once. Parallel and ghost: the depth reached, then kills. Moments:
-    /// cleared or not, and when.
+    /// the trial's (`trial_result`), and when.
     fn report(&mut self) {
         if self.reported || self.info.as_ref().is_none_or(|i| i.shared()) {
             return;
         }
         self.reported = true;
         if self.info.as_ref().is_some_and(|i| i.moments()) {
-            hub::result(&serde_json::json!({ "won": self.moment_won(), "time": hub::time().max(0.0) }));
+            let mut r = self.trial_result();
+            r["time"] = hub::time().max(0.0).round().into();
+            hub::result(&r);
             return;
         }
         let (depth, kills) = self.standing;

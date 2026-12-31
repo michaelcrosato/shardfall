@@ -190,7 +190,7 @@ body = "dynamic"                # dynamic | fixed | kinematic | none
 #             shadows = true, offset = [0, 0.7, 0] }   (the 4 shadow-casting lights nearest you)
 #   particles = { preset = "fire", rate = 0, color = "", size = 1, speed = 1, life = 1,
 #                 area = [0, 0, 0], offset = [0, 0.5, 0] }
-#     presets: fire smoke sparks embers fountain snow rain fireflies magic steam dust bubbles
+#     presets: fire smoke sparks embers fountain snow rain fireflies magic steam dust motes bubbles
 #     confetti (rate 0 = the preset's; area = spawn box half-size; snow/rain: put it up high and
 #     set ground = -height so drops land on the floor)
 #   distortion = { kind = "haze", radius = 1.5, strength = 0.4, period = 1.5, offset = [0, 1, 0] }

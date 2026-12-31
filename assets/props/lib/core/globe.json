@@ -1,0 +1,23 @@
+{"format":2,"name":"globe","unit":"cm","mat":"wood",
+"description":"A floor globe in a brass meridian on a turned stand, its lands raised over the sea.",
+"tags":["globe","world","map","study","library","language"],
+"category":"furniture",
+"materials":{
+"brass":{"base":"MAT/gold_trim"},
+"ice":{"color":"#f2f6f8"},
+"land":{"color":"#8fbf6a"},
+"sea":{"color":"#3f86b5"},
+"wood":{"base":"MAT/oak_planks"}},
+"parts":{
+"ball":{"pos":[0,98,0],"roll":-20,"parts":{
+  "ice":{"type":"ellipsoid","size":[34,10,34],"pos":[0,30.5,0],"mat":"ice"},
+  "land_a":{"type":"ellipsoid","size":[38,46,26],"pos":[-8,6,23],"mat":"land"},
+  "land_b":{"type":"ellipsoid","size":[30,22,24],"pos":[17,-12,21],"mat":"land"},
+  "land_c":{"type":"ellipsoid","size":[24,34,40],"pos":[26,8,-10],"mat":"land"},
+  "land_d":{"type":"ellipsoid","size":[26,30,40],"pos":[-25,-4,-10],"mat":"land"},
+  "pin":{"type":"cylinder","radius":1.8,"height":84,"segments":8,"mat":"brass"},
+  "ring":{"type":"torus","radius":38,"minor_radius":1.8,"axis":"z","mat":"brass"},
+  "sea":{"type":"sphere","radius":33,"mat":"sea"}}},
+"cup":{"type":"sphere","radius":8,"pos":[0,58,0],"mat":"brass"},
+"foot":{"type":"cone","radius":32,"radius_end":10,"height":14,"segments":16,"pos":[0,7,0]},
+"stem":{"type":"cylinder","radius":5,"height":46,"segments":10,"pos":[0,34,0]}}}

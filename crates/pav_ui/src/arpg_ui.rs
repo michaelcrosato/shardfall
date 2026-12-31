@@ -53,34 +53,78 @@ fn short(v: f32) -> String {
     }
 }
 
-/// A liquid orb: dark glass, filled from the bottom.
+/// HUD text: a dark edge under it, so it reads on a lit floor and through a spell's glow.
+pub(crate) fn text(p: &egui::Painter, at: Pos2, align: Align2, text: impl ToString, font: FontId, color: Color32) -> Rect {
+    let text = text.to_string();
+    let edge = Color32::from_black_alpha((color.a() as f32 * 0.75) as u8);
+    let d = (font.size * 0.07).clamp(1.0, 2.5);
+    for off in [EVec2::new(d, d), EVec2::new(0.0, d), EVec2::new(-d * 0.6, d * 0.4)] {
+        p.text(at + off, align, &text, font.clone(), edge);
+    }
+    p.text(at, align, text, font, color)
+}
+
+/// What to do here, on a line with a diamond before it.
+pub(crate) fn goal(p: &egui::Painter, at: Pos2, line: impl ToString, size: f32, color: Color32) {
+    let r = size * 0.36;
+    let c = at + EVec2::new(size * 0.4, size * 0.62);
+    let diamond = [EVec2::new(0.0, -r), EVec2::new(r, 0.0), EVec2::new(0.0, r), EVec2::new(-r, 0.0)];
+    p.add(Shape::convex_polygon(
+        diamond.iter().map(|d| c + *d).collect(),
+        color,
+        Stroke::new(1.0, Color32::from_black_alpha(180)),
+    ));
+    text(p, at + EVec2::new(size * 1.2, 0.0), Align2::LEFT_TOP, line, FontId::proportional(size), color);
+}
+
+/// A banner in the display face, centred.
+fn banner(p: &egui::Painter, at: Pos2, line: &str, size: f32, color: Color32) {
+    text(p, at, Align2::CENTER_CENTER, line, crate::fonts::title(size), color);
+}
+
+const BRASS: Color32 = Color32::from_rgb(168, 134, 82);
+const GOLD: Color32 = Color32::from_rgb(255, 214, 140);
+const INK: Color32 = Color32::from_rgb(240, 232, 214);
+
+/// A liquid orb: dark glass in a brass rim, filled from the bottom, lighter toward the top.
 fn orb(p: &egui::Painter, c: Pos2, r: f32, frac: f32, fill: Color32, label: &str) {
-    p.circle_filled(c, r + 3.0, Color32::from_rgb(28, 24, 22));
-    p.circle_filled(c, r, Color32::from_rgb(18, 16, 20));
+    p.circle_filled(c + EVec2::new(0.0, 3.0), r + 7.0, Color32::from_black_alpha(90));
+    p.circle_filled(c, r + 5.0, Color32::from_rgb(38, 31, 26));
+    p.circle_stroke(c, r + 4.0, Stroke::new(2.0, BRASS));
+    p.circle_filled(c, r, Color32::from_rgb(16, 14, 19));
     let frac = frac.clamp(0.0, 1.0);
     if frac > 0.0 {
-        let yline = c.y + r - 2.0 * r * frac;
-        let s = ((yline - c.y) / r).clamp(-1.0, 1.0);
-        let (a0, a1) = (s.asin(), std::f32::consts::PI - s.asin());
-        let n = 40;
-        let pts: Vec<Pos2> = (0..=n)
-            .map(|i| {
-                let a = a0 + (a1 - a0) * i as f32 / n as f32;
-                Pos2::new(c.x + r * a.cos(), c.y + r * a.sin())
-            })
-            .collect();
-        p.add(Shape::convex_polygon(pts, fill, Stroke::NONE));
+        // The liquid: one mesh, shaded from the surface down.
+        let top = c.y + r - 2.0 * r * frac;
+        let half = |y: f32| (r * r - (y - c.y) * (y - c.y)).max(0.0).sqrt();
+        const ROWS: u32 = 28;
+        let mut m = egui::Mesh::default();
+        for i in 0..=ROWS {
+            let y = top + (c.y + r - top) * i as f32 / ROWS as f32;
+            let k = 1.2 - 0.62 * (y - (c.y - r)) / (2.0 * r);
+            let shade = |v: u8| (v as f32 * k).clamp(0.0, 255.0) as u8;
+            let color = Color32::from_rgb(shade(fill.r()), shade(fill.g()), shade(fill.b()));
+            m.colored_vertex(Pos2::new(c.x - half(y), y), color);
+            m.colored_vertex(Pos2::new(c.x + half(y), y), color);
+            if i > 0 {
+                let v = i * 2;
+                m.add_triangle(v - 2, v - 1, v);
+                m.add_triangle(v - 1, v + 1, v);
+            }
+        }
+        p.add(Shape::mesh(m));
+        // Its edge (a mesh has no smoothing), and the light on its surface.
+        p.circle_stroke(c, r + 0.5, Stroke::new(2.5, Color32::from_rgb(24, 19, 18)));
+        if frac < 0.995 {
+            let w = half(top) * 0.94;
+            p.line_segment([Pos2::new(c.x - w, top), Pos2::new(c.x + w, top)], Stroke::new(2.0, Color32::from_white_alpha(90)));
+        }
     }
-    // Glass highlight.
-    p.circle_filled(c + EVec2::new(-r * 0.35, -r * 0.4), r * 0.22, Color32::from_white_alpha(28));
-    p.circle_stroke(c, r, Stroke::new(2.0, Color32::from_rgb(120, 98, 70)));
-    p.text(
-        c + EVec2::new(0.0, r * 0.15),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(13.0),
-        Color32::from_white_alpha(230),
-    );
+    // Glass: a soft highlight at the upper left.
+    for (k, a) in [(0.34, 14), (0.24, 18), (0.13, 26)] {
+        p.circle_filled(c + EVec2::new(-r * 0.36, -r * 0.42), r * k, Color32::from_white_alpha(a));
+    }
+    text(p, c + EVec2::new(0.0, r * 0.12), Align2::CENTER_CENTER, label, FontId::proportional(15.0), Color32::WHITE);
 }
 
 /// A tiny vector icon for a skill.
@@ -212,51 +256,109 @@ pub(crate) fn rich(p: &egui::Painter, at: Pos2, align: Align2, text: &str, size:
     crate::glyph::rich(p, at, align, text, size, color, &crate::controls::current_glyphs, style)
 }
 
-fn skill_bar(p: &egui::Painter, h: &HeroHud, center_bottom: Pos2, device: Device) {
-    let size = 50.0;
-    let gap = 6.0;
-    let n = h.slots.len() as f32;
-    let width = n * size + (n - 1.0) * gap;
-    let x0 = center_bottom.x - width * 0.5;
-    let y0 = center_bottom.y - size;
-    for (i, s) in h.slots.iter().enumerate() {
-        let rect = Rect::from_min_size(Pos2::new(x0 + i as f32 * (size + gap), y0), EVec2::splat(size));
-        p.rect_filled(rect.expand(2.0), 6.0, Color32::from_rgb(30, 26, 24));
-        p.rect_filled(rect, 5.0, Color32::from_rgb(44, 40, 46));
-        let col = if s.spell { element_color(s.element, 1.0) } else { Color32::from_rgb(230, 222, 205) };
-        skill_icon(p, rect, &s.key, if s.affordable { col } else { Color32::from_rgb(110, 60, 60) });
-        if s.cooldown > 0.0 && s.cooldown_max > 0.0 {
-            // Cooldown: a dark sweep and the seconds left.
-            let f = (s.cooldown / s.cooldown_max).clamp(0.0, 1.0);
-            let c = rect.center();
-            let r = size * 0.72;
-            let n = 32;
-            let mut pts = vec![c];
-            for k in 0..=n {
-                let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * f * k as f32 / n as f32;
-                pts.push(c + EVec2::new(a.cos(), a.sin()) * r);
-            }
-            let clip = p.with_clip_rect(rect);
-            for w in pts.windows(2).skip(1) {
-                clip.add(Shape::convex_polygon(vec![c, w[0], w[1]], Color32::from_black_alpha(160), Stroke::NONE));
-            }
-            p.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                format!("{:.1}", s.cooldown),
-                FontId::proportional(15.0),
-                Color32::WHITE,
-            );
+/// Side and gap of the bar's slots.
+const SLOT: f32 = 50.0;
+const GAP: f32 = 6.0;
+
+/// One slot of the bar: a dark well in a thin brass frame, `icon` in it, the sweep of a
+/// cooldown over it and its key or button on the corner.
+fn slot(
+    p: &egui::Painter,
+    rect: Rect,
+    action: &str,
+    device: Device,
+    cooldown: Option<(f32, f32)>,
+    dim: bool,
+    icon: impl Fn(&egui::Painter),
+) {
+    p.rect_filled(rect.expand(3.0), 8.0, Color32::from_black_alpha(150));
+    p.rect_filled(rect, 6.0, Color32::from_rgb(33, 29, 37));
+    // Lit from above.
+    p.rect_filled(
+        Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + rect.height() * 0.45)),
+        6.0,
+        Color32::from_white_alpha(9),
+    );
+    icon(p);
+    if let Some((left, whole)) = cooldown.filter(|c| c.0 > 0.0 && c.1 > 0.0) {
+        let f = (left / whole).clamp(0.0, 1.0);
+        let (c, r) = (rect.center(), rect.width() * 0.72);
+        let clip = p.with_clip_rect(rect);
+        const N: usize = 32;
+        let at = |k: usize| {
+            let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * f * k as f32 / N as f32;
+            c + EVec2::new(a.cos(), a.sin()) * r
+        };
+        for k in 0..N {
+            clip.add(Shape::convex_polygon(vec![c, at(k), at(k + 1)], Color32::from_black_alpha(165), Stroke::NONE));
         }
-        if !s.affordable {
-            p.rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(60, 0, 0, 90));
-        }
-        p.rect_stroke(rect, 5.0, Stroke::new(1.0, Color32::from_rgb(120, 98, 70)), egui::StrokeKind::Outside);
-        // The slot's button or key, a badge on its corner.
-        let glyphs = crate::controls::glyphs(&format!("skill{}", i + 1), device);
-        let style = crate::controls::current().1;
-        crate::glyph::draw_all(p, rect.left_top() + EVec2::new(-4.0, 2.0), &glyphs, 20.0, style);
+        let line = if left >= 1.0 { format!("{:.0}", left.ceil()) } else { format!("{left:.1}") };
+        text(p, rect.center(), Align2::CENTER_CENTER, line, FontId::proportional(18.0), Color32::WHITE);
     }
+    if dim {
+        p.rect_filled(rect, 6.0, Color32::from_rgba_unmultiplied(48, 0, 0, 100));
+    }
+    p.rect_stroke(
+        rect,
+        6.0,
+        Stroke::new(1.5, if dim { Color32::from_rgb(92, 60, 50) } else { BRASS }),
+        egui::StrokeKind::Outside,
+    );
+    let glyphs = crate::controls::glyphs(action, device);
+    crate::glyph::draw_all(p, rect.left_top() + EVec2::new(-5.0, 1.0), &glyphs, 20.0, crate::controls::current().1);
+}
+
+/// A flask: full while there is a potion to drink.
+fn flask(p: &egui::Painter, rect: Rect, full: bool) {
+    let c = rect.center() + EVec2::new(0.0, rect.height() * 0.08);
+    let r = rect.width() * 0.25;
+    let glass = Color32::from_rgb(196, 188, 176);
+    let red = if full { Color32::from_rgb(214, 38, 48) } else { Color32::from_rgb(62, 44, 46) };
+    p.circle_filled(c, r, red);
+    p.circle_filled(c + EVec2::new(-r * 0.35, -r * 0.3), r * 0.28, Color32::from_white_alpha(if full { 90 } else { 25 }));
+    p.circle_stroke(c, r, Stroke::new(2.0, glass));
+    let neck = Rect::from_center_size(c - EVec2::new(0.0, r * 1.35), EVec2::new(r * 0.75, r * 0.8));
+    p.rect_filled(neck, 1.0, glass);
+    p.rect_filled(Rect::from_center_size(neck.center_top(), EVec2::new(r * 0.95, r * 0.4)), 1.0, Color32::from_rgb(140, 100, 62));
+}
+
+/// A tumbling arrow: the dodge.
+fn tumble(p: &egui::Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let r = rect.width() * 0.24;
+    let at = |a: f32| c + EVec2::new(a.cos(), a.sin()) * r;
+    let pts: Vec<Pos2> = (0..=18).map(|i| at(-2.6 + 4.4 * i as f32 / 18.0)).collect();
+    let tip = pts[18];
+    p.add(Shape::line(pts, Stroke::new(3.5, color)));
+    p.add(Shape::convex_polygon(
+        vec![tip + EVec2::new(-r * 0.75, r * 0.05), tip + EVec2::new(r * 0.15, r * 0.6), tip + EVec2::new(r * 0.3, -r * 0.5)],
+        color,
+        Stroke::NONE,
+    ));
+}
+
+/// The bar: the potion, the six skills, the dodge. Returns its rect.
+fn skill_bar(p: &egui::Painter, h: &HeroHud, center_bottom: Pos2, device: Device) -> Rect {
+    let n = h.slots.len() as f32 + 2.0;
+    let apart = 10.0;
+    let width = n * SLOT + (n - 1.0) * GAP + 2.0 * apart;
+    let bar = Rect::from_min_size(Pos2::new(center_bottom.x - width * 0.5, center_bottom.y - SLOT), EVec2::new(width, SLOT));
+    let cell = |x: f32| Rect::from_min_size(Pos2::new(bar.left() + x, bar.top()), EVec2::splat(SLOT));
+    let potion = cell(0.0);
+    slot(p, potion, "potion", device, None, h.potions == 0, |p| flask(p, potion, h.potions > 0));
+    text(p, potion.right_bottom() - EVec2::new(5.0, 2.0), Align2::RIGHT_BOTTOM, h.potions, FontId::proportional(16.0), INK);
+    for (i, s) in h.slots.iter().enumerate() {
+        let rect = cell((i as f32 + 1.0) * (SLOT + GAP) + apart);
+        let color = if s.spell { element_color(s.element, 1.0) } else { Color32::from_rgb(230, 222, 205) };
+        let color = if s.affordable { color } else { Color32::from_rgb(110, 60, 60) };
+        slot(p, rect, &format!("skill{}", i + 1), device, Some((s.cooldown, s.cooldown_max)), !s.affordable, |p| {
+            skill_icon(p, rect, &s.key, color)
+        });
+    }
+    let dodge = cell(width - SLOT);
+    let cooling = (h.dodge_cd, pav_core::arpg::DODGE_RECOVERY);
+    slot(p, dodge, "dodge", device, Some(cooling), false, |p| tumble(p, dodge, Color32::from_rgb(190, 226, 235)));
+    bar
 }
 
 /// Touch screens: the HUD's scale (1 on a phone held sideways) and margin.
@@ -272,13 +374,18 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
     let screen = ctx.content_rect();
     let touch = device == Device::Touch;
     let (k, m) = touch_scale(screen);
-    if let Some(l) = &g.level {
+    // (A trial's stage has one goal and no map.)
+    if let Some(l) = g.level.as_ref().filter(|_| !g.trial.as_ref().is_some_and(|t| t.stage)) {
         level_hud(&p, g, l, proj, screen, big_map, touch.then_some(&mut *swipes));
     }
-    if let Some(mo) = &g.moment {
-        moment_hud(&p, mo, screen, if touch { k } else { 1.0 });
-        if mo.outcome.is_none() && mo.goal == pav_core::arpg::moments::Goal::Collect {
-            pile_marks(&p, &g.gold, proj, screen, mo.seconds - mo.left);
+    if let Some(t) = &g.trial {
+        trial_hud(&p, t, screen, if touch { k } else { 1.0 });
+        if !t.over {
+            let time = t.seconds - t.left;
+            if t.goal == pav_core::arpg::trials::Goal::Collect || t.gold {
+                place_marks(&p, &g.gold, proj, screen, time);
+            }
+            place_marks(&p, t.mark.as_slice(), proj, screen, time);
         }
     }
     // The boss bar.
@@ -304,15 +411,17 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
             );
         }
         p.rect_stroke(r, 3.0, Stroke::new(1.5, Color32::from_rgb(200, 150, 80)), egui::StrokeKind::Outside);
-        p.text(
+        text(
+            &p,
             r.center_top() - EVec2::new(0.0, if touch { 3.0 } else { 6.0 }),
             Align2::CENTER_BOTTOM,
             &b.name,
-            FontId::proportional(if touch { 15.0 } else { 20.0 }),
-            Color32::from_rgb(255, 160, 70),
+            crate::fonts::title(if touch { 15.0 } else { 21.0 }),
+            Color32::from_rgb(255, 172, 92),
         );
         if !b.title.is_empty() && !touch {
-            p.text(
+            text(
+                &p,
                 r.center_bottom() + EVec2::new(0.0, 5.0),
                 Align2::CENTER_TOP,
                 &b.title,
@@ -321,12 +430,16 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
             );
         }
     }
-    // Monster health bars and names.
+    // Monster health bars and names (off the place and the goal, top left).
+    let heading = if touch { Rect::NOTHING } else { Rect::from_min_size(screen.min, EVec2::new(360.0, 96.0)) };
     for a in &g.actors {
         if a.dead || a.team != Team::Monster || (!a.aggro && a.life >= 1.0) || (a.rarity == Rarity::Unique && g.boss.is_some()) {
             continue;
         }
         let Some(s) = proj.to_screen(a.feet + Vec3::Y * (a.height + 0.45)) else { continue };
+        if heading.contains(s) {
+            continue;
+        }
         let w = match a.rarity {
             Rarity::Normal => 44.0,
             Rarity::Magic => 60.0,
@@ -343,7 +456,8 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
             if !a.affixes.is_empty() {
                 name = t!("hud.monster_affixes", name = name, affixes = pav_core::arpg::lines::list_comma(&a.affixes));
             }
-            p.text(
+            text(
+                &p,
                 r.center_top() - EVec2::new(0.0, 3.0),
                 Align2::CENTER_BOTTOM,
                 name,
@@ -365,7 +479,7 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
         let Some(s) = proj.to_screen(f.pos) else { continue };
         let fade = (1.0 - (f.age - 0.6).max(0.0) / 0.5).clamp(0.0, 1.0);
         let pop = 1.0 + (0.15 - f.age).max(0.0) * 3.0;
-        let (text, color, size) = match f.kind {
+        let (value, color, size) = match f.kind {
             FloatKind::Damage(e) => (short(f.value), element_color(e, fade), 15.0),
             FloatKind::Crit(e) => (format!("{}!", short(f.value)), element_color(e, fade).gamma_multiply(1.2), 22.0),
             FloatKind::Heal => {
@@ -383,15 +497,7 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
             ),
             FloatKind::Text => (f.text.clone(), Color32::from_white_alpha((fade * 235.0) as u8), 15.0),
         };
-        let font = FontId::proportional(size * pop);
-        p.text(
-            s + EVec2::new(1.5, 1.5),
-            Align2::CENTER_CENTER,
-            &text,
-            font.clone(),
-            Color32::from_black_alpha((fade * 200.0) as u8),
-        );
-        p.text(s, Align2::CENTER_CENTER, text, font, color);
+        text(&p, s, Align2::CENTER_CENTER, value, FontId::proportional(size * pop), color);
     }
     let Some(h) = &g.hero else { return };
     // Low life and death.
@@ -414,71 +520,44 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
         banners(&p, g, h, screen, k, Some(swipes));
         return;
     }
-    // Bottom: orbs, skills, experience.
-    let bottom = screen.center_bottom() - EVec2::new(0.0, 34.0);
-    let r = 52.0;
-    orb(
+    // Bottom: life, the bar, mana, and experience under them.
+    let bar = skill_bar(&p, h, screen.center_bottom() - EVec2::new(0.0, 30.0), device);
+    let r = 48.0;
+    let vital = |x: f32, now: f32, max: f32, color: Color32| {
+        let value = t!("hud.orb", value = now.max(0.0).round() as i64, max = max.round() as i64);
+        orb(&p, Pos2::new(x, bar.bottom() - r + 6.0), r, now / max.max(1.0), color, &value);
+    };
+    vital(bar.left() - r - 18.0, h.life, h.life_max, Color32::from_rgb(196, 30, 36));
+    vital(bar.right() + r + 18.0, h.mana, h.mana_max, Color32::from_rgb(44, 88, 214));
+    let xp = Rect::from_min_max(Pos2::new(bar.left(), bar.bottom() + 12.0), Pos2::new(bar.right(), bar.bottom() + 18.0));
+    p.rect_filled(xp.expand(1.5), 3.0, Color32::from_black_alpha(190));
+    let mut gained = xp;
+    gained.set_width(xp.width() * (h.xp / h.xp_next.max(1.0)).clamp(0.0, 1.0) as f32);
+    p.rect_filled(gained, 3.0, Color32::from_rgb(158, 126, 255));
+    let level = Pos2::new(xp.center().x, xp.center().y - 1.0);
+    text(
         &p,
-        bottom + EVec2::new(-250.0, -r + 6.0),
-        r,
-        h.life / h.life_max.max(1.0),
-        Color32::from_rgb(178, 26, 30),
-        &t!("hud.orb", value = h.life.max(0.0).round() as i64, max = h.life_max.round() as i64),
+        level,
+        Align2::CENTER_CENTER,
+        t!("hud.level", level = h.level),
+        FontId::proportional(13.0),
+        Color32::from_rgb(222, 208, 255),
     );
-    orb(
-        &p,
-        bottom + EVec2::new(250.0, -r + 6.0),
-        r,
-        h.mana / h.mana_max.max(1.0),
-        Color32::from_rgb(40, 70, 190),
-        &t!("hud.orb", value = h.mana.max(0.0).round() as i64, max = h.mana_max.round() as i64),
-    );
-    skill_bar(&p, h, bottom + EVec2::new(0.0, 0.0), device);
-    // Potion charges and dodge.
-    let pot = bottom + EVec2::new(-250.0 + r + 12.0, -12.0);
-    for i in 0..h.potion_max {
-        let c = pot + EVec2::new(i as f32 * 14.0, 0.0);
-        p.circle_filled(c, 5.5, if i < h.potions { Color32::from_rgb(210, 40, 50) } else { Color32::from_rgb(55, 40, 40) });
+    // Top left: where, and what to do there (a level says more: `level_hud`).
+    if g.level.is_none() {
+        let place = match g.place {
+            pav_core::arpg::Place::Town => t!("place.town"),
+            pav_core::arpg::Place::Arena => t!("place.arena"),
+            pav_core::arpg::Place::Lab => t!("place.lab"),
+            pav_core::arpg::Place::Level(_) | pav_core::arpg::Place::Trials => String::new(),
+        };
+        text(&p, Pos2::new(18.0, 14.0), Align2::LEFT_TOP, place, crate::fonts::title(21.0), GOLD);
+        if g.wave > 0 {
+            let line = t!("hud.wave", wave = g.wave, count = g.monsters);
+            text(&p, Pos2::new(18.0, 44.0), Align2::LEFT_TOP, line, FontId::proportional(15.0), INK);
+        }
     }
-    rich(
-        &p,
-        pot + EVec2::new(-6.0, 12.0),
-        Align2::LEFT_TOP,
-        &pav_core::t_rich!("hud.potion"),
-        13.0,
-        Color32::from_white_alpha(190),
-    );
-    if h.dodge_cd > 0.0 {
-        p.text(
-            bottom + EVec2::new(250.0 - r - 12.0, -12.0),
-            Align2::RIGHT_CENTER,
-            t!("hud.dodge", seconds = (h.dodge_cd * 10.0).round() / 10.0),
-            FontId::proportional(11.0),
-            Color32::from_white_alpha(180),
-        );
-    }
-    let xp_rect = Rect::from_min_size(Pos2::new(screen.center().x - 300.0, screen.bottom() - 16.0), EVec2::new(600.0, 6.0));
-    p.rect_filled(xp_rect.expand(1.0), 2.0, Color32::from_black_alpha(200));
-    let mut xf = xp_rect;
-    xf.set_width(600.0 * (h.xp / h.xp_next.max(1.0)).clamp(0.0, 1.0) as f32);
-    p.rect_filled(xf, 2.0, Color32::from_rgb(150, 120, 255));
-    // Top left: who, level, gold, the arena wave.
-    // (Separate items, three spaces apart.)
-    let mut text =
-        [h.name.clone(), t!("hud.level", level = h.level), t!("hud.gold", count = h.gold), t!("hud.kills", count = h.kills)]
-            .join("   ");
-    if g.wave > 0 {
-        text += "   ";
-        text += &t!("hud.wave", wave = g.wave, count = g.monsters);
-    }
-    p.text(Pos2::new(14.0, 12.0), Align2::LEFT_TOP, text, FontId::proportional(15.0), Color32::from_rgb(240, 228, 200));
     banners(&p, g, h, screen, 1.0, None);
-}
-
-/// Text with a drop shadow, faded by the painter's opacity.
-fn shadowed(p: &egui::Painter, at: Pos2, text: &str, size: f32, color: Color32) {
-    p.text(at + EVec2::new(1.5, 1.5), Align2::CENTER_CENTER, text, FontId::proportional(size), Color32::from_black_alpha(200));
-    p.text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), color);
 }
 
 /// The message banner, LEVEL UP and the death count. On touch screens the banner swipes away.
@@ -497,25 +576,27 @@ fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, 
         if let Some(pl) = place {
             let mut q = p.clone();
             q.multiply_opacity(pl.alpha);
-            shadowed(&q, c + pl.offset, m, size, Color32::from_rgb(255, 225, 160));
+            banner(&q, c + pl.offset, m, size, Color32::from_rgb(255, 225, 160));
         }
     }
     if h.level_flash < 2.0 {
         let a = (1.0 - h.level_flash / 2.0).clamp(0.0, 1.0);
-        p.text(
-            screen.center() - EVec2::new(0.0, 60.0 * k),
+        text(
+            p,
+            screen.center() - EVec2::new(0.0, 90.0 * k),
             Align2::CENTER_CENTER,
             t!("hud.level_up"),
-            FontId::proportional((44.0 + 10.0 * a) * k),
+            crate::fonts::title((44.0 + 10.0 * a) * k),
             Color32::from_rgba_unmultiplied(255, 215, 120, (a * 255.0) as u8),
         );
     }
     if h.dead {
-        p.text(
+        text(
+            p,
             screen.center(),
             Align2::CENTER_CENTER,
             t!("hud.fell", seconds = h.respawn.ceil().max(0.0) as i64),
-            FontId::proportional(36.0 * k),
+            crate::fonts::title(38.0 * k),
             Color32::from_rgb(230, 80, 70),
         );
     }
@@ -526,7 +607,8 @@ fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, 
 fn touch_vitals(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, m: f32) {
     let badge = Pos2::new(screen.left() + m + 18.0 * k, screen.top() + m + 18.0 * k);
     p.circle(badge, 18.0 * k, Color32::from_black_alpha(170), Stroke::new(1.5, Color32::from_rgb(200, 160, 90)));
-    p.text(
+    text(
+        p,
         badge,
         Align2::CENTER_CENTER,
         format!("{}", h.level),
@@ -547,7 +629,8 @@ fn touch_vitals(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: 
     };
     let top = screen.top() + m + 4.0 * k;
     let life = bar(top, 11.0 * k, h.life / h.life_max.max(1.0), Color32::from_rgb(196, 34, 38));
-    p.text(
+    text(
+        p,
         life.right_center() - EVec2::new(4.0, 0.0),
         Align2::RIGHT_CENTER,
         format!("{:.0}", h.life.max(0.0)),
@@ -558,8 +641,8 @@ fn touch_vitals(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: 
     bar(top + 25.0 * k, 3.0 * k, (h.xp / h.xp_next.max(1.0)) as f32, Color32::from_rgb(150, 120, 255));
     // Where: the level's name (and what seals its way down), or the arena's wave.
     let mut y = screen.top() + m + 44.0 * k;
-    let line = |y: f32, text: String, col: Color32| {
-        p.text(Pos2::new(screen.left() + m, y), Align2::LEFT_TOP, text, FontId::proportional(11.5 * k), col);
+    let line = |y: f32, what: String, col: Color32| {
+        text(p, Pos2::new(screen.left() + m, y), Align2::LEFT_TOP, what, FontId::proportional(11.5 * k), col);
     };
     if let Some(l) = &g.level {
         line(y, t!("level.card", label = &l.label, name = &l.name), Color32::from_rgba_unmultiplied(255, 214, 150, 200));
@@ -572,37 +655,65 @@ fn touch_vitals(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: 
     }
 }
 
-/// A moment on the 52in1 hub: its goal across the top, the time left as a draining bar, and
-/// how many monsters or piles are left. The outcome shows as the game's banner.
-fn moment_hud(p: &egui::Painter, m: &pav_core::arpg::moments::MomentView, screen: Rect, k: f32) {
-    use pav_core::arpg::moments::Goal;
-    let top = screen.center_top() + EVec2::new(0.0, 40.0 * k);
-    shadowed(p, top, &t!(&format!("moment.goal.{}", m.id)), 24.0 * k, Color32::from_rgb(255, 222, 160));
+/// A trial: its goal across the top, the time left as a draining bar, how far the player is,
+/// and in a run how it goes.
+fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: Rect, k: f32) {
+    use pav_core::arpg::trials::{Goal, MISSES};
+    let top = screen.center_top() + EVec2::new(0.0, 38.0 * k);
+    banner(p, top, &t.title(), 25.0 * k, Color32::from_rgb(255, 222, 160));
     let w = (screen.width() * 0.5).min(420.0 * k);
-    let bar = Rect::from_center_size(top + EVec2::new(0.0, 26.0 * k), EVec2::new(w, 8.0 * k));
-    p.rect_filled(bar.expand(2.0), 4.0, Color32::from_black_alpha(200));
+    let bar = Rect::from_center_size(top + EVec2::new(0.0, 27.0 * k), EVec2::new(w, 9.0 * k));
+    p.rect_filled(bar.expand(2.0), 4.0, Color32::from_black_alpha(210));
     let mut fill = bar;
-    fill.set_width(w * (m.left / m.seconds.max(0.1)).clamp(0.0, 1.0));
-    let urgent = m.left < 5.0 && m.outcome.is_none();
-    p.rect_filled(fill, 3.0, if urgent { Color32::from_rgb(230, 90, 60) } else { Color32::from_rgb(240, 198, 112) });
-    let count = match m.goal {
-        Goal::Defeat | Goal::Collect if m.outcome.is_none() => Some(m.remaining as i64),
-        _ => None,
+    fill.set_width(w * (t.left / t.seconds.max(0.1)).clamp(0.0, 1.0));
+    let urgent = t.left < (t.seconds * 0.3).min(8.0) && !t.over;
+    p.rect_filled(fill, 3.0, if urgent { Color32::from_rgb(236, 92, 60) } else { Color32::from_rgb(240, 198, 112) });
+    let count = match t.goal {
+        // (Seconds lasted are what the bar shows.)
+        Goal::Survive => String::new(),
+        Goal::Most => t!("trial.count.most", count = t.score as i64, label = t.label()),
+        _ => t!("trial.count", count = t.score as i64, target = t.target as i64, label = t.label()),
     };
-    if let Some(n) = count {
-        p.text(
-            bar.center_bottom() + EVec2::new(0.0, 6.0 * k),
-            Align2::CENTER_TOP,
-            t!("moment.remaining", count = n),
-            FontId::proportional(16.0 * k),
-            Color32::from_white_alpha(220),
-        );
+    let under = bar.center_bottom() + EVec2::new(0.0, 6.0 * k);
+    text(p, under, Align2::CENTER_TOP, count, FontId::proportional(16.0 * k), Color32::from_white_alpha(225));
+    let Some((cleared, missed, over)) = t.run else { return };
+    // The run: cleared so far, and a shard for every miss still to spare.
+    let at = screen.left_top() + EVec2::new(18.0, 14.0) * k;
+    let name = text(p, at, Align2::LEFT_TOP, t!("plaza.trials"), crate::fonts::title(21.0 * k), GOLD);
+    let line = t!("trial.run", count = cleared as i64);
+    text(p, name.left_bottom() + EVec2::new(1.0, 4.0 * k), Align2::LEFT_TOP, line, FontId::proportional(15.0 * k), INK);
+    for i in 0..MISSES {
+        let c = name.right_center() + EVec2::new((22.0 + 17.0 * i as f32) * k, 0.0);
+        let left = i < MISSES - missed.min(MISSES);
+        let color = if left { Color32::from_rgb(130, 210, 255) } else { Color32::from_rgb(70, 66, 78) };
+        let (hw, hh) = (5.0 * k, 9.0 * k);
+        let pts = [EVec2::new(0.0, -hh), EVec2::new(hw, 0.0), EVec2::new(0.0, hh), EVec2::new(-hw, 0.0)];
+        p.add(Shape::convex_polygon(
+            pts.iter().map(|d| c + *d).collect(),
+            color,
+            Stroke::new(1.5, Color32::from_black_alpha(200)),
+        ));
+    }
+    if over {
+        let c = screen.center() - EVec2::new(0.0, 40.0 * k);
+        let back =
+            Rect::from_center_size(c + EVec2::new(0.0, 26.0 * k), EVec2::new((screen.width() - 24.0).min(560.0 * k), 170.0 * k));
+        p.rect_filled(back, 12.0, Color32::from_black_alpha(170));
+        banner(p, c, &t!("trial.run.over", count = cleared as i64), 38.0 * k, GOLD);
+        rich(p, c + EVec2::new(0.0, 56.0 * k), Align2::CENTER_CENTER, &pav_core::t_rich!("trial.run.again"), 18.0 * k, INK);
+    } else if let Some(won) = t.outcome {
+        let (line, color) = if won {
+            (t!("trial.cleared"), Color32::from_rgb(150, 240, 160))
+        } else {
+            (t!("trial.missed"), Color32::from_rgb(255, 120, 96))
+        };
+        banner(p, screen.center() - EVec2::new(0.0, 70.0 * k), &line, 52.0 * k, color);
     }
 }
 
-/// A collect moment: a pulsing ring on each pile of gold in view, and an arrow at the screen's
+/// Where a trial's goal is: a pulsing ring on each place in view, and an arrow at the screen's
 /// edge toward each one out of it.
-fn pile_marks(p: &egui::Painter, piles: &[Vec3], proj: &Projector, screen: Rect, time: f32) {
+fn place_marks(p: &egui::Painter, piles: &[Vec3], proj: &Projector, screen: Rect, time: f32) {
     let gold = Color32::from_rgb(255, 210, 90);
     let pulse = 1.0 + 0.15 * (time * 6.0).sin();
     let inner = screen.shrink(28.0);
@@ -643,35 +754,27 @@ fn level_hud(
 ) {
     let touch = swipes.is_some();
     let (k, m) = if touch { touch_scale(screen) } else { (1.0, 14.0) };
-    // Card (on touch screens the place is under the bars and the mechanics are in the banner).
+    // Where, and what to do there (on touch screens the place is under the bars and the
+    // mechanics are in the banner).
     if !touch {
-        let mut y = 34.0;
-        p.text(
-            Pos2::new(14.0, y),
-            Align2::LEFT_TOP,
-            t!("level.card", label = &l.label, name = &l.name),
-            FontId::proportional(14.0),
-            if l.endless { Color32::from_rgb(205, 175, 255) } else { Color32::from_rgb(255, 214, 150) },
-        );
-        y += 18.0;
-        for (name, hint) in &l.mechanics {
-            p.text(
-                Pos2::new(16.0, y),
-                Align2::LEFT_TOP,
-                t!("hud.mechanic", name = name, hint = hint),
-                FontId::proportional(11.5),
-                Color32::from_white_alpha(170),
-            );
-            y += 14.0;
-        }
-        if !l.exit_open && !l.boss_name.is_empty() {
-            p.text(
-                Pos2::new(16.0, y + 2.0),
-                Align2::LEFT_TOP,
-                t!("hud.sealed", boss = &l.boss_name),
-                FontId::proportional(11.5),
-                Color32::from_rgb(255, 120, 90),
-            );
+        let tint = if l.endless { Color32::from_rgb(214, 190, 255) } else { GOLD };
+        text(p, Pos2::new(18.0, 14.0), Align2::LEFT_TOP, &l.name, crate::fonts::title(21.0), tint);
+        text(p, Pos2::new(19.0, 42.0), Align2::LEFT_TOP, &l.label, FontId::proportional(13.0), Color32::from_white_alpha(170));
+        let (goal, color) = if l.exit_open || l.boss_name.is_empty() {
+            (t!("hud.goal.exit"), INK)
+        } else {
+            (t!("hud.sealed", boss = &l.boss_name), Color32::from_rgb(255, 146, 112))
+        };
+        let y = 66.0;
+        self::goal(p, Pos2::new(19.0, y), goal, 15.0, color);
+        // What is special here, while the level is new (and on the big map).
+        let a = if big { 1.0 } else { ((40.0 - l.time) / 3.0).clamp(0.0, 1.0) };
+        if a > 0.0 {
+            for (i, (name, hint)) in l.mechanics.iter().enumerate() {
+                let at = Pos2::new(37.0, y + 24.0 + i as f32 * 18.0);
+                let color = Color32::from_white_alpha((190.0 * a) as u8);
+                text(p, at, Align2::LEFT_TOP, t!("hud.mechanic", name = name, hint = hint), FontId::proportional(13.0), color);
+            }
         }
     }
     // Intro banner for the first seconds (touch screens: a little longer, with the level's
@@ -679,7 +782,7 @@ fn level_hud(
     let shown = if touch { 9.0 } else { 6.0 };
     if l.time < shown {
         let a = ((shown - l.time) / 1.5).clamp(0.0, 1.0) * (l.time / 0.4).clamp(0.0, 1.0);
-        let (title, sub_size) = if touch { (28.0 * k, 13.0 * k) } else { (40.0, 16.0) };
+        let (title, sub_size) = if touch { (28.0 * k, 13.0 * k) } else { (42.0, 17.0) };
         let mut c = screen.center_top() + EVec2::new(0.0, if touch { screen.height() * 0.38 } else { 190.0 });
         let mut q = p.clone();
         let rows = if touch { l.mechanics.len() as f32 } else { 0.0 };
@@ -694,12 +797,13 @@ fn level_hud(
         if let Some(pl) = place {
             q.multiply_opacity(pl.alpha * a);
             c += pl.offset;
-            shadowed(&q, c, &l.name, title, Color32::from_rgb(255, 220, 160));
+            banner(&q, c, &l.name, title, Color32::from_rgb(255, 220, 160));
             let sub = Color32::from_rgba_unmultiplied(235, 225, 210, 230);
-            q.text(c + EVec2::new(0.0, title * 0.85), Align2::CENTER_CENTER, &l.about, FontId::proportional(sub_size), sub);
+            text(&q, c + EVec2::new(0.0, title * 0.85), Align2::CENTER_CENTER, &l.about, FontId::proportional(sub_size), sub);
             if touch {
                 for (i, (name, hint)) in l.mechanics.iter().enumerate() {
-                    q.text(
+                    text(
+                        &q,
                         c + EVec2::new(0.0, title * 0.85 + (i as f32 + 1.2) * 16.0 * k),
                         Align2::CENTER_CENTER,
                         t!("hud.mechanic", name = name, hint = hint),

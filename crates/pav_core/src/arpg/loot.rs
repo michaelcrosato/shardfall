@@ -48,8 +48,8 @@ fn pop(sim: &mut Sim, at: Vec3) -> (Vec3, Vec3) {
 impl Game {
     /// Drops from a slain monster (item level = its level).
     pub(crate) fn drop_loot(&mut self, sim: &mut Sim, at: Vec3, level: u32, rarity: Rarity, events: &mut Vec<SimEvent>) {
-        // A moment drops nothing: its goal is the only thing on the ground.
-        if self.moment.is_some() {
+        // A trial's stage drops nothing: its goal is the only thing on the ground.
+        if self.trial.as_ref().is_some_and(|t| t.from == 0) {
             return;
         }
         let d = data();

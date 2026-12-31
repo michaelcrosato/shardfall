@@ -27,6 +27,7 @@ fn changed_view() -> ViewSettings {
             (ParamKind::Choice { options }, ParamValue::Text(cur)) => {
                 ParamValue::Text(options.iter().find(|o| *o != cur).cloned().unwrap_or_default())
             }
+            (ParamKind::Color, _) => ParamValue::Text("#123456".into()),
             _ => continue,
         };
         map.insert(p.path, new);

@@ -26,7 +26,7 @@ pub const FORMAT: u64 = 1;
 pub const FIELDS: &[(&str, &str)] = &[
     ("base", "MAT/name: start from a library material; layers given here replace its layers"),
     ("color", "#rrggbb or a role (required unless base)"),
-    ("look", "flat | cel | lit | unlit; default cel"),
+    ("look", "flat | cel | lit | unlit | rift; default cel"),
     ("emissive", "glow 0-32"),
     ("roughness", "0-1"),
     ("metallic", "0-1; adds a highlight"),
@@ -503,7 +503,7 @@ impl Reader {
             }),
             color: object.get("color").and_then(|v| self.color(&at("color"), v)),
             look: object.get("look").and_then(|value| {
-                let names = ["flat", "cel", "lit", "unlit"];
+                let names = ["flat", "cel", "lit", "unlit", "rift"];
                 let word = self.word(&at("look"), value, "look", &names, look_hint)?;
                 Some(Look::from_index(<Look as ChoiceParam>::NAMES.iter().position(|name| *name == word).unwrap_or(1)))
             }),

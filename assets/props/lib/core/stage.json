@@ -1,0 +1,21 @@
+{"format":2,"name":"stage","unit":"cm","mat":"stone",
+"description":"A low round stage: a planked deck on a stone ring, footlights round its edge, a step in front.",
+"tags":["stage","platform","dais","podium","show","dance"],
+"category":"town",
+"materials":{
+"deck":{"base":"MAT/oak_planks"},
+"gold":{"base":"MAT/gold_trim"},
+"lamp":{"color":"$light","look":"unlit","emissive":0.5},
+"stone":{"base":"MAT/pillar_stone"}},
+"parts":{
+"deck":{"type":"cylinder","radius":163,"height":6,"segments":32,"pos":[0,19,0],"mat":"deck"},
+"glow":{"type":"sphere","radius":5,"pos":[0,25,120],"mat":"lamp","solid":false,"light":{"color":"$light","radius":420,"intensity":0.9}},
+"lamp":{"type":"sphere","radius":5.5,"pos":[0,25,0],"mat":"lamp","solid":false,"radial":{"count":14,"radius":166}},
+"ring":{"type":"cylinder","radius":170,"height":18,"segments":32,"pos":[0,9,0]},
+"step":{"type":"rounded_box","size":[110,9,34],"radius":2,"pos":[0,4.5,180]},
+"trim":{"type":"tube","radius":172,"thickness":8,"height":6,"pos":[0,19,0],"mat":"gold"}},
+"params":{
+"diameter":{"range":[200,520],"set":{"deck.radius":0.479412,"lamp.radial.radius":0.488235,"ring.radius":0.5,"step.pos.2":0.529412,"trim.radius":0.505882}}},
+"presets":{
+"small":{"diameter":220},
+"wide":{"diameter":460}}}

@@ -65,6 +65,9 @@ choice_enum! {
         Cel => "cel",
         Lit => "lit",
         Unlit => "unlit",
+        /// Energy whirling into its middle, in its own colour, glowing: portals. It faces the
+        /// way its thinnest side does (a pane, a disc on the floor).
+        Rift => "rift",
         /// Characters: flat 2D art on a camera-facing card (other objects draw flat).
         Cutout => "cutout",
     }

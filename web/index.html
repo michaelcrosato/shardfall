@@ -250,7 +250,7 @@
   // the hub gives every game it opens, in a session or not.
   (() => {
     const hub = window.AIHub;
-    const bridge = { active: !!(hub && hub.active), info: null, waiting: false, events: [], score: 0, won: false,
+    const bridge = { active: !!(hub && hub.active), info: null, waiting: false, events: [], score: 0, standing: null,
                      reported: false, settingsChanged: false, roars: 0 };
     const tag = (n) => (document.querySelector(`meta[name="${n}"]`) || {}).content;
     if (bridge.active) {
@@ -277,7 +277,7 @@
         if (bridge.info.mode === 'parallel' || bridge.info.mode === 'ghost' || bridge.info.mode === 'race') {
           bridge.result(JSON.stringify({ score: bridge.score }));
         } else if (bridge.info.mode === 'moments') {
-          bridge.result(JSON.stringify({ won: bridge.won, time: Math.max(0, hub.time()) }));
+          bridge.result(JSON.stringify({ ...(bridge.standing || { won: false, score: 0, target: 1 }), time: Math.max(0, Math.round(hub.time())) }));
         } else if (bridge.info.isHost) {
           bridge.finish(JSON.stringify({ standings: [bridge.info.players.map((p) => p.id)], won: false }));
         }
@@ -295,7 +295,8 @@
       result: (json) => { bridge.reported = true; hub.result(JSON.parse(json)); },
       finish: (json) => { bridge.reported = true; hub.finish(JSON.parse(json)); },
       fail: (message) => { if (hub && hub.active) hub.fail(message); },
-      momentStanding: (won) => { bridge.won = won; },
+      // Moments: the result as things stand (for the safety net above).
+      standby: (json) => { bridge.standing = JSON.parse(json); },
       // The player's 52in1 settings as JSON ('' outside 52in1), and whether they changed.
       settingsJson: () => {
         const s = window.AIHubSettings;

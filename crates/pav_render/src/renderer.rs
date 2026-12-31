@@ -39,6 +39,8 @@ struct Globals {
     cut3: [f32; 4],
     wind: [f32; 4],
     push: [f32; 4],
+    horizon: [f32; 4],
+    sky_top: [f32; 4],
 }
 
 #[repr(C)]
@@ -197,6 +199,7 @@ pub struct Renderer {
     shadow_sampler: wgpu::Sampler,
     mesh_pipeline: wgpu::RenderPipeline,
     sdf_pipeline: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
     mesh_shadow_pipeline: wgpu::RenderPipeline,
     sdf_shadow_pipeline: wgpu::RenderPipeline,
     post_layout: wgpu::BindGroupLayout,
@@ -619,6 +622,34 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        // The sky fills what nothing covered: on the far plane, after everything solid.
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky"),
+            layout: Some(&main_layout),
+            vertex: wgpu::VertexState {
+                module: &scene_shader,
+                entry_point: Some("vs_sky"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: ms,
+            fragment: Some(wgpu::FragmentState {
+                module: &scene_shader,
+                entry_point: Some("fs_sky"),
+                compilation_options: Default::default(),
+                targets: &color_targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let mesh_shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("mesh shadow"),
             layout: Some(&shadow_pipeline_layout),
@@ -866,6 +897,7 @@ impl Renderer {
             shadow_sampler,
             mesh_pipeline,
             sdf_pipeline,
+            sky_pipeline,
             mesh_shadow_pipeline,
             sdf_shadow_pipeline,
             post_layout,
@@ -1147,6 +1179,8 @@ impl Renderer {
                 [d.x, d.y, w.strength, w.gusts]
             },
             push: scene.wind.pusher.extend(scene.wind.push_radius).to_array(),
+            horizon: scene.clear_color.extend(0.0).to_array(),
+            sky_top: scene.sky.map_or(Vec3::ZERO.extend(0.0), |s| s.top.extend(s.stars)).to_array(),
         };
         self.queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         self.materials.upload(&self.device, &self.queue, scene);
@@ -1197,8 +1231,15 @@ impl Renderer {
             .map(|&i| (i, &scene.point_lights[i]))
             .map(|(i, l)| GpuPointLight {
                 pos_radius: [l.position.x, l.position.y, l.position.z, l.radius],
-                // w = shadow slot + 1 (0 = no shadows).
-                color: l.color.extend(casters.iter().position(|&c| c == i).map(|s| s as f32 + 1.0).unwrap_or(0.0)).to_array(),
+                // w = shadow slot + 1 (0 = no shadows, -1 = no halo either).
+                color: l
+                    .color
+                    .extend(match casters.iter().position(|&c| c == i) {
+                        Some(s) => s as f32 + 1.0,
+                        None if l.halo => 0.0,
+                        None => -1.0,
+                    })
+                    .to_array(),
             })
             .collect();
         if lights.is_empty() {
@@ -1300,7 +1341,7 @@ impl Renderer {
 
         // The passes to draw: the scene, the sun, and each light's face where something changed
         // since it was last drawn (a face keeps its depth from frame to frame).
-        let mut draws = vec![false; PASSES];
+        let mut draws = [false; PASSES];
         draws[0] = true;
         draws[1] = scene.sun.shadows;
         let mut prints = [0u64; PASSES - 2];
@@ -1576,6 +1617,11 @@ impl Renderer {
                 pass.set_pipeline(&self.sdf_pipeline);
                 pass.set_vertex_buffer(0, self.sdf_instances.buf.slice(..));
                 pass.draw(0..36, start..end);
+                draw_calls += 1;
+            }
+            if scene.sky.is_some() && !cam.ortho {
+                pass.set_pipeline(&self.sky_pipeline);
+                pass.draw(0..3, 0..1);
                 draw_calls += 1;
             }
             if glyph_count > 0 {

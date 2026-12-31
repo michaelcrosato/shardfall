@@ -53,7 +53,7 @@ pub const DOCUMENT_FIELDS: &[(&str, &str)] = &[
     ("unit", "cm (the house unit) or m (required)"),
     ("mat", "default material for every part: a key in materials"),
     ("color", "default colour: #rrggbb or a role ($floor $floor2 $wall $pillar $accent $light)"),
-    ("look", "default look: flat | cel | lit | unlit | cutout"),
+    ("look", "default look, as a node's"),
     ("emissive", "default glow 0-32"),
     ("solid", "default: part of the collider (true)"),
     ("description", "what it is and how it stands; at most 4096 bytes"),
@@ -95,7 +95,7 @@ pub const NODE_FIELDS: &[(&str, &str)] = &[
     ("spin", "degrees about a from/to part's own axis"),
     ("mat", "a key in materials"),
     ("color", "#rrggbb or a role such as $wall"),
-    ("look", "flat | cel | lit | unlit | cutout"),
+    ("look", "flat | cel | lit | unlit | rift | cutout"),
     ("emissive", "glow 0-32"),
     ("solid", "part of the collider; default true"),
     ("hidden", "true: collision only, not drawn"),
@@ -151,7 +151,7 @@ pub const SHAPES: &[(&str, &[&str], &str)] = &[
 pub const MATERIAL_FIELDS: &[(&str, &str)] = &[
     ("base", "a library material to start from"),
     ("color", "#rrggbb or a role (required unless base)"),
-    ("look", "flat | cel | lit | unlit; default cel"),
+    ("look", "flat | cel | lit | unlit | rift; default cel"),
     ("emissive", "glow 0-32"),
     ("roughness", "0-1"),
     ("metallic", "0-1; adds a highlight"),
@@ -660,7 +660,7 @@ impl Reader<'_> {
     }
 
     fn look(&mut self, path: &str, value: &Value, cutout: bool) -> Option<Look> {
-        let names: &[&str] = if cutout { <Look as ChoiceParam>::NAMES } else { &["flat", "cel", "lit", "unlit"] };
+        let names: &[&str] = if cutout { <Look as ChoiceParam>::NAMES } else { &["flat", "cel", "lit", "unlit", "rift"] };
         let parse = |text: &str| names.iter().position(|name| *name == text).map(<Look as ChoiceParam>::from_index);
         self.choice(path, value, "look", names, parse, |text| look_hint(text).map(String::from))
     }
@@ -2862,7 +2862,7 @@ mod tests {
             (
                 r#""a":{"type":"box","size":[1,1,1],"mat":"wood","fx":{"preset":"fier"}}"#,
                 &[
-                    r#"parts.a.fx.preset: unknown preset "fier" (expected fire, smoke, sparks, embers, fountain, snow, rain, fireflies, magic, steam, dust, bubbles, confetti) — did you mean "fire"?"#,
+                    r#"parts.a.fx.preset: unknown preset "fier" (expected fire, smoke, sparks, embers, fountain, snow, rain, fireflies, magic, steam, dust, motes, bubbles, confetti) — did you mean "fire"?"#,
                 ],
             ),
             (
@@ -2988,7 +2988,7 @@ mod tests {
             [
                 "materials.m.texture: unknown key — use layers:[{type,...}]",
                 r#"materials.m.layers[0].type: unknown pattern "plank" (expected noise, voronoi, wave, brick, checker, gradient, magic, planks, tiles, cobbles, stripes, dots, shingles, wood) — use planks"#,
-                r#"materials.n.look: unknown look "cutout" (expected flat, cel, lit, unlit)"#,
+                r#"materials.n.look: unknown look "cutout" (expected flat, cel, lit, unlit, rift)"#,
                 "materials.n.color: missing — a material needs color, or a base to inherit it from",
             ]
         );
@@ -3007,7 +3007,7 @@ mod tests {
             ),
             (
                 r#""a":{"type":"box","size":[1,1,1],"mat":"wood","look":"toon"}"#,
-                &[r#"parts.a.look: unknown look "toon" (expected flat, cel, lit, unlit, cutout) — cel is the toon look"#],
+                &[r#"parts.a.look: unknown look "toon" (expected flat, cel, lit, unlit, rift, cutout) — cel is the toon look"#],
             ),
             (
                 r#""a":{"mesh":"kenney/barrel","pos":[0,0,0]}"#,

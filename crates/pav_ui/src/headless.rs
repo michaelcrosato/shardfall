@@ -205,7 +205,7 @@ impl Headless {
                 }
                 if let Some(hud) = hud_lines.plaza {
                     let proj = Projector { vp, size: screen.size() };
-                    let view = crate::plaza::View { hud, device: self.device, hero: None, covered: self.language };
+                    let view = crate::plaza::View { hud, device: self.device, hero: None, covered: self.language, title: false };
                     let used = crate::plaza::draw(&ctx, &view, &proj);
                     if pass == PASSES {
                         plaza = used;

@@ -107,6 +107,19 @@ impl ArpgView {
         cam_fwd: Vec3,
     ) {
         let back = (1.0 - alpha) * curr.dt;
+        // Down in the levels every hero carries a little light, so they and what is on them
+        // read wherever the lamps don't reach.
+        if g.level.is_some() {
+            for a in g.actors.iter().filter(|a| a.team == Team::Hero && !a.dead) {
+                scene.point_lights.push(rs::PointLight {
+                    position: a.feet + Vec3::Y * 2.6,
+                    color: Vec3::new(1.0, 0.88, 0.72) * 0.5,
+                    radius: 9.0,
+                    shadows: false,
+                    halo: false,
+                });
+            }
+        }
         // Projectiles: a glowing ball, a light, an ember trail.
         for (i, s) in g.shots.iter().enumerate() {
             let pos = s.pos - s.vel * back;
@@ -148,7 +161,13 @@ impl ArpgView {
                 material: 0,
             });
             if i < 24 {
-                scene.point_lights.push(rs::PointLight { position: pos, color: c * 1.6, radius: 4.5, shadows: false });
+                scene.point_lights.push(rs::PointLight {
+                    position: pos,
+                    color: c * 1.6,
+                    radius: 4.5,
+                    shadows: false,
+                    halo: true,
+                });
             }
             if particles {
                 let key = 0x5000_0000_0000 + (s.owner.0 as u64) * 64 + i as u64;
@@ -192,6 +211,7 @@ impl ArpgView {
                         color: c * 4.0 * (1.0 - p),
                         radius: e.radius * 3.0,
                         shadows: false,
+                        halo: true,
                     });
                 }
                 EffectKind::Field => {
@@ -265,7 +285,13 @@ impl ArpgView {
                             group: 1,
                             material: 0,
                         });
-                        scene.point_lights.push(rs::PointLight { position: rock, color: c * 3.0, radius: 9.0, shadows: false });
+                        scene.point_lights.push(rs::PointLight {
+                            position: rock,
+                            color: c * 3.0,
+                            radius: 9.0,
+                            shadows: false,
+                            halo: true,
+                        });
                         if particles {
                             scene.particles.push(burst(
                                 rock,
@@ -295,6 +321,7 @@ impl ArpgView {
                                 color: c * 2.5 * (1.0 - q * 2.0),
                                 radius: e.radius * 2.5,
                                 shadows: false,
+                                halo: true,
                             });
                         }
                     }
@@ -355,6 +382,7 @@ impl ArpgView {
                         color: c * 0.8,
                         radius: 3.5,
                         shadows: false,
+                        halo: true,
                     });
                 }
             }
@@ -427,6 +455,7 @@ impl ArpgView {
                         color: rc * 1.4,
                         radius: 4.0,
                         shadows: false,
+                        halo: true,
                     });
                 }
                 if particles {
@@ -519,6 +548,12 @@ impl ArpgView {
 /// The light and air of a Shardfall place (a level's comes from its theme). The app applies it
 /// when the place changes; agent captures apply it every time.
 pub fn place_look(g: &GameFrame, v: &mut crate::build::ViewSettings) {
+    // (Another place's light colours don't linger.)
+    v.light.sun_color.clear();
+    v.light.sky_color.clear();
+    v.light.ground_color.clear();
+    v.sky_top.clear();
+    v.stars = 0.0;
     v.fog = false;
     // Air: clear unless the place says otherwise; a gentle draught in the grass.
     v.haze = 0.0;
@@ -528,15 +563,18 @@ pub fn place_look(g: &GameFrame, v: &mut crate::build::ViewSettings) {
     v.halos = 0.0;
     v.wind = 0.4;
     match g.place {
-        pav_core::arpg::Place::Level(_) => {
+        pav_core::arpg::Place::Level(_) | pav_core::arpg::Place::Trials => {
             // The level's own mood (its theme; darkness levels nearly black).
             let Some(m) = g.level.as_ref().map(|l| &l.mood) else { return };
             v.sky = m.sky.clone();
             v.light.sun_elevation = 55.0;
             v.light.sun_azimuth = m.sun_angle;
             v.light.sun_intensity = m.sun;
+            v.light.sun_color = m.sun_color.clone();
             v.light.ambient = m.ambient;
-            v.bloom = 0.5;
+            v.light.sky_color = m.fill.clone();
+            v.light.ground_color = m.bounce.clone();
+            v.bloom = 0.42;
             v.saturation = 1.1;
             if m.fog > 0.0 {
                 v.fog = true;
@@ -548,19 +586,9 @@ pub fn place_look(g: &GameFrame, v: &mut crate::build::ViewSettings) {
             v.haze_height = 3.0;
             v.halos = m.halos;
         }
+        // The town's file says (rooms/_emberwatch.toml): dusk, lamps glowing in a little haze.
         pav_core::arpg::Place::Town => {
-            v.sky = "#1a1420".into();
-            v.light.sun_elevation = 24.0;
-            v.light.sun_azimuth = 250.0;
-            v.light.sun_intensity = 0.55;
-            v.light.ambient = 0.36;
-            v.bloom = 0.7;
-            v.saturation = 1.12;
-            // Dusk: a little haze for the low sun to slant through, lamps glowing in it.
-            v.haze = 0.35;
-            v.haze_height = 4.0;
-            v.shafts = 1.8;
-            v.halos = 0.9;
+            v.apply(&pav_core::room::builtin("_emberwatch").0.view);
         }
         pav_core::arpg::Place::Lab => {
             v.sky = "#0e0d14".into();

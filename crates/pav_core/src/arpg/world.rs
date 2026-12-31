@@ -44,7 +44,12 @@ pub struct ThemeDef {
     pub sky: String,
     pub sun: f32,
     pub sun_angle: f32,
+    /// The sunlight's colour, and the fill light's from above and from below (hex; "" = neutral):
+    /// what makes a frozen cave blue and an ember hall warm.
+    pub sun_color: String,
     pub ambient: f32,
+    pub fill: String,
+    pub bounce: String,
     pub particles: String,
     /// Hazy air (volumetric light: torch halos, sunbeams) and how strongly lamps glow in it.
     pub haze: f32,
@@ -212,7 +217,13 @@ pub struct Mood {
     pub sky: String,
     pub sun: f32,
     pub sun_angle: f32,
+    #[serde(default)]
+    pub sun_color: String,
     pub ambient: f32,
+    #[serde(default)]
+    pub fill: String,
+    #[serde(default)]
+    pub bounce: String,
     /// Fog end (m); 0 = no fog.
     pub fog: f32,
     /// Hazy air and lamp halos (0 = clear air).
@@ -264,7 +275,10 @@ impl LevelPlan {
             sky: t.sky.clone(),
             sun: t.sun * (1.0 - dark * 0.9),
             sun_angle: t.sun_angle,
+            sun_color: t.sun_color.clone(),
             ambient: t.ambient * (1.0 - dark * 0.6),
+            fill: t.fill.clone(),
+            bounce: t.bounce.clone(),
             fog: if dark >= 1.0 { 26.0 } else { 70.0 },
             haze: t.haze,
             // In the dark, the torches' glow is most of what you see.
@@ -386,6 +400,11 @@ pub fn blend_theme(a: &ThemeDef, b: &ThemeDef, hue: f32) -> ThemeDef {
     t.wall = shift(&a.wall, hue);
     t.pillar = shift(&a.pillar, hue);
     t.sky = shift(&a.sky, hue);
+    // The light: `b`'s sun over `a`'s air turned with its stones.
+    t.sun_color = b.sun_color.clone();
+    for (c, from) in [(&mut t.fill, &a.fill), (&mut t.bounce, &a.bounce)] {
+        *c = if from.is_empty() { String::new() } else { shift(from, hue) };
+    }
     t.accent = shift(&b.accent, hue * 0.5);
     t.light = shift(&b.light, hue * 0.5);
     t.particles = b.particles.clone();
@@ -584,6 +603,122 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
     if dress {
         b.dress(seed);
     }
+}
+
+/// Builds a trial's stage: its rooms and halls in its theme, and every piece where the file puts
+/// it (`side` -1 mirrors it left to right). The hero of `game` arrives in it.
+pub(crate) fn build_stage(sim: &mut Sim, stage: &super::trials::Stage, side: f32, level: u32, game: Game) {
+    let d = data();
+    super::scene::game_movement(sim);
+    let rect = |r: &[f32]| {
+        let (a, b) = (r[0] * side, r[2] * side);
+        Rect { min: Vec2::new(a.min(b), r[1]), max: Vec2::new(a.max(b), r[3]) }
+    };
+    let n = stage.rooms.len();
+    let rooms = stage.rooms.iter().enumerate().map(|(i, r)| super::levelgen::Room {
+        cell: (i as i32, 0),
+        rect: rect(r),
+        shape: RoomShape::Plain,
+        role: RoomRole::Side,
+        depth: i,
+    });
+    let corridors = stage.halls.iter().map(|h| {
+        // It runs along x between rooms side by side, else along z.
+        let (a, b) = (h[4] as usize, h[5] as usize);
+        let (ra, rb) = (rect(&stage.rooms[a]), rect(&stage.rooms[b]));
+        let along_x = ra.max.x <= rb.min.x + 0.01 || rb.max.x <= ra.min.x + 0.01;
+        super::levelgen::Corridor { rect: rect(&h[..4]), along_x, rooms: (a, b) }
+    });
+    let layout = Layout { rooms: rooms.collect(), corridors: corridors.collect(), start: 0, exit: n - 1, path: (0..n).collect() };
+    let mut plan = plan(&d, 1);
+    plan.theme = d.themes[&stage.theme].clone();
+    plan.mechanics = if stage.ice.is_empty() { Vec::new() } else { vec![Mechanic::FrozenLake] };
+    plan.monster_level = level;
+    plan.boss = None;
+    let mut b = Builder::new(sim, &plan, layout, 0);
+    for &i in &stage.crumble {
+        b.crumble[i] = true;
+    }
+    for &i in &stage.ice {
+        b.ice[i] = true;
+    }
+    b.geometry();
+    b.ambience();
+    let (wall, wm, pillar, cm) =
+        (b.color(&plan.theme.wall), plan.theme.wall_mat.clone(), b.color(&plan.theme.pillar), plan.theme.cap_mat.clone());
+    for w in &stage.walls {
+        let r = rect(&w[..4]);
+        b.block_mat(Vec3::new(r.min.x, 0.0, r.min.y), Vec3::new(r.max.x, w[4], r.max.y), wall, &wm);
+        let lip = 0.08;
+        let (lo, hi) = (Vec3::new(r.min.x - lip, w[4], r.min.y - lip), Vec3::new(r.max.x + lip, w[4] + 0.14, r.max.y + lip));
+        b.block_mat(lo, hi, pillar, &cm);
+    }
+    let at = |x: f32, z: f32| Vec2::new(x * side, z);
+    let room_of = |b: &Builder, p: Vec2| b.layout.place_of(p).filter(|i| *i < n).unwrap_or(0);
+    // The hero arrives.
+    let spawn = at(stage.hero[0], stage.hero[1]);
+    b.sim.state.spawn = Vec3::new(spawn.x, 0.1, spawn.y);
+    b.sim.spawn_player();
+    b.sim.resume_game(game);
+    let mut g = b.sim.state.game.take().unwrap();
+    g.place = Place::Level(1);
+    b.game = Some(*g);
+    for i in 0..n {
+        let r = b.layout.rooms[i].rect;
+        let c = Vec3::new(r.center().x, 0.0, r.center().y);
+        if b.ice[i] {
+            b.feature(FeatureKind::Ice { min: r.min, max: r.max }, c, i, None, Vec::new());
+        }
+        if b.crumble[i] {
+            b.feature(FeatureKind::Crumble { min: r.min, max: r.max }, c, i, None, Vec::new());
+        }
+    }
+    for w in &stage.wind {
+        let r = rect(&w[..4]);
+        let room = room_of(&b, r.center());
+        b.wind(r, Vec3::new(w[4] * side, 0.0, w[5]), room);
+    }
+    for s in &stage.spikes {
+        let p = at(s[0], s[1]);
+        let room = room_of(&b, p);
+        b.spikes(p, room, s[2]);
+    }
+    for l in &stage.lava {
+        let p = at(l[0], l[1]);
+        let room = room_of(&b, p);
+        b.lava(p, room, l[2]);
+    }
+    for t in &stage.gates {
+        let (p, q) = (at(t[0], t[1]), at(t[2], t[3]));
+        let (rp, rq) = (room_of(&b, p), room_of(&b, q));
+        let (i, j) = (b.gate(p, rp), b.gate(q, rq));
+        for (from, dest) in [(i, j), (j, i)] {
+            if let FeatureKind::Gate { to, .. } = &mut b.features[from].kind {
+                *to = dest;
+            }
+        }
+    }
+    for k in &stage.kegs {
+        let p = at(k[0], k[1]);
+        let room = room_of(&b, p);
+        b.keg(p, room, level);
+    }
+    for t in &stage.totems {
+        let p = at(t[0], t[1]);
+        let room = room_of(&b, p);
+        b.totem(p, room, (level / 2).max(1));
+    }
+    if let Some(m) = stage.way.last() {
+        let p = at(m[0], m[1]);
+        b.mark(Vec3::new(p.x, 0.0, p.y));
+    }
+    let mut st = LevelState::new(&plan, b.layout.clone(), 0, usize::MAX);
+    st.safe = b.sim.state.spawn;
+    st.features = std::mem::take(&mut b.features);
+    st.seen.fill(true);
+    let mut g = b.game.take().unwrap();
+    g.level = Some(Box::new(st));
+    b.sim.state.game = Some(Box::new(g));
 }
 
 struct Builder<'a> {
@@ -993,9 +1128,9 @@ impl<'a> Builder<'a> {
             );
         }
         st.statics.add(&mut st.physics, Block::new(at + Vec3::new(-2.7, 3.6, -0.45), at + Vec3::new(2.7, 4.1, 0.45), stone));
-        let mut v = Visual::new(Shape::Cylinder { half_height: 0.03, radius: 1.6 }, Color::hex("#ffd27a"));
-        v.look = Look::Unlit;
-        v.emissive = 1.0;
+        let mut v = Visual::new(Shape::Cylinder { half_height: 0.03, radius: 1.7 }, Color::hex("#ffb63a"));
+        v.look = Look::Rift;
+        v.emissive = 0.3;
         v.light = Some(Box::new(LightDef {
             color: "#ffc86a".into(),
             radius: 10.0,
@@ -1014,6 +1149,33 @@ impl<'a> Builder<'a> {
         v.distortion =
             Some(Box::new(DistortDef { kind: "ripple".into(), radius: 1.8, strength: 0.3, period: 1.4, offset: Vec3::Y * 0.4 }));
         self.sim.spawn(Spawn::new("exit gate", at + Vec3::Y * 0.04).visual(v));
+    }
+
+    /// The mark a trial's way ends at: a whirl of light on the floor under a pillar of it, seen
+    /// from across the stage.
+    fn mark(&mut self, at: Vec3) {
+        let mut v = Visual::new(Shape::Cylinder { half_height: 0.03, radius: 1.4 }, Color::hex("#ffc64a"));
+        v.look = Look::Rift;
+        v.emissive = 0.3;
+        v.light = Some(Box::new(LightDef {
+            color: "#ffd27a".into(),
+            radius: 9.0,
+            intensity: 1.8,
+            pulse: 0.8,
+            offset: Vec3::Y * 1.5,
+            ..Default::default()
+        }));
+        v.particles = Some(Box::new(EmitterDef {
+            preset: "magic".into(),
+            color: "#ffe2a0".into(),
+            area: Vec3::new(1.2, 0.05, 1.2),
+            ..Default::default()
+        }));
+        self.sim.spawn(Spawn::new("mark", at + Vec3::Y * 0.04).visual(v));
+        let mut beam = Visual::new(Shape::Cylinder { half_height: 6.0, radius: 0.16 }, Color::hex("#ffe2a0"));
+        beam.look = Look::Unlit;
+        beam.emissive = 1.2;
+        self.sim.spawn(Spawn::new("~mark beam", at + Vec3::Y * 6.0).visual(beam));
     }
 
     /// A ring of red runes over the gate while the level's boss lives.
@@ -1283,9 +1445,9 @@ impl<'a> Builder<'a> {
                     .with_flags(block_flags::ROUNDED),
             );
         }
-        let mut v = Visual::new(Shape::Cylinder { half_height: 0.03, radius: 1.1 }, Color::hex("#b07aff"));
-        v.look = Look::Unlit;
-        v.emissive = 1.1;
+        let mut v = Visual::new(Shape::Cylinder { half_height: 0.03, radius: 1.2 }, Color::hex("#a060ff"));
+        v.look = Look::Rift;
+        v.emissive = 0.4;
         v.light = Some(Box::new(LightDef {
             color: "#a070ff".into(),
             radius: 7.0,

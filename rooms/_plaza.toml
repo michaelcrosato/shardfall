@@ -1,0 +1,480 @@
+# THE PLAZA (files starting with "_" are not rooms): the middle of the pavilion, where the game
+# opens. The world builds this file into the hub (`crate::plaza`), so it reads and reloads like a
+# room: floor, water, props, lights, characters, the evening. The corridors, the low walls, the
+# signs to the wings and the stations' spots come from code (world.rs, plaza.rs).
+#
+# x = column (east), z = row (south); the plaza's middle, column 14 row 14, is the world's origin.
+# Every station of `plaza::STATIONS` has its exhibit here; the player stands south of it.
+name = "The Pavilion"
+about = "The plaza: the rift into Shardfall stands in its pool, the engine's studios and tools around it."
+entrance = { at = [14, 27], facing = "south" }
+
+[camera]
+tilt = 36.0
+distance = 14.0
+fov = 48.0
+height_offset = 1.5
+
+# The camera under the title, until the player begins (camera settings over the ones above).
+[game.opening]
+tilt = 9.0
+distance = 9.5
+fov = 52.0
+height_offset = 2.4
+
+# Evening: a low warm sun from the south-west, a cool sky, haze for the light to slant through.
+[view]
+sky = "#5b4a6b"
+sky_top = "#141a38"
+stars = 0.8
+"light.sun_elevation" = 27.0
+"light.sun_azimuth" = 232.0
+"light.sun_intensity" = 0.95
+"light.sun_color" = "#ffb877"
+"light.ambient" = 0.85
+"light.sky_color" = "#8b92c9"
+"light.ground_color" = "#7a5f63"
+bloom = 0.55
+bloom_threshold = 1.0
+saturation = 1.1
+haze = 0.28
+haze_height = 3.5
+shafts = 1.5
+halos = 0.7
+wind = 0.5
+"cutaway.height_cut" = false
+
+[layout]
+origin = [-14.0, 0.0, -14.0]
+
+[[layout.layer]]
+y = 0
+map = '''
+...........,,,,,,...........
+.gggss.....,,,,,,.....ssggg.
+.gggss.ssss,,,,,,ssss.ssggg.
+..ssss.ssss,,,,,,ssss.sssss.
+..ssss.ssss,,,,,,ssss.sssss.
+..sssssssss,,,,,,ssss.sssss.
+..sssssssss,,,,,,ssss,sssss.
+..sssss,,,,,,,,,,,,,,,sssss.
+..sssss,oooooooooooo,,sssss.
+..sssss,owwwwwwwwwwo,,sssss.
+..sssss,owwwwwwwwwwo,,sssss.
+,,,,,,,,owwiiiiiiwwo,,,,,,,,
+,,,,,,,,owwiiiiiiwwo,,,,,,,,
+,,,,,,,,owwiiiiiiwwo,,,,,,,,
+,,,,,,,,owwiiiiiiwwo,,,,,,,,
+,,,,,,,,owwwwiiwwwwo,,,,,,,,
+,,,,,,,,owwwwiiwwwwo,,,,,,,,
+......,,owwwwiiwwwwo,,......
+.sssss,,owwwwiiwwwwo,,......
+.sssss,,oooooiiooooo,,sssss.
+.ssssssssss,,,,,,ssssssssss.
+.ssssssssss,,,,,,ssssssssss.
+.ssssssssss,,,,,,ssssssssss.
+.ssssssssss,,,,,,ssssssssss.
+.ssssssssss,,,,,,ssssssssss.
+.gggsssssss,,,,,,sssss..ggg.
+.ggg.......,,,,,,.......ggg.
+...........,,,,,,...........
+'''
+
+[layout.legend.'.']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#7f9a56" }]
+grass = { density = 1.2, height = 0.2, color = "#8fb060" }
+
+[layout.legend.'s']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#c2b096", material = "MAT/flagstones" }]
+
+[layout.legend.',']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#b5a48f", material = "MAT/flagstones" }]
+
+[layout.legend.'o']
+blocks = [{ y0 = -0.9, y1 = 0.16, color = "#d3c6b0", material = "MAT/pillar_stone" }]
+
+[layout.legend.'w']
+blocks = [{ y0 = -0.9, y1 = -0.5, color = "#4d6a78", material = "MAT/cobblestone" }]
+zone = { kind = "water", y0 = -0.5, y1 = -0.06, color = "#3d7ea6" }
+
+[layout.legend.'i']
+blocks = [{ y0 = -0.9, y1 = 0.16, color = "#8f8a9c", material = "MAT/flagstones" }]
+
+[layout.legend.'g']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#5d7a45" }]
+grass = { density = 5, height = 0.42, color = "#7fae55" }
+
+# ---- The rift into Shardfall ----------------------------------------------------------------
+[[object]]
+name = "rift"
+asset = "LIB/core/rift_gate"
+pos = [14.0, 0.16, 13.0]
+body = "fixed"
+roles = { "$light" = "#6fb8ff" }
+particles = { preset = "magic", color = "#b8e0ff", area = [1.5, 1.7, 0.2], offset = [0, 2.1, 0.2], size = 0.9 }
+
+[[object]]
+name = "brazier west"
+asset = "LIB/core/brazier"
+pos = [11.6, 0.16, 14.5]
+body = "fixed"
+
+[[object]]
+name = "brazier east"
+asset = "LIB/core/brazier"
+pos = [16.4, 0.16, 14.5]
+body = "fixed"
+
+# ---- Lamps and green ---------------------------------------------------------------------
+
+[[object]]
+name = "lantern 1"
+asset = "LIB/core/lamp_post:stone_lantern"
+pos = [12.10, 0.00, 20.70]
+body = "fixed"
+roles = { "$light" = "#ffc678" }
+
+[[object]]
+name = "lantern 2"
+asset = "LIB/core/lamp_post:stone_lantern"
+pos = [15.90, 0.00, 20.70]
+body = "fixed"
+roles = { "$light" = "#ffc678" }
+
+[[object]]
+name = "lamp 1"
+asset = "LIB/core/lamp_post"
+pos = [6.60, 0.00, 6.60]
+body = "fixed"
+roles = { "$light" = "#ffc678" }
+
+[[object]]
+name = "lamp 2"
+asset = "LIB/core/lamp_post"
+pos = [21.40, 0.00, 6.60]
+body = "fixed"
+roles = { "$light" = "#ffc678" }
+
+[[object]]
+name = "lamp 3"
+asset = "LIB/core/lamp_post"
+pos = [6.60, 0.00, 17.90]
+body = "fixed"
+roles = { "$light" = "#ffc678" }
+
+[[object]]
+name = "lamp 4"
+asset = "LIB/core/lamp_post"
+pos = [21.40, 0.00, 17.90]
+body = "fixed"
+roles = { "$light" = "#ffc678" }
+
+[[object]]
+name = "lamp 5"
+asset = "LIB/core/lamp_post"
+pos = [10.30, 0.00, 26.90]
+body = "fixed"
+roles = { "$light" = "#ffc678" }
+
+[[object]]
+name = "lamp 6"
+asset = "LIB/core/lamp_post"
+pos = [23.00, 0.00, 26.40]
+body = "fixed"
+roles = { "$light" = "#ffc678" }
+
+[[object]]
+name = "tree 1"
+asset = "LIB/core/tree"
+pos = [2.40, 0.00, 2.00]
+yaw = 20
+body = "fixed"
+
+[[object]]
+name = "tree 2"
+asset = "LIB/core/tree:blossom"
+pos = [25.80, 0.00, 2.00]
+yaw = 200
+body = "fixed"
+
+[[object]]
+name = "tree 3"
+asset = "LIB/core/tree:blossom"
+pos = [2.20, 0.00, 26.00]
+yaw = 70
+body = "fixed"
+
+[[object]]
+name = "tree 4"
+asset = "LIB/core/tree"
+pos = [25.60, 0.00, 26.00]
+yaw = 130
+body = "fixed"
+
+[[object]]
+name = "bush 1"
+asset = "LIB/core/bush"
+pos = [4.10, 0.00, 1.60]
+body = "fixed"
+
+[[object]]
+name = "bush 2"
+asset = "LIB/core/bush"
+pos = [23.90, 0.00, 1.70]
+yaw = 40
+body = "fixed"
+
+[[object]]
+name = "bush 3"
+asset = "LIB/core/bush"
+pos = [4.10, 0.00, 26.30]
+yaw = 10
+body = "fixed"
+
+[[object]]
+name = "bush 4"
+asset = "LIB/core/bush"
+pos = [23.80, 0.00, 26.40]
+yaw = 60
+body = "fixed"
+
+[[object]]
+name = "bush 5"
+asset = "LIB/core/bush"
+pos = [1.40, 0.00, 3.40]
+yaw = 30
+body = "fixed"
+
+[[object]]
+name = "bush 6"
+asset = "LIB/core/bush"
+pos = [26.60, 0.00, 24.70]
+yaw = 80
+body = "fixed"
+
+[[object]]
+name = "planter 1"
+asset = "LIB/core/planter"
+pos = [1.00, 0.00, 18.60]
+yaw = 90
+body = "fixed"
+
+[[object]]
+name = "planter 2"
+asset = "LIB/core/planter"
+pos = [27.00, 0.00, 18.60]
+yaw = 90
+body = "fixed"
+
+[[object]]
+name = "bench 1"
+asset = "LIB/core/park_bench"
+pos = [6.40, 0.00, 14.00]
+yaw = 90
+body = "fixed"
+
+[[object]]
+name = "bench 2"
+asset = "LIB/core/park_bench"
+pos = [21.60, 0.00, 14.00]
+yaw = -90
+body = "fixed"
+
+# ---- Trials: ten-second challenges ----------------------------------------------------------
+
+[[object]]
+name = "trials"
+asset = "LIB/core/hourglass"
+pos = [19.40, 0.00, 22.60]
+body = "fixed"
+roles = { "$light" = "#ffcf5c" }
+particles = { preset = "sparks", color = "#ffd97a", rate = 5, area = [0.3, 0.1, 0.3], offset = [0, 1.7, 0], size = 0.6, speed = 0.4 }
+
+# ---- Rooms: the map of the pavilion -------------------------------------------------------
+
+[[object]]
+name = "rooms"
+asset = "LIB/core/map_table"
+pos = [8.60, 0.00, 22.60]
+body = "fixed"
+roles = { "$light" = "#ff9a6a" }
+
+# ---- Animation Studio: a dancer on a stage -------------------------------------------------
+
+[[object]]
+name = "animation stage"
+asset = "LIB/core/stage"
+pos = [3.60, 0.00, 20.60]
+body = "fixed"
+roles = { "$light" = "#7fc4ff" }
+
+[[npc]]
+name = "performer"
+pos = [3.60, 0.24, 20.60]
+yaw = 20
+clips = ["MESH2MOTION/Dance Charleston", "MESH2MOTION/Backflip", "QUATERNIUS/Dance_Loop", "CMU/Cartwheel", "MESH2MOTION/Dance Body Roll", "CMU/Roundhouse_Kick", "MESH2MOTION/Greeting"]
+hold = 5.0
+look = { shirt = "#4f8fe0", pants = "#22243a", skin = "#d8a07a", accent = "#ffd27a" }
+
+# ---- Looks: one crystal, many lights ---------------------------------------------------------
+
+[[object]]
+name = "looks"
+asset = "LIB/core/pedestal"
+pos = [24.40, 0.00, 21.20]
+body = "fixed"
+roles = { "$light" = "#ff8fd0" }
+
+[[object]]
+name = "looks crystal"
+asset = "LIB/core/crystal_cluster"
+scale = 0.62
+pos = [24.40, 0.64, 21.20]
+body = "none"
+behavior = { type = "spin", speed = 0.5 }
+roles = { "$accent" = "#ff8fd0", "$light" = "#ff8fd0" }
+light = { color = "#ff8fd0", radius = 4.5, intensity = 0.9, pulse = 0.4, offset = [0, 0.6, 0] }
+
+[[object]]
+name = "looks shard 1"
+asset = "LIB/core/crystal_cluster"
+scale = 0.4
+pos = [22.90, 0.0, 21.50]
+body = "fixed"
+roles = { "$accent" = "#7ad0ff", "$light" = "#7ad0ff" }
+light = { color = "#7ad0ff", radius = 3.0, intensity = 0.6, offset = [0, 0.5, 0] }
+
+[[object]]
+name = "looks shard 2"
+asset = "LIB/core/crystal_cluster"
+scale = 0.4
+pos = [25.90, 0.0, 21.50]
+body = "fixed"
+roles = { "$accent" = "#ffd27a", "$light" = "#ffd27a" }
+light = { color = "#ffd27a", radius = 3.0, intensity = 0.6, offset = [0, 0.5, 0] }
+
+# ---- Creature Studio: a pen with something living in it ------------------------------------
+
+[[npc]]
+name = "creature"
+kind = "lizard"
+pos = [5.10, 0, 7.00]
+ai = { type = "wander", radius = 1.3, pause = [1.0, 3.0] }
+speed = 0.35
+look = { skin = "#69c481", accent = "#f2d16b", scale = 1.25 }
+
+[[npc]]
+name = "hatchling"
+kind = "beetle"
+pos = [6.10, 0, 7.70]
+ai = { type = "wander", radius = 0.9, pause = [0.5, 2.0] }
+speed = 0.4
+look = { skin = "#e08a5a", accent = "#fff0c0", scale = 0.7 }
+
+[[object]]
+name = "pen 1"
+asset = "LIB/core/fence"
+pos = [4.00, 0.00, 5.30]
+body = "fixed"
+
+[[object]]
+name = "pen 2"
+asset = "LIB/core/fence"
+pos = [6.20, 0.00, 5.30]
+body = "fixed"
+
+[[object]]
+name = "pen 3"
+asset = "LIB/core/fence"
+pos = [3.80, 0.00, 8.70]
+body = "fixed"
+
+[[object]]
+name = "pen 4"
+asset = "LIB/core/fence"
+pos = [2.80, 0.00, 7.00]
+yaw = 90
+body = "fixed"
+
+[[object]]
+name = "pen 5"
+asset = "LIB/core/fence"
+pos = [7.30, 0.00, 7.00]
+yaw = 90
+body = "fixed"
+
+# ---- Object Studio: a prop on a turning plate ------------------------------------------------
+
+[[object]]
+name = "object"
+asset = "LIB/core/pedestal:low"
+pos = [3.60, 0.00, 3.00]
+body = "fixed"
+roles = { "$light" = "#f0c45c" }
+
+[[object]]
+name = "object on show"
+asset = "LIB/core/chest"
+pos = [3.60, 0.48, 3.00]
+body = "none"
+behavior = { type = "spin", speed = 0.7 }
+
+[[object]]
+name = "object barrel"
+asset = "LIB/core/barrel"
+pos = [1.50, 0.00, 4.60]
+body = "fixed"
+
+[[object]]
+name = "object urn"
+asset = "LIB/core/urn"
+pos = [5.60, 0.00, 2.60]
+body = "fixed"
+
+# ---- Starter game: an arcade cabinet --------------------------------------------------------
+
+[[object]]
+name = "starter"
+asset = "LIB/core/arcade_cabinet"
+pos = [24.40, 0.00, 7.40]
+body = "fixed"
+roles = { "$light" = "#7ad0ff", "$accent" = "#c48cff" }
+
+# ---- Tuning: a control desk -------------------------------------------------------------------
+
+[[object]]
+name = "tuning"
+asset = "LIB/core/console"
+pos = [24.40, 0.00, 3.10]
+body = "fixed"
+roles = { "$light" = "#9fe8ff" }
+
+# ---- Field guide and languages ----------------------------------------------------------------
+
+[[object]]
+name = "guide"
+asset = "LIB/core/lectern"
+pos = [9.10, 0.00, 3.80]
+body = "fixed"
+roles = { "$accent" = "#a83a4a" }
+
+[[object]]
+name = "language"
+asset = "LIB/core/globe"
+pos = [18.90, 0.00, 3.80]
+body = "fixed"
+
+# ---- Visitors ---------------------------------------------------------------------------------
+[[npc]]
+name = "visitor"
+pos = [20.60, 0, 6.80]
+ai = { type = "patrol", points = [[20.6, 6.8], [20.6, 20.4], [22.0, 13.9]], pause = 3.0 }
+speed = 0.32
+look = { shirt = "#c98a4a", pants = "#3b3f55", skin = "#e8c0a0" }
+
+[[npc]]
+name = "guest"
+pos = [7.40, 0, 11.00]
+ai = { type = "patrol", points = [[6.9, 11.5], [6.9, 17.0], [6.9, 6.6]], pause = 4.0 }
+speed = 0.28
+look = { shirt = "#7a5aa8", pants = "#2c2f3d", skin = "#8a5a3a" }

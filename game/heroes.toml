@@ -37,6 +37,18 @@ level_up = "MESH2MOTION/Cheer_One_arm"
 triumph = "MESH2MOTION/Cheering_Two_Hands"
 showreel = ["slash", "cleave", "leap_slam", "fireball", "whirlwind", "earthsplitter"]
 
+[wanderer.look]
+# Auburn hair, a teal coat and an ember scarf: they read against any floor from the game camera.
+skin = "#e9b48c"
+shirt = "#1f7f86"
+pants = "#39405a"
+shoes = "#4a3123"
+eyes = "#1c1613"
+accent = "#e8693a"
+shoulder_width = 0.235
+gear = { belt = "#d9a441", gloves = "#5b3a26" }
+parts = [{ kind = "hair", size = 0.9, color = "#a4431f" }, { kind = "scarf", size = 1.15, color = "#e8693a" }]
+
 # ----------------------------------------------------------------------------------- Kestrel
 # Fists and feet in captured boxing and karate: a boxer's guard (CMU), a swaggering strut
 # (100STYLE), a sprint, a jab-cross-roundhouse combo, a two-handed chi blast, a ground pound; the

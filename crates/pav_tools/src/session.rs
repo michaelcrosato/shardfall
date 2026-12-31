@@ -60,8 +60,11 @@ pub struct Session {
     room_cam: Option<(u16, CameraParams)>,
     cue_serial: u64,
     cue_base: Option<CameraParams>,
-    /// Events since the last render (they become particles and shockwaves in captures).
-    pub(crate) events: Vec<pav_core::frame::SimEvent>,
+    /// The last moments' events, each with its tick: they become particles and shockwaves in a
+    /// capture. Older ones would have faded, and are dropped (`take_events`).
+    pub(crate) events: Vec<(u64, pav_core::frame::SimEvent)>,
+    /// The tick `keep_events` last ran at.
+    kept_at: u64,
     /// View settings before the current room's `[view]` table / pad overrides.
     view_base: Option<ViewSettings>,
     view_room: Option<u16>,
@@ -124,6 +127,7 @@ impl Session {
             cue_serial: 0,
             cue_base: None,
             events: Vec::new(),
+            kept_at: 0,
             view_base: None,
             view_room: None,
             view_serial: 0,
@@ -151,6 +155,7 @@ impl Session {
             cue_serial: 0,
             cue_base: None,
             events: Vec::new(),
+            kept_at: 0,
             view_base: None,
             view_room: None,
             view_serial: 0,
@@ -200,14 +205,25 @@ impl Session {
         self.sync_camera();
     }
 
-    /// Moves the simulation's new events into the render queue (bounded).
+    /// Moves the simulation's new events into the render queue. (The simulation doesn't stamp
+    /// them: over a long run their ticks are estimated, evenly apart.)
     pub fn keep_events(&mut self) {
         let ev = self.sim.drain_events();
-        self.events.extend(ev);
-        if self.events.len() > 400 {
-            let cut = self.events.len() - 400;
-            self.events.drain(..cut);
-        }
+        let now = self.sim.state.tick;
+        let (from, n) = (self.kept_at.min(now), ev.len() as u64);
+        let stamped = ev.into_iter().enumerate().map(|(i, e)| (from + (i as u64 + 1) * (now - from) / n, e));
+        self.events.extend(stamped);
+        self.events.retain(|(t, _)| t + Self::RECENT >= now);
+        self.kept_at = now;
+    }
+
+    /// Ticks an event's burst still shows for in a still picture (half a second).
+    const RECENT: u64 = 30;
+
+    /// The events a picture taken now shows.
+    fn take_events(&mut self) -> Vec<pav_core::frame::SimEvent> {
+        let now = self.sim.state.tick;
+        std::mem::take(&mut self.events).into_iter().filter(|(t, _)| t + Self::RECENT >= now).map(|(_, e)| e).collect()
     }
 
     /// Drops live particles: a previewed prop's emitters must not drift into the next one.
@@ -237,7 +253,7 @@ impl Session {
             return;
         }
         let w = &self.sim.state.world;
-        let now = w.current_room;
+        let now = w.scenery();
         let rot = |yaw: f64, q: u8| ParamValue::Float((yaw + q as f64 * 90.0 + 540.0).rem_euclid(360.0) - 180.0);
         let c = &self.sim.state.courses;
         if c.cue_serial != self.cue_serial {
@@ -246,7 +262,7 @@ impl Session {
             // sweeps start at their `from` value (captures are single moments).
             match c.cue() {
                 Some(cue) => {
-                    let q = now.and_then(|i| w.rooms.get(i as usize)).map(|r| r.place.quarters).unwrap_or(0);
+                    let q = now.as_ref().map(|r| r.quarters).unwrap_or(0);
                     let base = self.cue_base.get_or_insert_with(|| self.camera.params.clone()).clone();
                     let mut set = cue.set.clone();
                     for sw in &cue.sweep {
@@ -266,15 +282,15 @@ impl Session {
             }
         }
         // Room changes after cues (leaving a room clears its cue first, then restores the camera).
-        if now != self.room_cam.as_ref().map(|r| r.0) {
+        if now.as_ref().map(|r| r.id) != self.room_cam.as_ref().map(|r| r.0) {
             if let Some((_, saved)) = self.room_cam.take() {
                 self.camera.params = saved;
             }
-            if let Some(r) = now.and_then(|i| w.rooms.get(i as usize)).filter(|r| !r.def.camera.is_empty()) {
+            if let Some(r) = now.filter(|r| !r.def.camera.is_empty()) {
                 let saved = self.camera.params.clone();
                 let mut cam = r.def.camera.clone();
                 let yaw = cam.get("yaw").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                cam.insert("yaw".into(), rot(yaw, r.place.quarters));
+                cam.insert("yaw".into(), rot(yaw, r.quarters));
                 apply_map(&mut self.camera.params, &cam);
                 self.room_cam = Some((r.id, saved));
             }
@@ -311,8 +327,8 @@ impl Session {
 
     /// Room `[view]` tables and pad `view.*` overrides, like the game applies them.
     fn sync_view(&mut self) {
-        let w = &self.sim.state.world;
-        let now = w.current_room;
+        let scenery = self.sim.state.world.scenery();
+        let now = scenery.as_ref().map(|r| r.id);
         let serial = self.sim.state.courses.view_serial;
         if now == self.view_room && serial == self.view_serial {
             return;
@@ -322,9 +338,8 @@ impl Session {
         }
         self.view_room = now;
         self.view_serial = serial;
-        let q = now.and_then(|i| w.rooms.get(i as usize)).map(|r| r.place.quarters).unwrap_or(0);
-        let room =
-            now.and_then(|i| w.rooms.get(i as usize)).map(|r| pav_view::build::room_view_map(&r.def.view, q)).unwrap_or_default();
+        let q = scenery.as_ref().map(|r| r.quarters).unwrap_or(0);
+        let room = scenery.map(|r| pav_view::build::room_view_map(&r.def.view, q)).unwrap_or_default();
         let pads = pav_view::build::room_view_map(&self.sim.state.courses.view, q);
         if room.is_empty() && pads.is_empty() {
             return;
@@ -353,7 +368,7 @@ impl Session {
         let view = self.view_for(&frame);
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
-        let events = std::mem::take(&mut self.events);
+        let events = self.take_events();
         let gpu = self.gpu()?;
         gpu.prepare_frame(&frame);
         if !frame.studio_active() {
@@ -378,7 +393,7 @@ impl Session {
         let view = self.view_for(&frame);
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
-        let events = std::mem::take(&mut self.events);
+        let events = self.take_events();
         let gpu = self.gpu()?;
         gpu.prepare_frame(&frame);
         if !frame.studio_active() {
@@ -434,7 +449,7 @@ impl Session {
             let view = self.view_for(&curr);
             self.camera.max_reach = view.camera_reach();
             let camera = self.camera.clone();
-            let events = std::mem::take(&mut self.events);
+            let events = self.take_events();
             let gpu = self.gpu.as_mut().unwrap();
             gpu.prepare_frame(&curr);
             let p = prof::scope("draw.build");
@@ -488,7 +503,7 @@ impl Session {
         let view = self.view_for(&frame);
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
-        let events = std::mem::take(&mut self.events);
+        let events = self.take_events();
         let gpu = self.gpu()?;
         gpu.prepare_frame(&frame);
         if !frame.studio_active() {

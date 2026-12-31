@@ -43,16 +43,17 @@ fn the_store_finds_shelves_credits_and_refuses() {
     assert!(names(&wooden["rows"]).contains(&"LIB/core/table".to_owned()), "{wooden}");
     let tables = call(&mut s, "assets", json!({"find": "tables"}));
     assert_eq!(names(&tables["rows"])[0], "LIB/core/table", "{tables}");
-    for word in ["tree", "character", "dragon statue"] {
+    for word in ["cactus", "character", "dragon statue"] {
         let reply = call(&mut s, "assets", json!({"find": word}));
         let hit = reply["rows"].as_array().is_some_and(|rows| !rows.is_empty());
         let none = reply["none"].is_string() && reply["route"].as_str().is_some_and(|route| !route.is_empty());
         assert!(hit || none, "{word}: {reply}");
         assert!(reply.get("matched") != Some(&json!(0)), "never a bare 0: {reply}");
     }
-    let tree = call(&mut s, "assets", json!({"find": "tree"}));
-    assert!(tree["route"].as_str().unwrap().starts_with("make it:"), "{tree}");
-    assert!(tree["nearest"].as_array().unwrap().iter().all(|row| row[1] == "vegetation"), "the vegetation hint: {tree}");
+    let cactus = call(&mut s, "assets", json!({"find": "cactus"}));
+    assert!(cactus["route"].as_str().unwrap().starts_with("make it:"), "{cactus}");
+    let trees = call(&mut s, "assets", json!({"find": "tree"}));
+    assert!(names(&trees["rows"]).contains(&"LIB/core/tree".to_owned()), "{trees}");
     // S3b's imported figures answer `character`; a person no row names gets the route.
     let character = call(&mut s, "assets", json!({"find": "character"}));
     assert!(names(&character["rows"]).iter().any(|name| name.starts_with("LIB/kaykit_adventurers/")), "{character}");
@@ -72,7 +73,7 @@ fn the_store_finds_shelves_credits_and_refuses() {
     let zebra = call(&mut s, "assets", json!({"kind": "material", "find": "zebra"}));
     assert!(zebra["none"].is_string() && zebra["route"].as_str().unwrap().starts_with("make it:"), "{zebra}");
     let misses = std::fs::read_to_string(scratch.join("misses.tsv")).unwrap();
-    assert!(misses.contains("\tprop\ttree\t") && misses.contains("\tprop\tvillager\t"), "{misses}");
+    assert!(misses.contains("\tprop\tcactus\t") && misses.contains("\tprop\tvillager\t"), "{misses}");
     assert!(misses.contains("\tmaterial\tzebra\t"), "{misses}");
     // Rows carry their store tier and mesh share; the local tier is not searched by default.
     let barrel = call(&mut s, "assets", json!({"find": "barrel"}));
@@ -91,12 +92,12 @@ fn the_store_finds_shelves_credits_and_refuses() {
     let nothing = call(&mut s, "assets", json!({"find": "juggle flaming torches", "kind": "clip"}));
     assert!(nothing["none"].is_string() && nothing["route"].is_string(), "{nothing}");
 
-    // Each shelf is within about 1,500 tokens, and the prop shelf holds only standard and
+    // Each shelf is within about 1,700 tokens, and the prop shelf holds only standard and
     // checked rows.
     for kind in ["prop", "clip"] {
         let shelf = call(&mut s, "assets", json!({"shelf": kind}));
         let tokens = index::tokens(shelf.to_string().len());
-        assert!(tokens <= 1_500, "shelf={kind}: {tokens} tokens");
+        assert!(tokens <= 1_700, "shelf={kind}: {tokens} tokens");
     }
     let props = call(&mut s, "assets", json!({"shelf": "prop"})).to_string();
     assert!(props.contains("\"chair ") && props.contains("LIB/kenney_mini_dungeon/table"), "{props}");

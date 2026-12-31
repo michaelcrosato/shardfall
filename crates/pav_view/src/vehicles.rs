@@ -97,6 +97,7 @@ pub fn emit_vehicle(scene: &mut Scene, o: &RenderObject, v: &VehicleView, style:
                     color: Vec3::new(1.0, 0.92, 0.75) * 0.9,
                     radius: 5.0,
                     shadows: false,
+                    halo: true,
                 });
             }
             // Tyre smoke from the rear wheels while sliding.

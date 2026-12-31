@@ -36,7 +36,7 @@ pub struct Info {
     /// `other` (none: the shared world as it always played, co-op).
     #[serde(default)]
     pub play: Option<String>,
-    /// Moments: the moment this load plays (`arpg::moments`).
+    /// Moments: the trial this load plays (`arpg::trials`).
     #[serde(default)]
     pub moment: Option<String>,
     #[serde(default)]
@@ -167,8 +167,8 @@ mod js {
         pub fn finish(json: &str);
         #[wasm_bindgen(js_namespace = shardfallHub)]
         pub fn fail(message: &str);
-        #[wasm_bindgen(js_namespace = shardfallHub, js_name = momentStanding)]
-        pub fn moment_standing(won: bool);
+        #[wasm_bindgen(js_namespace = shardfallHub)]
+        pub fn standby(json: &str);
         #[wasm_bindgen(js_namespace = shardfallHub, js_name = settingsJson)]
         pub fn settings_json() -> String;
         #[wasm_bindgen(js_namespace = shardfallHub, js_name = takeSettingsChanged)]
@@ -266,12 +266,13 @@ pub fn finish(outcome: &serde_json::Value) {
     let _ = outcome;
 }
 
-/// Moments: what the page reports at time-up if the game can't answer in time (a slow frame).
-pub fn moment_standing(won: bool) {
+/// Moments: the result the page gives at time-up if the game can't answer in time (a slow
+/// frame): how things stand now.
+pub fn standby(result: &str) {
     #[cfg(target_arch = "wasm32")]
-    js::moment_standing(won);
+    js::standby(result);
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = won;
+    let _ = result;
 }
 
 /// The player's 52in1 settings (`window.AIHubSettings`), as the hub hands them to every game it

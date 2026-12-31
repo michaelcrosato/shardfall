@@ -46,10 +46,20 @@ impl ParamValue {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum ParamKind {
-    Float { min: f32, max: f32 },
-    Int { min: i32, max: i32 },
+    Float {
+        min: f32,
+        max: f32,
+    },
+    Int {
+        min: i32,
+        max: i32,
+    },
     Bool,
-    Choice { options: Vec<String> },
+    Choice {
+        options: Vec<String>,
+    },
+    /// An sRGB hex colour (`#e8704a`); empty where the parameter has a colour of its own.
+    Color,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -66,6 +76,8 @@ pub trait ParamVisitor {
     fn int(&mut self, name: &str, v: &mut i32, min: i32, max: i32, help: &str);
     fn bool(&mut self, name: &str, v: &mut bool, help: &str);
     fn choice(&mut self, name: &str, v: &mut usize, options: &[&str], help: &str);
+    /// An sRGB hex colour, or empty for the built-in one.
+    fn color(&mut self, name: &str, v: &mut String, help: &str);
     /// Called around nested groups. Return false from `enter` to skip the group.
     fn enter(&mut self, name: &str) -> bool;
     fn exit(&mut self);
@@ -166,6 +178,14 @@ pub fn list(t: &mut dyn Tunable) -> Vec<ParamInfo> {
                 help: help.into(),
             });
         }
+        fn color(&mut self, name: &str, v: &mut String, help: &str) {
+            self.out.push(ParamInfo {
+                path: self.p.path(name),
+                kind: ParamKind::Color,
+                value: ParamValue::Text(v.clone()),
+                help: help.into(),
+            });
+        }
         fn enter(&mut self, name: &str) -> bool {
             self.p.stack.push(name.into());
             true
@@ -192,45 +212,46 @@ pub fn apply_map(t: &mut dyn Tunable, values: &BTreeMap<String, ParamValue>) -> 
         used: Vec<String>,
     }
     impl S<'_> {
-        fn get(&mut self, name: &str) -> Option<&ParamValue> {
+        /// The value for `name` as `read` takes it: one that does not fit is not used.
+        fn get<T>(&mut self, name: &str, read: impl Fn(&ParamValue) -> Option<T>) -> Option<T> {
             let path = self.p.path(name);
-            let v = self.values.get(&path);
-            if v.is_some() {
-                self.used.push(path);
-            }
-            v
+            let v = self.values.get(&path).and_then(read)?;
+            self.used.push(path);
+            Some(v)
         }
     }
     impl ParamVisitor for S<'_> {
         fn float(&mut self, name: &str, v: &mut f32, min: f32, max: f32, _: &str) {
-            if let Some(x) = self.get(name).and_then(|x| x.as_f64()) {
+            if let Some(x) = self.get(name, |x| x.as_f64()) {
                 *v = (x as f32).clamp(min.min(max), max.max(min));
             }
         }
         fn int(&mut self, name: &str, v: &mut i32, min: i32, max: i32, _: &str) {
-            if let Some(x) = self.get(name).and_then(|x| x.as_f64()) {
+            if let Some(x) = self.get(name, |x| x.as_f64()) {
                 *v = (x.round() as i32).clamp(min, max);
             }
         }
         fn bool(&mut self, name: &str, v: &mut bool, _: &str) {
-            if let Some(x) = self.get(name).and_then(|x| x.as_bool()) {
+            if let Some(x) = self.get(name, |x| x.as_bool()) {
                 *v = x;
             }
         }
         fn choice(&mut self, name: &str, v: &mut usize, options: &[&str], _: &str) {
-            if let Some(x) = self.get(name).cloned() {
-                match x {
-                    ParamValue::Text(t) => {
-                        if let Some(i) = options.iter().position(|o| o.eq_ignore_ascii_case(&t)) {
-                            *v = i;
-                        }
-                    }
-                    other => {
-                        if let Some(i) = other.as_f64() {
-                            *v = (i as usize).min(options.len().saturating_sub(1));
-                        }
-                    }
-                }
+            let read = |x: &ParamValue| match x {
+                ParamValue::Text(t) => options.iter().position(|o| o.eq_ignore_ascii_case(t)),
+                other => other.as_f64().map(|i| (i as usize).min(options.len().saturating_sub(1))),
+            };
+            if let Some(i) = self.get(name, read) {
+                *v = i;
+            }
+        }
+        fn color(&mut self, name: &str, v: &mut String, _: &str) {
+            let read = |x: &ParamValue| match x {
+                ParamValue::Text(t) if t.is_empty() || crate::color::Color::try_hex(t).is_some() => Some(t.clone()),
+                _ => None,
+            };
+            if let Some(t) = self.get(name, read) {
+                *v = t;
             }
         }
         fn enter(&mut self, name: &str) -> bool {
@@ -246,12 +267,24 @@ pub fn apply_map(t: &mut dyn Tunable, values: &BTreeMap<String, ParamValue>) -> 
     values.keys().filter(|k| !s.used.contains(k)).cloned().collect()
 }
 
-/// Sets one parameter by path. Errors if the path does not exist.
+/// Sets one parameter by path. Errors if the path does not exist or cannot take the value.
 pub fn set(t: &mut dyn Tunable, path: &str, value: ParamValue) -> Result<(), String> {
     let mut m = BTreeMap::new();
     m.insert(path.to_string(), value);
-    let missing = apply_map(t, &m);
-    if missing.is_empty() { Ok(()) } else { Err(format!("unknown parameter '{path}'")) }
+    if apply_map(t, &m).is_empty() {
+        return Ok(());
+    }
+    let Some(info) = list(t).into_iter().find(|p| p.path == path) else {
+        return Err(format!("unknown parameter '{path}'"));
+    };
+    let takes = match info.kind {
+        ParamKind::Float { min, max } => format!("a number, {min} to {max}"),
+        ParamKind::Int { min, max } => format!("a whole number, {min} to {max}"),
+        ParamKind::Bool => "true or false".into(),
+        ParamKind::Choice { options } => options.join(", "),
+        ParamKind::Color => "a hex colour like #e8704a, or empty for its own".into(),
+    };
+    Err(format!("'{path}' takes {takes}"))
 }
 
 pub fn get(t: &mut dyn Tunable, path: &str) -> Option<ParamValue> {
@@ -294,7 +327,8 @@ mod tests {
         assert_eq!(r.inner.speed, 10.0); // clamped
         set(&mut r, "mode", ParamValue::Text("beta".into())).unwrap();
         assert_eq!(r.mode, Mode::B);
-        assert!(set(&mut r, "nope", ParamValue::Bool(true)).is_err());
+        assert!(set(&mut r, "nope", ParamValue::Bool(true)).unwrap_err().contains("unknown"));
+        assert_eq!(set(&mut r, "mode", ParamValue::Text("gamma".into())).unwrap_err(), "'mode' takes alpha, beta");
         let m = to_map(&mut r);
         assert_eq!(m.len(), 3);
         assert_eq!(get(&mut r, "on"), Some(ParamValue::Bool(false)));

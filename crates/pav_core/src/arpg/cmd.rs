@@ -68,6 +68,8 @@ pub enum Place {
     Arena,
     /// The Menagerie: the creature lab.
     Lab,
+    /// The hourglass's run of trials (`trials.rs`).
+    Trials,
     /// A level of the descent: 1..=12 designed, then the endless Depths.
     Level(u32),
 }
@@ -78,6 +80,7 @@ impl Place {
             Place::Town => 0,
             Place::Arena => 1,
             Place::Lab => 2,
+            Place::Trials => 3,
             Place::Level(n) => 100 + n,
         }
     }
@@ -86,6 +89,7 @@ impl Place {
             0 => Some(Place::Town),
             1 => Some(Place::Arena),
             2 => Some(Place::Lab),
+            3 => Some(Place::Trials),
             n if n > 100 => Some(Place::Level(n - 100)),
             _ => None,
         }
@@ -96,6 +100,7 @@ impl Place {
             Place::Town => crate::t!("place.town"),
             Place::Arena => crate::t!("place.arena"),
             Place::Lab => crate::t!("place.lab"),
+            Place::Trials => crate::t!("plaza.trials"),
             Place::Level(n) => {
                 let p = super::world::plan(&data(), n);
                 crate::t!("level.card", label = p.label(), name = p.name)
@@ -108,6 +113,7 @@ impl Place {
             Place::Town => "town".into(),
             Place::Arena => "arena".into(),
             Place::Lab => "lab".into(),
+            Place::Trials => "trials".into(),
             Place::Level(n) => format!("level/{n}"),
         }
     }

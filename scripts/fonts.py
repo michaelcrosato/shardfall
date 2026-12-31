@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Builds assets/fonts/: the fonts the game draws its lines with in the AI Hub's languages
 (docs/LANGUAGES.md). Downloads pinned Noto fonts (google/fonts, SIL Open Font License) into
-.cache/fonts, checks their hashes, pins each variable font to its regular weight and cuts it
-down to the characters its languages use:
+.cache/fonts, checks their hashes, pins each variable font to one weight (`WEIGHTS`: heavier than
+regular, since the game is read across a room) and cuts it down to the characters its languages use:
 
+- Cinzel: the display face for titles, Latin only (other scripts' titles take their own font).
+- Signs: Noto Sans Bold, ASCII and a few symbols: the text on signs in the world (pav_render).
 - NotoSans: Latin (with Vietnamese, Turkish, Hausa and Yoruba letters and the combining marks),
   Greek, Cyrillic, punctuation.
 - NotoSansArabic (Arabic, Urdu), NotoSansDevanagari (Hindi), NotoSansBengali, NotoSansEthiopic
@@ -31,6 +33,7 @@ CACHE = os.path.join(ROOT, ".cache", "fonts")
 OUT = os.path.join(ROOT, "assets", "fonts")
 BASE = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
 SOURCES = {
+    "Cinzel": ("cinzel/Cinzel%5Bwght%5D.ttf", "f4d83d34d1f6c741193e4acf4b3dff9531e5a67b6aa65228d00a7db72a4e0f34"),
     "NotoSans": ("notosans/NotoSans%5Bwdth,wght%5D.ttf", "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d"),
     "NotoSansArabic": ("notosansarabic/NotoSansArabic%5Bwdth,wght%5D.ttf", "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e"),
     "NotoSansBengali": ("notosansbengali/NotoSansBengali%5Bwdth,wght%5D.ttf", "dcd42978094e584a849c84a51450eeac40c8826057d566ea6d4b9627a403a05a"),
@@ -64,6 +67,8 @@ ASCII = rng(0x20, 0x7E)
 PUNCT = rng(0x2000, 0x206F) | {0x00A0, 0x00B7, 0x00D7, 0x2190, 0x2191, 0x2192, 0x2193}
 CJK_COMMON = ASCII | PUNCT | rng(0x3000, 0x303F) | rng(0xFF00, 0xFFEF)
 SETS = {
+    "Cinzel": rng(0x20, 0x17F) | {0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026, 0x00B7},
+    "Signs": ASCII | {ord(c) for c in "°×→←↑↓·—–…±²³½éü"},
     "NotoSans": rng(0x20, 0x2AF) | rng(0x2B0, 0x36F) | rng(0x370, 0x3FF) | rng(0x400, 0x52F) | rng(0x1E00, 0x1EFF) | rng(0x2000, 0x20CF) | rng(0x2100, 0x21FF),
     "NotoSansArabic": ASCII | PUNCT | rng(0x600, 0x6FF) | rng(0x750, 0x77F) | rng(0xFB50, 0xFDFF) | rng(0xFE70, 0xFEFF),
     "NotoSansDevanagari": ASCII | PUNCT | rng(0x900, 0x97F) | rng(0xA8E0, 0xA8FF),
@@ -80,7 +85,14 @@ SETS = {
 }
 
 
+# Output fonts cut from another font's source.
+CUT_FROM = {"Signs": "NotoSans"}
+WEIGHTS = {"Cinzel": 700, "Signs": 700, "NotoSansSC": 500, "NotoSansTC": 500, "NotoSansJP": 500, "NotoSansKR": 500}
+WEIGHT = 600
+
+
 def fetch(name):
+    name = CUT_FROM.get(name, name)
     path, sha = SOURCES[name]
     os.makedirs(CACHE, exist_ok=True)
     dest = os.path.join(CACHE, name + ".ttf")
@@ -98,7 +110,7 @@ def main():
     for name, chars in SETS.items():
         font = TTFont(fetch(name))
         if "fvar" in font:
-            axes = {a.axisTag: (400 if a.axisTag == "wght" else 100) for a in font["fvar"].axes}
+            axes = {a.axisTag: (WEIGHTS.get(name, WEIGHT) if a.axisTag == "wght" else 100) for a in font["fvar"].axes}
             font = instancer.instantiateVariableFont(font, axes)
         opts = subset.Options()
         opts.layout_features = ["*"]

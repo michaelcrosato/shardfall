@@ -94,7 +94,7 @@ fn edt(mask: &[bool], w: usize, h: usize) -> Vec<f32> {
 impl FontAtlas {
     /// Builds the atlas for printable ASCII plus a few symbols.
     pub fn new() -> Self {
-        let font = FontRef::try_from_slice(epaint_default_fonts::UBUNTU_LIGHT).expect("built-in font");
+        let font = FontRef::try_from_slice(include_bytes!("../../../assets/fonts/Signs.ttf")).expect("built-in font");
         let upem = font.units_per_em().unwrap_or(1000.0);
         // PxScale is the font's ascent-descent height in pixels; convert from em.
         let height_unscaled = font.height_unscaled();

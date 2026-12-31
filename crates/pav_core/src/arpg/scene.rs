@@ -2,7 +2,7 @@
 //! (the Proving Grounds: a stone ring where monsters pour in, every wave a little harder).
 //! G5 adds the levels and the endless depths.
 
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::cmd::{Place, Spot, SpotKind};
@@ -13,12 +13,13 @@ use crate::color::Color;
 use crate::entity::{BodyKind, EntityId, Spawn};
 use crate::frame::SimEvent;
 use crate::fxdef::{DistortDef, EmitterDef, LightDef};
+use crate::level::Placement;
 use crate::moves::MoveId;
 use crate::params::ChoiceParam;
 use crate::puppet::{PuppetDef, WeaponKind};
 use crate::shape::{Look, Shape, Visual};
 use crate::sim::Sim;
-use crate::statics::Block;
+use crate::statics::{Block, RegionKey};
 
 /// Builds a place around a game in progress (travel).
 pub fn build_place(sim: &mut Sim, place: Place, g: Game) {
@@ -26,6 +27,7 @@ pub fn build_place(sim: &mut Sim, place: Place, g: Game) {
         Place::Town => build_town(sim, Some(g)),
         Place::Arena => build_arena_with(sim, Some(g)),
         Place::Lab => build_lab(sim, Some(g)),
+        Place::Trials => super::trials::build_run(sim, Some(g)),
         Place::Level(n) => super::world::build_level(sim, n, Some(g)),
     }
 }
@@ -319,9 +321,9 @@ pub(crate) fn portal(sim: &mut Sim, at: Vec3) -> EntityId {
                 .with_flags(crate::statics::block_flags::ROUNDED),
         );
     }
-    let mut v = Visual::new(Shape::Cylinder { half_height: 0.03, radius: 1.45 }, Color::hex("#7fd8ff"));
-    v.look = Look::Unlit;
-    v.emissive = 0.9;
+    let mut v = Visual::new(Shape::Cylinder { half_height: 0.03, radius: 1.55 }, Color::hex("#4fb4ff"));
+    v.look = Look::Rift;
+    v.emissive = 0.4;
     v.light = Some(Box::new(LightDef {
         color: "#6ac8ff".into(),
         radius: 8.0,
@@ -342,85 +344,108 @@ pub(crate) fn portal(sim: &mut Sim, at: Vec3) -> EntityId {
     sim.spawn(Spawn::new("portal", at + Vec3::Y * 0.04).visual(v))
 }
 
-/// The Pavilion Gate: two stone pillars and a lintel framing a glowing pane, facing south onto
-/// the square. Walking up to it offers the engine's tools.
+/// The Pavilion Gate: the rift the hero came by, facing south onto the square. Walking up to it
+/// leads back to the pavilion's plaza.
 fn pavilion_gate(sim: &mut Sim, at: Vec3) {
-    let st = &mut sim.state;
-    let stone = Color::hex("#5a5866");
-    let trim = Color::hex("#c9a54a");
-    for x in [-1.7f32, 1.7] {
-        st.statics.add(
-            &mut st.physics,
-            Block::new(at + Vec3::new(x - 0.35, 0.0, -0.35), at + Vec3::new(x + 0.35, 3.3, 0.35), stone)
-                .with_flags(crate::statics::block_flags::ROUNDED),
-        );
-        st.statics
-            .add(&mut st.physics, Block::new(at + Vec3::new(x - 0.42, 3.3, -0.42), at + Vec3::new(x + 0.42, 3.45, 0.42), trim));
+    let gate = place(sim, "LIB/core/rift_gate", at, 0.0, 0.72, &[("$light", "#6fb8ff")]);
+    if let Some(v) = gate.and_then(|id| sim.state.entities.get_mut(id)).and_then(|e| e.visual.as_mut()) {
+        v.particles = Some(Box::new(EmitterDef {
+            preset: "magic".into(),
+            color: "#b8e0ff".into(),
+            area: Vec3::new(1.1, 1.2, 0.1),
+            offset: Vec3::Y * 1.6,
+            size: 0.8,
+            ..Default::default()
+        }));
     }
-    st.statics.add(&mut st.physics, Block::new(at + Vec3::new(-2.3, 3.45, -0.45), at + Vec3::new(2.3, 4.0, 0.45), stone));
-    st.statics.add(&mut st.physics, Block::new(at + Vec3::new(-0.5, 4.0, -0.2), at + Vec3::new(0.5, 4.5, 0.2), trim));
-    let mut pane = Visual::new(Shape::Box { half: Vec3::new(1.3, 1.6, 0.04) }, Color::hex("#4f9fe8"));
-    pane.look = Look::Unlit;
-    pane.emissive = 0.3;
-    pane.light = Some(Box::new(LightDef {
-        color: "#7fd0ff".into(),
-        radius: 7.0,
-        intensity: 1.5,
-        pulse: 0.4,
-        offset: Vec3::new(0.0, 0.2, 0.9),
-        ..Default::default()
-    }));
-    pane.particles = Some(Box::new(EmitterDef {
-        preset: "magic".into(),
-        color: "#b8a8ff".into(),
-        area: Vec3::new(1.2, 1.4, 0.1),
-        size: 0.7,
-        ..Default::default()
-    }));
-    sim.spawn(Spawn::new("pavilion gate", at + Vec3::Y * 1.65).visual(pane));
 }
 
-/// A lamp post with a warm light.
-fn lamp(sim: &mut Sim, at: Vec3) {
-    let st = &mut sim.state;
-    st.statics.add(
-        &mut st.physics,
-        Block::new(at + Vec3::new(-0.09, 0.0, -0.09), at + Vec3::new(0.09, 2.6, 0.09), Color::hex("#2e2a28")),
-    );
-    let mut v = Visual::new(Shape::Sphere { radius: 0.2 }, Color::hex("#ffd38a"));
-    v.look = Look::Unlit;
-    v.emissive = 2.5;
-    v.light =
-        Some(Box::new(LightDef { color: "#ffb56a".into(), radius: 7.5, intensity: 1.8, flicker: 0.25, ..Default::default() }));
-    sim.spawn(Spawn::new("lamp", at + Vec3::Y * 2.75).visual(v));
+/// A library prop standing in the scene, as it comes.
+pub(crate) fn prop(sim: &mut Sim, asset: &str, at: Vec3, yaw: f32) -> Option<EntityId> {
+    place(sim, asset, at, yaw, 1.0, &[])
 }
 
-/// A house: walls, a door, a stepped roof.
+/// A library prop standing in the scene: turned (degrees), scaled, its theme roles coloured.
+pub(crate) fn place(sim: &mut Sim, asset: &str, at: Vec3, yaw: f32, scale: f32, roles: &[(&str, &str)]) -> Option<EntityId> {
+    let roles = roles.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let placed = crate::props::resolve_placed(asset, &Default::default())
+        .and_then(|(name, def, params)| crate::prop_instance::PropInstance::new(&name, def, scale, true)?.with_params(&params))
+        .and_then(|copy| copy.with_roles(roles))
+        .and_then(|copy| sim.place_prop(copy, at, Quat::from_rotation_y(yaw.to_radians()), None));
+    placed.map_err(|e| log::warn!("{asset}: {e}")).ok()
+}
+
+/// A half-timbered house: a stone foot, plaster between oak beams, a stepped shingle roof with a
+/// chimney; a door, a lantern and lit windows on the side facing the square.
 fn house(sim: &mut Sim, min: Vec3, max: Vec3, wall: &str, roof: &str, door_side: f32) {
     let st = &mut sim.state;
+    let mut add = |lo: Vec3, hi: Vec3, color: &str, material: Option<&str>| {
+        let mut b = Block::new(lo, hi, Color::hex(color));
+        b.material = material.map(Into::into);
+        st.statics.add(&mut st.physics, b);
+    };
     let h = 3.2;
-    st.statics.add(&mut st.physics, Block::new(Vec3::new(min.x, 0.0, min.z), Vec3::new(max.x, h, max.z), Color::hex(wall)));
-    let mut lo = Vec3::new(min.x - 0.3, h, min.z - 0.3);
-    let mut hi = Vec3::new(max.x + 0.3, h + 0.5, max.z + 0.3);
-    let rc = Color::hex(roof);
-    for _ in 0..4 {
-        st.statics.add(&mut st.physics, Block::new(lo, hi, rc));
-        let shrink = Vec3::new(0.0, 0.0, (hi.z - lo.z) * 0.17);
-        lo += shrink + Vec3::Y * 0.5;
-        hi += -shrink + Vec3::Y * 0.5;
+    let (oak, planks) = ("#6b4a30", Some("MAT/oak_planks"));
+    add(Vec3::new(min.x, 0.0, min.z), Vec3::new(max.x, 0.8, max.z), "#8f8478", Some("MAT/dungeon_wall"));
+    let inset = Vec3::new(0.08, 0.0, 0.08);
+    add(Vec3::new(min.x, 0.8, min.z) + inset, Vec3::new(max.x, h, max.z) - inset, wall, None);
+    // Beams: the corners, the sills and the head, and posts along the walls.
+    for y in [0.8, h - 0.22] {
+        add(Vec3::new(min.x, y, min.z), Vec3::new(max.x, y + 0.2, max.z), oak, planks);
     }
-    // A door and a lit window on the side facing the square.
+    let posts = 4;
+    for i in 0..=posts {
+        let t = i as f32 / posts as f32;
+        let (x, z) = (min.x + (max.x - min.x - 0.2) * t, min.z + (max.z - min.z - 0.2) * t);
+        for side in [min.z, max.z - 0.12] {
+            add(Vec3::new(x, 0.8, side), Vec3::new(x + 0.2, h, side + 0.12), oak, planks);
+        }
+        for side in [min.x, max.x - 0.12] {
+            add(Vec3::new(side, 0.8, z), Vec3::new(side + 0.12, h, z + 0.2), oak, planks);
+        }
+    }
+    let mut lo = Vec3::new(min.x - 0.4, h, min.z - 0.5);
+    let mut hi = Vec3::new(max.x + 0.4, h + 0.42, max.z + 0.5);
+    for _ in 0..6 {
+        add(lo, hi, roof, Some("MAT/roof_shingles"));
+        let shrink = Vec3::new(0.0, 0.0, (max.z - min.z) * 0.085);
+        lo += shrink + Vec3::Y * 0.42;
+        hi += -shrink + Vec3::Y * 0.42;
+    }
+    let chimney = Vec3::new(max.x - 1.6, h, (min.z + max.z) * 0.5 - 1.2);
+    add(chimney, chimney + Vec3::new(0.8, 3.1, 0.8), "#8a6a5e", Some("MAT/brick_wall"));
+    // The side facing the square.
     let cx = (min.x + max.x) * 0.5;
     let z = if door_side > 0.0 { max.z } else { min.z };
-    let dz = door_side * 0.06;
-    st.statics.add(
-        &mut st.physics,
-        Block::new(Vec3::new(cx - 0.55, 0.0, z.min(z + dz)), Vec3::new(cx + 0.55, 2.0, z.max(z + dz)), Color::hex("#4a3020")),
-    );
-    let mut win = Visual::new(Shape::Box { half: Vec3::new(0.4, 0.35, 0.03) }, Color::hex("#ffcf7a"));
-    win.look = Look::Unlit;
-    win.emissive = 1.6;
-    sim.spawn(Spawn::new("window", Vec3::new(cx + 1.6, 1.7, z + dz)).visual(win));
+    let slab = |lo: Vec3, hi: Vec3, out: f32| {
+        let (a, b) = (z, z + door_side * out);
+        (Vec3::new(lo.x, lo.y, a.min(b)), Vec3::new(hi.x, hi.y, a.max(b)))
+    };
+    let (a, b) = slab(Vec3::new(cx - 0.72, 0.0, 0.0), Vec3::new(cx + 0.72, 2.25, 0.0), 0.07);
+    add(a, b, "#4a3222", planks);
+    let (a, b) = slab(Vec3::new(cx - 0.55, 0.05, 0.0), Vec3::new(cx + 0.55, 2.05, 0.0), 0.12);
+    add(a, b, "#7d5233", planks);
+    let (a, b) = slab(Vec3::new(cx - 0.9, 0.0, 0.0), Vec3::new(cx + 0.9, 0.14, 0.0), 0.6);
+    add(a, b, "#9a8f82", Some("MAT/pillar_stone"));
+    for x in [-2.3f32, 2.3] {
+        let (a, b) = slab(Vec3::new(cx + x - 0.62, 1.2, 0.0), Vec3::new(cx + x + 0.62, 2.3, 0.0), 0.09);
+        add(a, b, oak, planks);
+    }
+    for x in [-2.3f32, 2.3] {
+        let mut win = Visual::new(Shape::Box { half: Vec3::new(0.48, 0.42, 0.03) }, Color::hex("#ffc873"));
+        win.look = Look::Unlit;
+        win.emissive = 0.5;
+        if x > 0.0 {
+            win.light = Some(Box::new(LightDef {
+                color: "#ffb45e".into(),
+                radius: 5.0,
+                intensity: 0.9,
+                offset: Vec3::Z * door_side * 0.9,
+                ..Default::default()
+            }));
+        }
+        sim.spawn(Spawn::new("window", Vec3::new(cx + x, 1.75, z + door_side * 0.1)).visual(win));
+    }
 }
 
 /// Townsfolk: who they are and what they do when idle.
@@ -518,59 +543,44 @@ pub fn brew_price(hero: &Hero, kind: u8) -> Option<u64> {
 pub fn build_town(sim: &mut Sim, game: Option<Game>) {
     game_movement(sim);
     let half = 22.0f32;
+    // The ground, the green and the furniture of the square: a file, like a room's.
+    let (def, error) = crate::room::builtin("_emberwatch");
+    if let Some(e) = error {
+        log::warn!("{e}");
+    }
+    sim.furnish("_emberwatch", &def, &Placement::new(def.layout.origin, 0), RegionKey::Hub);
+    // The town wall, with a cap.
     let st = &mut sim.state;
-    // Cobbles: 2 m tiles in a few warm greys.
-    let cobbles = ["#5e5650", "#58514c", "#625a52", "#5a534d"];
-    let t = 2.0;
-    let n = (half * 2.0 / t) as i32;
-    for i in 0..n {
-        for j in 0..n {
-            let x0 = -half + i as f32 * t;
-            let z0 = -half + j as f32 * t;
-            let k = (crate::rng::hash3(77, i, 0, j) % 4) as usize;
-            st.statics.add(
-                &mut st.physics,
-                Block::new(Vec3::new(x0, -0.5, z0), Vec3::new(x0 + t, 0.0, z0 + t), Color::hex(cobbles[k])),
-            );
-        }
-    }
-    // A low town wall around the square.
-    let wall = Color::hex("#6b625a");
+    let wall = Color::hex("#a08d7c");
+    let cap = Color::hex("#6d5e52");
     for (min, max) in [
-        (Vec3::new(-half - 1.0, 0.0, -half - 1.0), Vec3::new(half + 1.0, 1.4, -half)),
+        (Vec3::new(-half - 1.0, 0.0, -half - 1.0), Vec3::new(half + 1.0, 1.7, -half)),
         (Vec3::new(-half - 1.0, 0.0, half), Vec3::new(half + 1.0, 1.4, half + 1.0)),
-        (Vec3::new(-half - 1.0, 0.0, -half), Vec3::new(-half, 1.4, half)),
-        (Vec3::new(half, 0.0, -half), Vec3::new(half + 1.0, 1.4, half)),
+        (Vec3::new(-half - 1.0, 0.0, -half), Vec3::new(-half, 1.7, half)),
+        (Vec3::new(half, 0.0, -half), Vec3::new(half + 1.0, 1.7, half)),
     ] {
-        st.statics.add(&mut st.physics, Block::new(min, max, wall));
+        st.statics.add(&mut st.physics, Block::new(min, max, wall).with_material("MAT/dungeon_wall"));
+        let lip = Vec3::new(0.1, 0.0, 0.1);
+        let top = Vec3::new(min.x, max.y, min.z) - lip;
+        st.statics.add(&mut st.physics, Block::new(top, max + lip + Vec3::Y * 0.14, cap).with_material("MAT/wall_cap"));
     }
-    // The well in the middle.
-    st.statics.add(
-        &mut st.physics,
-        Block::new(Vec3::new(-1.3, 0.0, -1.3), Vec3::new(1.3, 0.8, 1.3), Color::hex("#77706a"))
-            .with_flags(crate::statics::block_flags::ROUNDED),
-    );
-    st.statics.add(&mut st.physics, Block::new(Vec3::new(-1.0, 0.8, -1.0), Vec3::new(1.0, 0.82, 1.0), Color::hex("#2a4a5a")));
-    for x in [-1.1f32, 1.1] {
-        st.statics
-            .add(&mut st.physics, Block::new(Vec3::new(x - 0.1, 0.8, -0.1), Vec3::new(x + 0.1, 2.4, 0.1), Color::hex("#5a4030")));
-    }
-    st.statics.add(&mut st.physics, Block::new(Vec3::new(-1.4, 2.4, -0.7), Vec3::new(1.4, 2.6, 0.7), Color::hex("#7a3a2a")));
     // Houses around the square.
-    house(sim, Vec3::new(-19.0, 0.0, 12.0), Vec3::new(-11.0, 0.0, 19.0), "#8a7a66", "#7a3a2a", -1.0);
-    house(sim, Vec3::new(11.0, 0.0, 12.0), Vec3::new(19.0, 0.0, 19.0), "#7d7468", "#5a3a5a", -1.0);
-    house(sim, Vec3::new(-19.0, 0.0, -19.0), Vec3::new(-12.0, 0.0, -12.0), "#857563", "#3a4a6a", 1.0);
-    house(sim, Vec3::new(12.0, 0.0, -19.0), Vec3::new(19.0, 0.0, -12.0), "#8a7d6a", "#7a5a2a", 1.0);
+    house(sim, Vec3::new(-19.0, 0.0, 12.0), Vec3::new(-11.0, 0.0, 19.0), "#e3cfa8", "#a4452f", -1.0);
+    house(sim, Vec3::new(11.0, 0.0, 12.0), Vec3::new(19.0, 0.0, 19.0), "#d9c9b4", "#6f4a78", -1.0);
+    house(sim, Vec3::new(-19.0, 0.0, -19.0), Vec3::new(-12.0, 0.0, -12.0), "#dccaa6", "#41618c", 1.0);
+    house(sim, Vec3::new(12.0, 0.0, -19.0), Vec3::new(19.0, 0.0, -12.0), "#e6d3ac", "#a87a35", 1.0);
     // The smithy (west): forge, anvil, the smith.
     let st = &mut sim.state;
     let forge = Vec3::new(-12.5, 0.0, 0.0);
     st.statics.add(
         &mut st.physics,
-        Block::new(forge + Vec3::new(-1.2, 0.0, -1.4), forge + Vec3::new(0.6, 1.2, 1.4), Color::hex("#4a4040")),
+        Block::new(forge + Vec3::new(-1.2, 0.0, -1.4), forge + Vec3::new(0.6, 1.2, 1.4), Color::hex("#7a6a62"))
+            .with_material("MAT/brick_wall"),
     );
     st.statics.add(
         &mut st.physics,
-        Block::new(forge + Vec3::new(-1.0, 1.2, -0.5), forge + Vec3::new(-0.2, 3.6, 0.5), Color::hex("#3e3636")),
+        Block::new(forge + Vec3::new(-1.0, 1.2, -0.5), forge + Vec3::new(-0.2, 3.6, 0.5), Color::hex("#6e5f58"))
+            .with_material("MAT/brick_wall"),
     );
     // Posts of the smithy (open to the sky so the camera sees the smith at work).
     for z in [-3.2f32, 3.2] {
@@ -595,15 +605,8 @@ pub fn build_town(sim: &mut Sim, game: Option<Game>) {
         Some(Box::new(EmitterDef { preset: "fire".into(), area: Vec3::new(0.4, 0.05, 0.7), size: 0.9, ..Default::default() }));
     sim.spawn(Spawn::new("forge fire", forge + Vec3::new(-0.3, 1.25, 0.0)).visual(fire));
     let anvil = Vec3::new(-9.8, 0.0, 0.0);
+    prop(sim, "LIB/core/anvil", anvil, 90.0);
     let st = &mut sim.state;
-    st.statics.add(
-        &mut st.physics,
-        Block::new(anvil + Vec3::new(-0.25, 0.0, -0.2), anvil + Vec3::new(0.25, 0.55, 0.2), Color::hex("#3a3634")),
-    );
-    st.statics.add(
-        &mut st.physics,
-        Block::new(anvil + Vec3::new(-0.3, 0.55, -0.45), anvil + Vec3::new(0.3, 0.8, 0.45), Color::hex("#2a2a30")),
-    );
     // Weapon rack.
     for k in 0..4 {
         let z = -2.2 + k as f32 * 0.35;
@@ -612,7 +615,7 @@ pub fn build_town(sim: &mut Sim, game: Option<Game>) {
             Block::new(Vec3::new(-14.1, 0.0, z - 0.03), Vec3::new(-14.0, 1.6, z + 0.03), Color::hex("#b8bcc4")),
         );
     }
-    // The stash (east): an iron-bound chest under a lantern.
+    // The stash (east): a great iron-bound chest under a lantern.
     let chest = Vec3::new(11.0, 0.0, 0.0);
     st.statics.add(
         &mut st.physics,
@@ -623,11 +626,7 @@ pub fn build_town(sim: &mut Sim, game: Option<Game>) {
         &mut st.physics,
         Block::new(chest + Vec3::new(-0.82, 0.55, -0.57), chest + Vec3::new(0.82, 0.65, 0.57), Color::hex("#c9a54a")),
     );
-    lamp(sim, chest + Vec3::new(1.4, 0.0, -1.0));
-    // Lamps around the square, the portal north.
-    for p in [Vec3::new(-6.0, 0.0, 6.0), Vec3::new(6.0, 0.0, 6.0), Vec3::new(-6.0, 0.0, -8.0), Vec3::new(6.0, 0.0, -8.0)] {
-        lamp(sim, p);
-    }
+    // The portal down, north.
     let portal_at = Vec3::new(0.0, 0.0, -16.0);
     portal(sim, portal_at);
     let table = Vec3::new(9.0, 0.0, -7.0);
@@ -906,7 +905,7 @@ fn gamble_table(sim: &mut Sim, at: Vec3) {
             Block::new(at + Vec3::new(x - 0.2, 0.0, 0.75), at + Vec3::new(x + 0.2, 0.45, 1.1), wood.scale(0.8)),
         );
     }
-    lamp(sim, at + Vec3::new(2.3, 0.0, 0.7));
+    place(sim, "LIB/core/lamp_post", at + Vec3::new(2.3, 0.0, 0.7), 0.0, 1.0, &[("$light", "#ffbf70")]);
 }
 
 /// The alchemist's cauldron over a fire, green and bubbling, and her shelf of bottles.

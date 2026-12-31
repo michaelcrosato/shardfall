@@ -281,6 +281,8 @@ pub struct PlazaHud {
     pub near: Option<usize>,
     /// The player's feet.
     pub feet: Vec3,
+    /// The player has walked into the rift: through it to Shardfall.
+    pub through: bool,
 }
 
 /// Physics counters for the stats overlay.
@@ -312,7 +314,11 @@ pub struct RenderFrame {
     pub focus_is_player: bool,
     pub player: Option<EntityId>,
     pub puppet_def: PuppetDef,
+    /// The room the player is in.
     pub room: Option<RoomInfo>,
+    /// The room file whose camera and view hold here: `room`, else the plaza's
+    /// (`World::scenery`).
+    pub scenery: Option<RoomInfo>,
     /// The simulation's configuration (shared; changes when rooms override parameters).
     pub config: std::sync::Arc<crate::sim::SimConfig>,
     pub events: Vec<SimEvent>,

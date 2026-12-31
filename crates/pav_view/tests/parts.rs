@@ -75,19 +75,22 @@ fn pixel_art_on_objects_or_environment() {
 
 #[test]
 fn each_part_gets_its_own_style() {
+    // (Markers and glows, and a portal's whirl, are drawn their own way whatever the part's style.)
+    let own = |s: Style| matches!(s, Style::Unlit | Style::Rift);
     let (mut sim, ..) = town();
     let mut view =
         ViewSettings { style_objects: StyleOverride::Lit, style_environment: StyleOverride::Flat, ..Default::default() };
     let s = instances(&build(&mut sim, &view));
-    let lit = s.iter().filter(|i| i.1 & flags::OBJECT != 0 && i.2 != Style::Unlit);
+    let lit = s.iter().filter(|i| i.1 & flags::OBJECT != 0 && !own(i.2));
     assert!(lit.clone().count() > 0 && lit.into_iter().all(|i| i.2 == Style::Lit));
-    let flat = s.iter().filter(|i| i.1 & flags::OBJECT == 0 && i.2 != Style::Unlit);
+    let flat = s.iter().filter(|i| i.1 & flags::OBJECT == 0 && !own(i.2));
     assert!(flat.clone().count() > 0 && flat.into_iter().all(|i| i.2 == Style::Flat));
 
-    // The global override still forces one style everywhere (unlit markers included).
+    // The global override still forces one style everywhere (unlit markers included; a portal
+    // keeps its whirl).
     view.style = StyleOverride::Cel;
     let s = instances(&build(&mut sim, &view));
-    assert!(s.iter().all(|i| i.2 == Style::Cel));
+    assert!(s.iter().all(|i| matches!(i.2, Style::Cel | Style::Rift)));
 }
 
 #[test]

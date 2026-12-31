@@ -478,8 +478,11 @@ impl RoomDef {
                 if !matches!(object.body, BodyKind::Fixed | BodyKind::None) {
                     return Err(format!("prop '{}': body must be fixed or none", object.name));
                 }
-                if object.soft.is_some() || object.vehicle.is_some() || object.behavior != Behavior::None {
-                    return Err(format!("prop '{}': soft bodies, vehicles and behaviors are not supported", object.name));
+                if object.soft.is_some() || object.vehicle.is_some() {
+                    return Err(format!("prop '{}': soft bodies and vehicles are not supported", object.name));
+                }
+                if object.behavior != Behavior::None && object.body != BodyKind::None {
+                    return Err(format!("prop '{}': a prop that moves needs body = \"none\"", object.name));
                 }
             }
         }
@@ -629,6 +632,27 @@ pub fn parse_all(sources: &[RoomSource]) -> (Vec<(String, RoomDef)>, Vec<(String
         }
     }
     (ok, bad)
+}
+
+/// A place the engine or the game itself is built from (`_plaza`, `_emberwatch`): from the rooms
+/// folder when there is one, else as built in. A file that does not read keeps the built-in one,
+/// with the error.
+pub fn builtin(key: &str) -> (std::sync::Arc<RoomDef>, Option<String>) {
+    let built_in = || {
+        let text = embedded(key).unwrap_or_else(|| panic!("rooms/{key}.toml is not embedded"));
+        std::sync::Arc::new(RoomDef::parse(text).unwrap_or_else(|e| panic!("rooms/{key}.toml: {e}")))
+    };
+    let disk = rooms_dir().and_then(|d| std::fs::read_to_string(d.join(format!("{key}.toml"))).ok());
+    match disk.map(|text| RoomDef::parse(&text)) {
+        Some(Ok(def)) => (std::sync::Arc::new(def), None),
+        Some(Err(e)) => (built_in(), Some(format!("{key}: {e}"))),
+        None => (built_in(), None),
+    }
+}
+
+/// A room file as built in, by its key (`_plaza` too).
+pub fn embedded(key: &str) -> Option<&'static str> {
+    embedded::EMBEDDED.iter().find(|(k, _)| *k == key).map(|(_, t)| *t)
 }
 
 pub fn embedded_keys() -> Vec<&'static str> {
