@@ -1,0 +1,20 @@
+{
+  "_about": "The starter's tags for 52in1 (docs/MAKE_A_GAME.md, 'On 52in1'): copy beside your game and change every line. scripts/pack_single_html.py --hub writes them into the page; what each may say is https://52in1.com/lib/hub/catalogue.md, and hub:model and hub:effort come from its --model and --effort.",
+  "name": "Shard Rush",
+  "tagline": "Five shards, three slimes, one clock",
+  "description": "Collect every shard in the maze while slimes chase you round its walls. Three lives, and the clock runs.",
+  "theme_color": "#8a6f9e",
+  "type": "Game",
+  "genre": "Action",
+  "tags": ["3d", "top-down", "arcade", "race", "gamepad", "touch"],
+  "controls": "WASD or arrows to move; gamepad to play",
+  "harness": "Claude Code",
+  "players": "1-4",
+  "multiplayer": ["parallel 1-4", "ghost 1-4"],
+  "saves": ["starter_save"],
+  "session_mode": "parallel",
+  "session_players": "1-4",
+  "session_minutes": 2,
+  "goals": { "default": "Collect every shard, the sooner the better" },
+  "session_howto": "WASD or arrows to move"
+}

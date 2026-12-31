@@ -401,6 +401,10 @@ pub struct Data {
     /// Level themes (game/themes.toml) and the designed levels (game/levels.toml).
     pub themes: BTreeMap<String, super::world::ThemeDef>,
     pub levels: Vec<super::world::LevelDef>,
+    /// Short challenges (game/trials.toml).
+    pub trials: Vec<super::trials::TrialDef>,
+    /// Small things to do on the way, for a reward (game/bounties.toml).
+    pub bounties: Vec<super::bounty::BountyDef>,
     /// Playable characters (game/heroes.toml), in Hall of Heroes order.
     pub characters: Vec<CharacterDef>,
     /// Level dressing sets (game/props.toml), which themes name in `props`.
@@ -480,7 +484,7 @@ fn load_files() -> Result<Data, String> {
             s.name = s.key.clone();
         }
         for (st, v) in &s.buff {
-            let st = Stat::from_key(st).ok_or_else(|| format!("skill '{}': unknown stat '{st}' in buff", s.key))?;
+            let st = Stat::read(st).map_err(|e| format!("skill '{}', buff: {e}", s.key))?;
             s.buff_mods.add(st, *v);
         }
         skills.push(s);
@@ -497,6 +501,8 @@ fn load_files() -> Result<Data, String> {
         bosses: Vec::new(),
         themes: BTreeMap::new(),
         levels: Vec::new(),
+        trials: Vec::new(),
+        bounties: Vec::new(),
         characters: Vec::new(),
         props: BTreeMap::new(),
     };
@@ -512,7 +518,7 @@ fn load_files() -> Result<Data, String> {
         }
         d.families.push(f);
     }
-    let stat = |owner: &str, k: &str| Stat::from_key(k).ok_or_else(|| format!("{owner}: unknown stat '{k}'"));
+    let stat = |owner: &str, k: &str| Stat::read(k).map_err(|e| format!("{owner}: {e}"));
     for (k, mut b) in table::<BaseDef>("items")? {
         b.key = k.clone();
         for (s, v) in &b.implicit {
@@ -577,7 +583,7 @@ fn load_files() -> Result<Data, String> {
     for (k, mut a) in table::<super::genome::MonsterAffix>("monster_affixes")? {
         a.key = k.clone();
         for (s, v) in &a.mods {
-            a.stats.push((Stat::from_key(s).ok_or_else(|| format!("monster affix '{k}': unknown stat '{s}'"))?, *v));
+            a.stats.push((Stat::read(s).map_err(|e| format!("monster affix '{k}': {e}"))?, *v));
         }
         for s in &a.skills {
             d.skill_id(s).ok_or_else(|| format!("monster affix '{k}': unknown skill '{s}'"))?;
@@ -588,7 +594,7 @@ fn load_files() -> Result<Data, String> {
         b.key = k.clone();
         for p in &b.phases {
             for s in p.mods.keys() {
-                Stat::from_key(s).ok_or_else(|| format!("boss '{k}': unknown stat '{s}'"))?;
+                Stat::read(s).map_err(|e| format!("boss '{k}': {e}"))?;
             }
             if let Some(sm) = &p.summon {
                 if sm.family != "brood" && d.family(&sm.family).is_none() {
@@ -641,6 +647,21 @@ fn load_files() -> Result<Data, String> {
         }
     }
     d.levels = file.level;
+    let text = source("trials").ok_or("game/trials.toml is missing")?;
+    let file: super::trials::TrialsFile = toml::from_str(&text).map_err(|e| format!("game/trials.toml: {e}"))?;
+    for (i, t) in file.trial.iter().enumerate() {
+        t.check(&d).map_err(|e| format!("game/trials.toml: {e}"))?;
+        if file.trial[..i].iter().any(|o| o.id == t.id) {
+            return Err(format!("game/trials.toml: two trials are called '{}'", t.id));
+        }
+    }
+    d.trials = file.trial;
+    let text = source("bounties").ok_or("game/bounties.toml is missing")?;
+    let file: super::bounty::BountiesFile = toml::from_str(&text).map_err(|e| format!("game/bounties.toml: {e}"))?;
+    if let Some(i) = file.bounty.iter().position(|b| b.count[0] == 0 || b.count[1] < b.count[0]) {
+        return Err(format!("game/bounties.toml: bounty {}: count is [least, most], from 1", i + 1));
+    }
+    d.bounties = file.bounty;
     d.props = table("props")?;
     super::world::dress::check_sets(&d.props)?;
     for (k, t) in &d.themes {

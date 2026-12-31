@@ -3,7 +3,9 @@
 //! moving platforms, knockback and bomb throwing.
 
 use glam::{Vec2, Vec3};
-use rapier::control::{CharacterAutostep, CharacterCollision, CharacterLength, KinematicCharacterController};
+use rapier::control::{
+    CharacterAutostep, CharacterCollision, CharacterLength, EffectiveCharacterMovement, KinematicCharacterController,
+};
 use rapier::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +15,7 @@ use crate::frame::SimEvent;
 use crate::input::{InputFrame, buttons};
 use crate::params::{ChoiceParam, ParamVisitor, Tunable};
 use crate::physics::entity_from_tag;
+use crate::prof;
 use crate::puppet::{AnimInput, BodyPlan, PuppetDef, PuppetState};
 use crate::sim::SimState;
 use crate::statics::Ladder;
@@ -380,7 +383,26 @@ pub struct Character {
     /// wanted one, and how far a knockback slides.
     #[serde(default)]
     pub slide: f32,
+    /// Asleep: the character's step does nothing (no thinking, moving or animating) until its
+    /// game clears this. For crowds nobody is near: a level's far monsters.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dormant: bool,
+    /// Played on ahead of the world (`arpg::ahead`): its place is its entity's, and its step
+    /// asks the physics world but changes nothing in it.
+    #[serde(skip)]
+    pub ahead: bool,
+    /// The unmoving collider (a block, terrain) it came to stand on, and where: while it stands
+    /// still on that very spot, its step skips the costly move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support: Option<(ColliderHandle, Vec3)>,
 }
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// How fast two overlapping characters slide apart (m/s).
+const SEPARATE_SPEED: f32 = 2.5;
 
 impl Character {
     pub fn new() -> Self {
@@ -481,6 +503,9 @@ pub fn tick(
     actions: &mut Vec<Action>,
 ) {
     let Some(ent) = st.entities.map.get_mut(&id) else { return };
+    if ent.character.as_ref().is_some_and(|c| c.dormant) {
+        return;
+    }
     let (Some(body_h), Some(mut ch)) = (ent.body, ent.character.take()) else { return };
     if ch.anim.seed == 0.0 {
         // Each character's own beat for idle breathing and blinks.
@@ -490,7 +515,7 @@ pub fn tick(
         ent.character = Some(ch);
         return;
     };
-    let mut center = st.physics.bodies[body_h].translation();
+    let mut center = if ch.ahead { ent.pos } else { st.physics.bodies[body_h].translation() };
     if let Some(vid) = ch.riding {
         // Seated: follow the vehicle (feet at its bottom), no movement of our own.
         match st.entities.get(vid).map(|v| (v.pos, v.vehicle.as_ref().map(|x| x.def.size.y).unwrap_or(0.5), v.body)) {
@@ -546,7 +571,12 @@ pub fn tick(
     // --- hazards, crushing, kinematic floors. Riding and being pushed by moving (kinematic)
     // objects is done by rapier's character controller, which moves the character with the
     // velocity of kinematic bodies it touches.
+    let mut overlapped: Vec<ColliderHandle> = Vec::new();
+    let mut separate = Vec3::ZERO;
+    let mut moving_near = false;
+    let mut lifted = false;
     {
+        let _p = prof::scope("char.touching");
         let shape = st.physics.colliders[col_h].shared_shape().clone();
         let pose = Pose::from_translation(center);
         let qp = st.physics.query_filtered(filter);
@@ -555,13 +585,28 @@ pub fn tick(
         let mut hazard: Option<(Vec3, f32, bool)> = None;
         let mut crushed: Option<Vec3> = None;
         let mut lift = 0.0f32;
-        for (_, c) in qp.intersect_shape(pose, fat.as_ref()) {
+        for (h, c) in qp.intersect_shape(pose, fat.as_ref()) {
             let Some(e) = entity_from_tag(c.user_data).and_then(|i| st.entities.get(EntityId(i))) else { continue };
             if let Some(hz) = &e.hazard {
                 hazard.get_or_insert((e.pos, hz.knockback, hz.respawn));
             }
-            let kinematic = c.parent().and_then(|b| st.physics.bodies.get(b)).is_some_and(|b| b.is_kinematic());
-            if !kinematic || e.character.is_some() {
+            let body = c.parent().and_then(|b| st.physics.bodies.get(b));
+            if e.character.is_some() {
+                // Another character. Standing in each other (a summon in a doorway, a revive over
+                // a body, the end of a dodge), the two would lock: the controller can't start a
+                // move inside a shape. So it is no obstacle to this one, and they slide apart.
+                let apart = Vec3::new(center.x - e.pos.x, 0.0, center.z - e.pos.z);
+                let gap = apart.length();
+                if gap < RADIUS * 2.0 - 0.01 {
+                    overlapped.push(h);
+                    // (Exactly on top of each other: each goes its own way.)
+                    let way = if gap > 1e-3 { apart / gap } else { dir_of(id.0 as f32 * 2.399) };
+                    separate += way * ((RADIUS * 2.0 - gap) / dt.max(1e-4) * 0.5).min(SEPARATE_SPEED);
+                }
+                continue;
+            }
+            moving_near |= body.is_some_and(|b| !b.is_fixed());
+            if !body.is_some_and(|b| b.is_kinematic()) {
                 continue;
             }
             if let Ok(Some(ct)) = rapier::parry::query::contact(&pose, shape.as_ref(), c.position(), c.shape(), 0.05) {
@@ -586,6 +631,7 @@ pub fn tick(
         }
         if lift > 0.0 && lift < 0.3 {
             center.y += lift;
+            lifted = true;
         }
     }
 
@@ -640,7 +686,7 @@ pub fn tick(
         };
         if let Some(p) = next.filter(|p| *p != ch.posture) {
             ch.posture = p;
-            if let Some(c) = st.physics.colliders.get_mut(col_h) {
+            if let Some(c) = st.physics.colliders.get_mut(col_h).filter(|_| !ch.ahead) {
                 c.set_shape(SharedShape::capsule_y(p.half_height(), RADIUS));
             }
             center = feet + Vec3::Y * (p.height() * 0.5);
@@ -992,9 +1038,36 @@ pub fn tick(
         // where it carries the character along with moving platforms.
         desired.y -= 1e-3;
     }
+    desired += separate.clamp_length_max(SEPARATE_SPEED) * dt;
+    // Standing still on ground that can't move, with nothing pushing: there is no move to work
+    // out (a crowd of idle characters costs next to nothing).
+    let still = was_grounded
+        && !moving_near
+        && !lifted
+        && separate == Vec3::ZERO
+        && hang_move.is_none()
+        && !climbing
+        && !ch.swimming
+        && !jumped
+        && ch.push_load <= 1.0
+        && desired.x == 0.0
+        && desired.z == 0.0
+        && desired.y <= 0.0
+        && ch.support.is_some_and(|(h, at)| at == center && st.physics.colliders.contains(h));
+    // A dodge slips through other characters, and one standing inside another is let out.
+    let through = dashing && ch.dash_roll;
+    let passes = |h: ColliderHandle, c: &Collider| -> bool {
+        let character =
+            || entity_from_tag(c.user_data).and_then(|i| st.entities.get(EntityId(i))).is_some_and(|e| e.character.is_some());
+        !overlapped.contains(&h) && !(through && character())
+    };
+    let solid = if through || !overlapped.is_empty() { filter.predicate(&passes) } else { filter };
     let mut collisions: Vec<CharacterCollision> = Vec::new();
-    let mut mv = {
-        let qp = st.physics.query_filtered(filter);
+    let p = prof::scope("char.move");
+    let mut mv = if still {
+        EffectiveCharacterMovement { translation: Vector::ZERO, grounded: true, is_sliding_down_slope: false }
+    } else {
+        let qp = st.physics.query_filtered(solid);
         kcc.move_shape(dt as Real, &qp, shape.as_ref(), &Pose::from_translation(center), desired, |c| collisions.push(c))
     };
     // Rapier can drop all the horizontal motion of a move that presses down into level ground:
@@ -1010,7 +1083,7 @@ pub fn tick(
         && collisions.iter().all(|c| c.hit.normal1.y > 0.999)
     {
         collisions.clear();
-        let qp = st.physics.query_filtered(filter);
+        let qp = st.physics.query_filtered(solid);
         let across = Vec3::new(desired.x, 0.0, desired.z);
         let a = kcc.move_shape(dt as Real, &qp, shape.as_ref(), &Pose::from_translation(center), across, |c| collisions.push(c));
         let at = Pose::from_translation(center + a.translation);
@@ -1018,12 +1091,30 @@ pub fn tick(
         mv = kcc.move_shape(dt as Real, &qp, shape.as_ref(), &at, down, |c| collisions.push(c));
         mv.translation += a.translation;
     }
-    {
-        let ph = &mut st.physics;
-        let mut qpm =
-            ph.broad_phase.as_query_pipeline_mut(ph.narrow_phase.query_dispatcher(), &mut ph.bodies, &mut ph.colliders, filter);
-        kcc.solve_character_collision_impulses(dt as Real, &mut qpm, shape.as_ref(), mp.push_mass as Real, collisions.iter());
+    if !still {
+        // What it stands on, if that can't move (blocks and terrain have no body, or a fixed one).
+        ch.support = collisions
+            .iter()
+            .filter(|c| c.hit.normal1.y > 0.9)
+            .find(|c| {
+                st.physics
+                    .colliders
+                    .get(c.handle)
+                    .is_some_and(|col| col.parent().and_then(|b| st.physics.bodies.get(b)).is_none_or(|b| b.is_fixed()))
+            })
+            .map(|c| (c.handle, center + mv.translation));
+        if !ch.ahead {
+            let ph = &mut st.physics;
+            let mut qpm = ph.broad_phase.as_query_pipeline_mut(
+                ph.narrow_phase.query_dispatcher(),
+                &mut ph.bodies,
+                &mut ph.colliders,
+                filter,
+            );
+            kcc.solve_character_collision_impulses(dt as Real, &mut qpm, shape.as_ref(), mp.push_mass as Real, collisions.iter());
+        }
     }
+    drop(p);
     // Heaviest prop pushed sideways this tick.
     let load = collisions
         .iter()
@@ -1035,12 +1126,12 @@ pub fn tick(
     ch.push_load = if load > ch.push_load { load } else { ch.push_load * (-8.0 * dt).exp() };
     let moved = mv.translation;
     let new_center = center + moved;
-    if let Some(b) = st.physics.bodies.get_mut(body_h) {
+    if let Some(b) = st.physics.bodies.get_mut(body_h).filter(|_| !ch.ahead) {
         b.set_next_kinematic_translation(new_center);
     }
 
     // --- weight: press down on movable things underfoot (rope bridges, seesaws)
-    if mp.weight > 0.0 && !climbing && !hanging {
+    if mp.weight > 0.0 && !climbing && !hanging && !still && !ch.ahead {
         let ray = Ray::new(new_center, Vec3::NEG_Y);
         let hit = st.physics.query_filtered(filter).cast_ray(&ray, (height * 0.5 + 0.15) as Real, true);
         if let Some((h, toi)) = hit {
@@ -1149,6 +1240,7 @@ pub fn tick(
     }
 
     // --- animation
+    let p = prof::scope("char.anim");
     let accel = (ch.vel - last_vel) / dt.max(1e-4);
     let phase_before = ch.anim.phase;
     // A captured dodge (a dive, a cartwheel) plays once a dodge, in place of the tumble, fast
@@ -1235,6 +1327,8 @@ pub fn tick(
             }
         }
     }
+    drop(p);
+    let p = prof::scope("char.rig");
     // Rig: creature feet step on the ground, tails and antennae swing; bipeds find the ground
     // under each foot.
     {
@@ -1265,6 +1359,7 @@ pub fn tick(
             ch.anim.foot_r += (r - ch.anim.foot_r) * k;
         }
     }
+    drop(p);
     // Footsteps when the walk cycle passes a contact point.
     if !creature && ch.grounded && !climbing && Vec2::new(ch.vel.x, ch.vel.z).length() > 0.5 {
         let (a, b) = (phase_before, ch.anim.phase);

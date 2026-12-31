@@ -34,8 +34,8 @@ fn ui_reads_the_hud_windows_and_touch_controls() {
     s.step(30);
     let r = call(&mut s, "ui", json!({})).unwrap();
     let hud = texts(&r["hud"]);
-    // The skill bar's and potion's keys are glyphs: a keycap's letter, a mouse button by name.
-    for line in ["70/70", "50/50", "LMB", "RMB", "Q", "1", "potion", "Hilda the Smith"] {
+    // The skill bar's keys are glyphs: a keycap's letter, a mouse button by name; the potion's is 1.
+    for line in ["70/70", "50/50", "LMB", "RMB", "Q", "1", "Level 1", "Hilda the Smith"] {
         assert!(hud.iter().any(|t| t == line), "the HUD shows {line}: {hud:?}");
     }
     assert_eq!(r["windows"], json!([]));
@@ -153,7 +153,15 @@ fn ui_reads_a_hook_games_hud() {
     let _one = serial();
     let mut s = Session::new("starter", 1).unwrap();
     let r = call(&mut s, "ui", json!({})).unwrap();
-    assert_eq!(texts(&window(&r, "Shards 0/5")["text"]), ["Shards 0/5", "Lives 3"], "{r}");
+    assert!(texts(&r["hud"]).contains(&"Shards 0 / 5".to_string()), "{r}");
+    // Its menu's row is a button: a click takes it.
+    call(&mut s, "play", json!({"bot": true})).unwrap();
+    let r = call(&mut s, "ui", json!({})).unwrap();
+    let menu = r["windows"].as_array().unwrap().iter().flat_map(|w| w["text"].as_array().unwrap());
+    let at = menu.clone().find(|t| t["text"] == "Play again").unwrap_or_else(|| panic!("{r}"))["at"].clone();
+    let at = [at[0].as_f64().unwrap() + 6.0, at[1].as_f64().unwrap() + 6.0];
+    call(&mut s, "ui", json!({"click": at})).unwrap();
+    assert_eq!(call(&mut s, "play", json!({})).unwrap()["outcome"], "playing");
     let mut s = Session::new("empty", 1).unwrap();
     assert!(call(&mut s, "ui", json!({})).unwrap_err().to_string().contains("no game UI"));
 }
@@ -166,21 +174,26 @@ fn the_plaza_names_its_stations_and_its_cards_open_them() {
     let mut s = Session::new("world", 1).unwrap();
     let r = call(&mut s, "ui", json!({})).unwrap();
     let hud: Vec<&str> = r["hud"].as_array().unwrap().iter().filter_map(|t| t["text"].as_str()).collect();
-    assert!(hud.iter().any(|t| t.contains("Welcome to the Pavilion")), "{r}");
-    assert!(hud.contains(&"Object Studio") && hud.contains(&"Field guide"), "{r}");
-    let rift = pav_core::plaza::station("shardfall").unwrap();
+    assert!(hud.contains(&"The Pavilion") && hud.contains(&"Walk into the rift to play Shardfall"), "{r}");
+    assert!(hud.contains(&"Shardfall") && hud.contains(&"Trials") && hud.contains(&"All rooms"), "{r}");
+    assert!(!hud.contains(&"Object Studio"), "a station across the plaza keeps its name to itself: {r}");
+    // The rift's name goes through it, as walking in does.
+    let rift = r["hud"].as_array().unwrap().iter().find(|t| t["text"] == "Shardfall").unwrap()["at"].clone();
+    let at = [rift[0].as_f64().unwrap() + 20.0, rift[1].as_f64().unwrap() + 10.0];
+    assert_eq!(call(&mut s, "ui", json!({"click": at})).unwrap()["station"], "shardfall");
+    let studio = pav_core::plaza::station("object").unwrap();
     let id = s.sim.state.player.unwrap();
-    s.sim.set_position(id, rift.stand());
+    s.sim.set_position(id, studio.stand());
     s.step(1);
     let r = call(&mut s, "ui", json!({})).unwrap();
-    let card = window(&r, "Shardfall");
+    let card = window(&r, "Object Studio");
     let texts: Vec<&str> = card["text"].as_array().unwrap().iter().filter_map(|t| t["text"].as_str()).collect();
     // The button names what it does; its key (E) is a glyph on it.
     assert!(texts.contains(&"E"), "{texts:?}");
-    let button = card["text"].as_array().unwrap().iter().find(|t| t["text"] == "Begin the descent");
-    let at = button.unwrap_or_else(|| panic!("no rift button: {texts:?}"))["at"].clone();
+    let button = card["text"].as_array().unwrap().iter().find(|t| t["text"] == "Open the studio");
+    let at = button.unwrap_or_else(|| panic!("no button: {texts:?}"))["at"].clone();
     let r = call(&mut s, "ui", json!({"click": at})).unwrap();
-    assert_eq!(r["station"], "shardfall", "{r}");
+    assert_eq!(r["station"], "object", "{r}");
 }
 
 #[test]

@@ -266,7 +266,12 @@ pub fn lint(compiled: &CompiledProp, options: &Options) -> Vec<Finding> {
         }
         let rest: Vec<usize> = (0..n).filter(|&i| reference.contains(&roots[i])).collect();
         for (root, group) in &groups {
-            if reference.contains(root) {
+            // Glowing pieces nothing can bump into hang in the air on purpose: magic.
+            let magic = |i: &usize| {
+                let p = solids[*i].part;
+                !p.solid && p.look == crate::shape::Look::Unlit && p.emissive > 0.0
+            };
+            if reference.contains(root) || group.iter().all(magic) {
                 continue;
             }
             let nearest = group
@@ -716,6 +721,11 @@ mod tests {
         .unwrap();
         let found = codes(&lantern, &Options::default());
         assert_eq!(found, ["floating: drop (17 cm from the rest)"]);
+        // A glowing wisp nothing bumps into floats on purpose.
+        let wisp = lantern
+            .patch(&serde_json::json!([{"op":"set","part":"drop","fields":{"look":"unlit","emissive":0.5,"solid":false}}]))
+            .unwrap();
+        assert!(codes(&wisp, &Options::default()).is_empty());
     }
 
     #[test]

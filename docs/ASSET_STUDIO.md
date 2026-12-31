@@ -42,7 +42,7 @@ centre. Part names: lowercase letters, digits, _ and -.
 - **Colour.** Each part needs color (#rrggbb or a role: $floor $floor2 $wall $pillar $accent
   $light) or mat: a key in materials ({color, look, emissive}, or a patterned library material
   such as "MAT/oak_planks"), or a library name itself. Patterns, the library and your own
-  materials: docs/MATERIALS.md. look: cel (default), flat, lit, unlit, cutout. emissive 0-32
+  materials: docs/MATERIALS.md. look: cel (default), flat, lit, unlit, rift (a portal's whirl), cutout. emissive 0-32
   glows; above 0.5 it lights the room.
 - **Groups.** parts:{…} in a node makes a group: its children sit in its frame and inherit mat,
   color, look, emissive and solid.

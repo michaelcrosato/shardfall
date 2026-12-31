@@ -15,6 +15,7 @@ mod creature_ui;
 mod creature_watch;
 mod edit;
 mod gfx;
+mod ghost;
 mod guide_ui;
 mod hub;
 mod hud;
@@ -23,6 +24,7 @@ mod lang;
 mod look_ui;
 mod menu;
 mod motion;
+mod net;
 mod pad_fx;
 mod panel;
 mod platform;
@@ -35,6 +37,7 @@ mod simhost;
 mod ui;
 mod uiinput;
 mod voice;
+mod wire;
 
 use pav_ui::{arpg_items, arpg_ui, touch};
 

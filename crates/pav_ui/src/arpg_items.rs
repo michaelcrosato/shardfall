@@ -519,7 +519,7 @@ impl GameUi {
             self.skills = i == 2;
             self.tree.open = i == 3;
         }
-        if inv.points > 0 && !self.tree.open && !self.touch && g.moment.is_none() {
+        if inv.points > 0 && !self.tree.open && !self.touch && g.trial.is_none() {
             // A nudge above the experience bar.
             let screen = ctx.content_rect();
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("points_hint")));

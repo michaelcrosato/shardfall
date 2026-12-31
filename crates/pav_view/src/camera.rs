@@ -25,7 +25,7 @@ pub struct CameraParams {
 
 impl Default for CameraParams {
     fn default() -> Self {
-        Self { tilt: 62.0, yaw: 0.0, distance: 18.0, fov: 40.0, ortho: false, follow_lag: 0.12, height_offset: 0.8 }
+        Self { tilt: 54.0, yaw: 0.0, distance: 18.0, fov: 40.0, ortho: false, follow_lag: 0.12, height_offset: 0.8 }
     }
 }
 
@@ -43,7 +43,8 @@ impl Tunable for CameraParams {
 
 impl CameraParams {
     pub const PRESETS: &'static [(&'static str, fn() -> CameraParams)] = &[
-        ("classic 62°", || CameraParams::default()),
+        ("default 54°", CameraParams::default),
+        ("classic 62°", || CameraParams { tilt: 62.0, ..Default::default() }),
         ("top-down 90° ortho", || CameraParams { tilt: 90.0, ortho: true, distance: 22.0, ..Default::default() }),
         ("high 80°", || CameraParams { tilt: 80.0, ..Default::default() }),
         ("70°", || CameraParams { tilt: 70.0, ..Default::default() }),
@@ -86,6 +87,8 @@ pub struct CameraRig {
     /// owner sets it inside the fog (`ViewSettings::camera_reach`), so a low camera pulled far
     /// back never looks at fogged, unloaded ground. Infinite = no limit.
     pub max_reach: f32,
+    /// The game's own camera (`pav_core::games::screen`), instead of the one that follows.
+    pub own: Option<pav_core::games::screen::Camera>,
 }
 
 impl Default for CameraRig {
@@ -96,7 +99,7 @@ impl Default for CameraRig {
 
 impl CameraRig {
     pub fn new(params: CameraParams) -> Self {
-        Self { params, target: Vec3::ZERO, initialized: false, blend: None, max_reach: f32::INFINITY }
+        Self { params, target: Vec3::ZERO, initialized: false, blend: None, max_reach: f32::INFINITY, own: None }
     }
 
     /// Parameters in effect right now (blended while a transition runs).
@@ -139,6 +142,11 @@ impl CameraRig {
 
     /// Horizontal forward (camera looking direction flattened), and right.
     pub fn ground_axes(&self) -> (Vec3, Vec3) {
+        if let Some(c) = &self.own {
+            let d = c.at - c.eye;
+            let fwd = Vec3::new(d.x, 0.0, d.z).normalize_or(Vec3::NEG_Z);
+            return (fwd, Vec3::new(-fwd.z, 0.0, fwd.x));
+        }
         let yaw = self.current().yaw.to_radians();
         let fwd = Vec3::new(yaw.sin(), 0.0, -yaw.cos());
         let right = Vec3::new(yaw.cos(), 0.0, yaw.sin());
@@ -146,6 +154,9 @@ impl CameraRig {
     }
 
     pub fn forward(&self) -> Vec3 {
+        if let Some(c) = &self.own {
+            return (c.at - c.eye).normalize_or(Vec3::NEG_Z);
+        }
         let (fh, _) = self.ground_axes();
         let t = self.current().tilt.clamp(0.0, 90.0).to_radians();
         (fh * t.cos() + Vec3::NEG_Y * t.sin()).normalize()
@@ -162,6 +173,9 @@ impl CameraRig {
     }
 
     pub fn eye(&self) -> Vec3 {
+        if let Some(c) = &self.own {
+            return c.eye;
+        }
         self.look_at() - self.forward() * self.effective_distance()
     }
 
@@ -174,16 +188,21 @@ impl CameraRig {
     }
 
     pub fn data(&self, aspect: f32) -> CameraData {
+        if let Some(c) = &self.own {
+            let forward = (c.at - c.eye).normalize_or(Vec3::NEG_Z);
+            // (Looking straight up or down, the top of the picture is north.)
+            let side = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+            let up = glam::Quat::from_axis_angle(forward, c.roll.to_radians()) * side.cross(forward);
+            let view = glam::camera::rh::view::look_to_mat4(c.eye, forward, up);
+            let fov = Self::fov(c.fov, aspect);
+            let proj = glam::camera::rh::proj::directx::perspective(fov, aspect, 0.05, 600.0);
+            return CameraData { view, proj, eye: c.eye, forward, ortho: false };
+        }
         let p = &self.current();
         let fwd = self.forward();
         let eye = self.eye();
         let view = glam::camera::rh::view::look_to_mat4(eye, fwd, self.up());
-        let mut fov = p.fov.clamp(1.0, 170.0).to_radians();
-        if aspect < 1.0 && aspect > 0.0 {
-            // Taller than wide (a phone held upright): the field of view is the width's, so the
-            // sides are not cut down to a sliver.
-            fov = (2.0 * ((fov * 0.5).tan() / aspect).atan()).min(150f32.to_radians());
-        }
+        let fov = Self::fov(p.fov, aspect);
         let far = (p.distance * 4.0 + 200.0).max(300.0);
         let proj = if p.ortho {
             let half_h = p.distance * (fov * 0.5).tan();
@@ -193,6 +212,13 @@ impl CameraRig {
             glam::camera::rh::proj::directx::perspective(fov, aspect, 0.1, far)
         };
         CameraData { view, proj, eye, forward: fwd, ortho: p.ortho }
+    }
+
+    /// The height of the view in radians, from degrees. On a screen taller than wide (a phone
+    /// held upright) the degrees are the width's, so the sides are not cut down to a sliver.
+    fn fov(degrees: f32, aspect: f32) -> f32 {
+        let fov = degrees.clamp(1.0, 170.0).to_radians();
+        if aspect < 1.0 && aspect > 0.0 { (2.0 * ((fov * 0.5).tan() / aspect).atan()).min(150f32.to_radians()) } else { fov }
     }
 
     /// World-space ray through a pixel (origin, direction).

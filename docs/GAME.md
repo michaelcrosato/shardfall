@@ -124,6 +124,20 @@ are shared too: a character changes how a skill looks, not what it does.
 - **The Menagerie** shows twenty creatures at a time with their genome cards; let any of them
   out to fight it, or grow a new set.
 
+## Trials and bounties
+- **Trials** (`game/trials.toml`, `arpg/trials.rs`): moments of 3-15 seconds on stages of their own,
+  and short, medium and long challenges in the levels, each a fixed hero and one goal. The plaza's
+  hourglass deals the moments one after another, a little faster each time, until three are missed;
+  the best run is kept. They are 52in1's challenges too (`docs/AI_HUB.md`).
+- **Bounties** (`game/bounties.toml`, `arpg/bounty.rs`): the hero is always on one (slay so many, a
+  crowd in one go, shrines, chests, a guardian, new levels), shown under the goal; gold and a find
+  the moment it is done, and the next one at once. None in trials, rounds or a party.
+
+## Sound
+Each theme names its music and how long its halls echo (`game/themes.toml`); a fight brings more of
+the track in, a boss brings its own, the town, the plaza and the trials have theirs
+(`Game::ambience`, `sound/music.toml`).
+
 ## World (G5)
 - **Emberwatch** (the town): Hilda the smith (vendor), Odo the gambler (a sealed box per slot:
   magic 60%, rare 22%, unique 3%), Mother Wren the alchemist (up to 6 potions, stronger brews),

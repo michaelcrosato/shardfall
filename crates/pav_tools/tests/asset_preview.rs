@@ -58,12 +58,13 @@ fn paused_props_render_parts_through_the_cpu_adapter_and_ticket_skips_old_transf
     let mut revised = frame.clone();
     revised.live_edit_ticket += 1;
     revised.objects.iter_mut().find(|o| o.prop.is_some()).unwrap().pos += Vec3::X;
-    let shown = pav_view::build::interpolate(&frame, &revised, 0.0);
-    assert_eq!(
-        shown.iter().find(|o| o.prop.is_some()).unwrap().pos,
-        subject.pos + Vec3::X,
-        "an acknowledged ticket includes the complete edit"
-    );
+    let shown = |builder: &mut pav_view::ViewBuilder, curr| {
+        let scene = builder.build(&frame, curr, 0.0, &s.camera, 16.0 / 9.0, &s.view_for(curr), curr.focus);
+        scene.meshes.iter().find(|p| p.group == subject.id.0 + 2).unwrap().transform.w_axis.x
+    };
+    let before = shown(&mut builder, &frame);
+    let after = shown(&mut builder, &revised);
+    assert!((after - before - 1.0).abs() < 1e-4, "an acknowledged ticket includes the complete edit");
 }
 
 #[test]

@@ -9,8 +9,8 @@ use serde_json::json;
 use crate::session::Session;
 use crate::tools::{Args, Output, get_bool, get_u64};
 
-/// `play`: the running game's HUD, outcome and state; `bot=true` lets its bot play on;
-/// `seeds=N` plays fresh runs on seeds 1..N with the bot and leaves the session alone.
+/// `play`: the running game's HUD, outcome and state; `choose=N` takes a row of its menu;
+/// `bot=true` lets its bot play on; `seeds=N` plays fresh runs on seeds 1..N with the bot and leaves the session alone.
 pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
     let keys = || GAMES.iter().map(|g| g.key).collect::<Vec<_>>().join(", ");
     let Some(key) = s.sim.play().map(|g| g.key()) else {
@@ -47,6 +47,21 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
             "not_won": not_won,
         })));
     }
+    if a.contains_key("choose") {
+        let row = get_u64(a, "choose", 1)?;
+        let mut f = pav_core::InputFrame::default();
+        f.raw.choice = row.min(255) as u8;
+        let screen = s.sim.play().map(|g| g.screen(&s.sim)).unwrap_or_default();
+        let Some(m) = screen.menu.filter(|m| (1..=m.items.len() as u64).contains(&row)) else {
+            bail!("choose={row}: the game shows no menu with that row (`play` lists its screen)");
+        };
+        if m.items[row as usize - 1].off {
+            bail!("choose={row}: \"{}\" can't be taken now", m.items[row as usize - 1].label);
+        }
+        s.sim.step(&f);
+        s.keep_events();
+        s.sync_camera();
+    }
     let mut played = None;
     if bot {
         let (_, t) = s.sim.run_bot(ticks);
@@ -61,6 +76,8 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         "bot_seconds": played,
         "time": round2(s.sim.time()),
         "hud": g.hud(&s.sim),
+        "screen": g.screen(&s.sim).read(),
+        "score": g.score(&s.sim),
         "status": g.status(&s.sim),
     })))
 }

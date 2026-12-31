@@ -1,0 +1,31 @@
+{"format":2,"name":"arcade_cabinet","unit":"cm","mat":"body",
+"description":"An upright arcade cabinet: a glowing screen ($light) under a lit marquee, a stick and four buttons.",
+"tags":["arcade","cabinet","game","machine","screen","retro"],
+"category":"furniture",
+"materials":{
+"body":{"color":"#2b2a3d"},
+"red":{"color":"#ea5545","look":"unlit","emissive":0.4},
+"screen":{"color":"$light","look":"unlit","emissive":0.5},
+"sprite":{"color":"#fff4d8","look":"unlit","emissive":0.5},
+"steel":{"base":"MAT/wrought_iron"},
+"stripe":{"color":"$accent"},
+"yellow":{"color":"#f6c945","look":"unlit","emissive":0.4}},
+"parts":{
+"back":{"type":"box","size":[66,178,5],"pos":[0,90,-35]},
+"base":{"type":"box","size":[64,72,6],"pos":[0,37,29]},
+"deck":{"pos":[0,86,31],"pitch":12,"parts":{
+  "ball":{"type":"sphere","radius":4,"pos":[-17,17,1],"mat":"red"},
+  "board":{"type":"box","size":[64,6,34]},
+  "button":{"type":"cylinder","radius":3.2,"height":3,"segments":12,"pos":[13,4,0],"mat":"yellow","grid":{"count":[2,2],"step":[10,9],"plane":"xz"}},
+  "stick":{"type":"cylinder","radius":1.6,"height":14,"segments":8,"pos":[-17,9,1],"mat":"steel"}}},
+"face":{"pos":[0,127,17],"pitch":-9,"parts":{
+  "alien":{"type":"box","size":[6,4,1.5],"pos":[0,11,4.2],"mat":"sprite","array":{"count":4,"step":[10.5,0,0]}},
+  "alien_b":{"type":"box","size":[6,4,1.5],"pos":[0,4,4.2],"mat":"sprite","array":{"count":3,"step":[10.5,0,0]}},
+  "bezel":{"type":"box","size":[64,48,5]},
+  "screen":{"type":"box","size":[52,38,3],"pos":[0,0,2.4],"mat":"screen","light":{"color":"$light","radius":320,"intensity":0.9,"flicker":0.08}},
+  "ship":{"type":"box","size":[8,3,1.5],"pos":[4,-13,4.2],"mat":"sprite"}}},
+"marquee":{"type":"box","size":[64,20,4],"pos":[0,171,31],"mat":"stripe"},
+"side":{"type":"extrude","points":[[-38,0],[34,0],[34,72],[46,82],[46,92],[24,104],[18,150],[32,160],[32,182],[-38,182]],"depth":5,"pos":[34,0,0],"yaw":-90,"mirror":"x"},
+"stripe":{"type":"box","size":[64,6,2],"pos":[0,56,33],"mat":"stripe","array":{"count":2,"step":[0,13,0]}},
+"title":{"type":"box","size":[46,6,2],"pos":[0,171,33.6],"mat":"sprite"},
+"top":{"type":"box","size":[66,4,70],"pos":[0,181,-3]}}}

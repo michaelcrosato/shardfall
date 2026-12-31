@@ -1,0 +1,22 @@
+{"format":2,"name":"pedestal","unit":"cm","mat":"stone",
+"description":"A display pedestal: a stone block, a gold band and a turning plate on top. Socket top.",
+"tags":["pedestal","plinth","display","exhibit","museum","stand"],
+"category":"architecture",
+"materials":{
+"glow":{"color":"$light","look":"unlit","emissive":1.2},
+"gold":{"base":"MAT/gold_trim"},
+"stone":{"base":"MAT/pillar_stone"}},
+"parts":{
+"band":{"type":"box","size":[78,5,78],"pos":[0,48,0],"mat":"gold"},
+"block":{"type":"box","size":[74,38,74],"pos":[0,31,0]},
+"foot":{"type":"rounded_box","size":[92,12,92],"radius":2,"pos":[0,6,0]},
+"head":{"type":"rounded_box","size":[90,10,90],"radius":2,"pos":[0,56,0]},
+"plate":{"type":"cylinder","radius":34,"height":3,"segments":24,"pos":[0,62,0],"mat":"gold"},
+"ring":{"type":"torus","radius":37,"minor_radius":1.6,"pos":[0,61.6,0],"mat":"glow"}},
+"sockets":{
+"top":{"pos":[0,63.5,0]}},
+"params":{
+"height":{"range":[40,120],"set":{"band.pos.1":0.761905,"block.pos.1":0.492063,"block.size.1":0.603175,"head.pos.1":0.888889,"plate.pos.1":0.984127,"ring.pos.1":0.977778}}},
+"presets":{
+"low":{"height":44},
+"tall":{"height":108}}}

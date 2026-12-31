@@ -1,0 +1,27 @@
+{"format":2,"name":"tree","unit":"cm","mat":"bark",
+"description":"A broadleaf tree: a flared trunk, two boughs and a crown of rounded leaf masses that sway.",
+"tags":["tree","oak","forest","foliage","nature","park"],
+"category":"vegetation",
+"materials":{
+"bark":{"color":"#5d4633"},
+"leaf":{"color":"#5c8f48"},
+"leaf_hi":{"color":"#7fb25a"}},
+"parts":{
+"bough":{"type":"cylinder","radius":7,"radius_end":4,"from":[0,160,0],"to":[-66,236,14],"solid":false},
+"crown":{"pos":[0,268,0],"mat":"leaf","solid":false,"parts":{
+  "east":{"type":"sphere","radius":60,"pos":[72,-2,-16],"sway":"leaves"},
+  "heart":{"type":"sphere","radius":84,"sway":"leaves"},
+  "south":{"type":"sphere","radius":52,"pos":[14,-22,66],"sway":"leaves"},
+  "sprig":{"type":"sphere","radius":31,"pos":[60,42,30],"mat":"leaf_hi","sway":"leaves"},
+  "top":{"type":"sphere","radius":57,"pos":[10,64,4],"mat":"leaf_hi","sway":"leaves"},
+  "tuft":{"type":"sphere","radius":36,"pos":[-46,48,34],"mat":"leaf_hi","sway":"leaves"},
+  "west":{"type":"sphere","radius":58,"pos":[-74,-12,14],"sway":"leaves"}}},
+"flare":{"type":"cone","radius":33,"radius_end":15,"height":26,"segments":7,"pos":[0,13,0]},
+"trunk":{"type":"cylinder","radius":17,"radius_end":10,"segments":9,"from":[0,0,0],"to":[0,210,0]}},
+"params":{
+"height":{"range":[260,620],"set":{"bough.from.1":0.410256,"bough.to.1":0.605128,"crown.pos.1":0.687179,"trunk.to.1":0.538462}},
+"leaves":{"choices":["green","autumn","blossom"],"set":{"materials.leaf.color":["#5c8f48","#c8702f","#e08aa8"],"materials.leaf_hi.color":["#7fb25a","#e8a13c","#f7bccb"]}}},
+"presets":{
+"autumn":{"leaves":"autumn"},
+"blossom":{"leaves":"blossom"},
+"tall":{"height":540}}}

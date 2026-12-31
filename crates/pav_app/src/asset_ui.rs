@@ -355,7 +355,7 @@ impl AssetUi {
                 }
             });
             egui::ComboBox::from_id_salt("object_part_look").selected_text(look_name(draft.part.look)).show_ui(ui, |ui| {
-                for look in [Look::Flat, Look::Cel, Look::Lit, Look::Unlit, Look::Cutout] {
+                for look in [Look::Flat, Look::Cel, Look::Lit, Look::Unlit, Look::Rift, Look::Cutout] {
                     draft.dirty |= ui.selectable_value(&mut draft.part.look, look, look_name(look)).changed();
                 }
             });
@@ -619,6 +619,7 @@ fn look_name(look: Look) -> &'static str {
         Look::Cel => "Cel",
         Look::Lit => "Lit",
         Look::Unlit => "Unlit",
+        Look::Rift => "Rift",
         Look::Cutout => "Cutout",
     }
 }

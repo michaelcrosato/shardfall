@@ -716,7 +716,6 @@ dependencies = [
  "bytemuck",
  "ecolor",
  "emath",
- "epaint_default_fonts",
  "font-types",
  "harfrust",
  "log",
@@ -730,12 +729,6 @@ dependencies = [
  "unicode-segmentation",
  "vello_cpu",
 ]
-
-[[package]]
-name = "epaint_default_fonts"
-version = "0.36.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "773fa9c96dd0dbef887e39d0ed6177f141cce4d68e6041df77570aa3702dfa13"
 
 [[package]]
 name = "equivalent"
@@ -2296,6 +2289,8 @@ dependencies = [
  "glam 0.33.11",
  "log",
  "pav_core",
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -2319,7 +2314,6 @@ dependencies = [
  "ab_glyph",
  "anyhow",
  "bytemuck",
- "epaint_default_fonts",
  "glam 0.33.11",
  "log",
  "pav_core",

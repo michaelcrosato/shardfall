@@ -4,12 +4,14 @@
 //!   pav repl [--stop-on-error]       read tool lines from stdin, one session for all of them
 //!   pav live [addr] [--stop-on-error] the same, but inside a running game (started with --bridge)
 //!   pav mcp [scene]                 MCP server on a headless session
-//!   pav mcp --live [addr]           MCP server forwarding to a running game
-//!   pav help                        list tools
+//!   pav mcp --live [addr]           MCP server forwarding to a running game (lists the studios' tools too)
+//!   pav mcp ... --all               list every tool's schema (the default lists a core and a gateway)
+//!   pav help [tool | all]           the tools by family; one tool's arguments; everything
 
 use std::io::BufRead;
 
 use anyhow::{Result, anyhow};
+use pav_tools::mcp::Listed;
 use pav_tools::tools::{self, Args, Output};
 use pav_tools::{Session, TOOLS, bridge};
 use serde_json::Value;
@@ -96,34 +98,68 @@ fn run_lines(input: impl BufRead, stop_on_error: bool, mut call: impl FnMut(&str
     Ok(())
 }
 
-fn help() {
-    println!(
-        "pav — Shardfall agent CLI\n\nUsage: pav <tool> [key=value ...] | pav repl [--stop-on-error] | pav live [addr] [--stop-on-error] | pav mcp [scene] | pav mcp --live [addr] | pav help\n\nTools:"
-    );
-    for t in TOOLS {
-        let args: Vec<String> = t.args.iter().map(|a| format!("{}=<{}>", a.name, a.kind)).collect();
-        println!("  {:<10} {}  {}", t.name, t.help, args.join(" "));
+fn describe(t: &pav_tools::tools::Tool) {
+    println!("{}: {}", t.name, t.help);
+    for a in t.args {
+        let about = if a.help.is_empty() { String::new() } else { format!("  {}", a.help) };
+        println!("  {}=<{}>{about}", a.name, a.kind);
     }
-    println!("\nOne-shot calls accept scene=, seed= and ticks= to set up the session before the tool runs.");
-    println!("REPLs also accept JSON lines: {{\"tool\":\"anim_preview\",\"args\":{{\"clip\":\"QUATERNIUS/Idle_Loop\"}}}}");
-    println!("Use --stop-on-error with REPL input files to stop before later commands can change data after a failed command.");
-    println!("For live animation editing, start shardfall --animation-studio, then use pav mcp --live or pav live.");
+}
+
+/// `pav help`: what there is, by family (a screenful). `pav help NAME`: how to call it.
+fn help(what: Option<&str>) -> Result<()> {
+    match what {
+        Some("all") => TOOLS.iter().for_each(describe),
+        Some(name) => {
+            let known =
+                || pav_core::issue::suggestion(name, TOOLS.iter().map(|t| t.name)).unwrap_or_else(|| "see `pav help`".into());
+            describe(tools::find(name).ok_or_else(|| anyhow!("no tool \"{name}\": {}", known()))?);
+        }
+        None => {
+            println!(
+                "pav <tool> [key=value ...]   one tool on a fresh session (scene= seed= ticks= set it up first)\n\
+                 pav repl                     one session, a tool a line (or {{\"tool\":\"x\",\"args\":{{}}}}); --stop-on-error\n\
+                 pav live [addr]              the same in a running game (started with --bridge)\n\
+                 pav mcp [scene] | --live     the tools as an MCP server\n\
+                 pav help <tool> | all        a tool's arguments; everything's"
+            );
+            for (family, names) in tools::FAMILIES {
+                println!("\n{family}");
+                for t in names.iter().filter_map(|n| tools::find(n)) {
+                    // The first clause says what it is for.
+                    let end = [". ", "; ", ": ", " ("].iter().filter_map(|stop| t.help.find(stop)).min().unwrap_or(t.help.len());
+                    let first = t.help[..end].trim_end_matches('.');
+                    println!("  {:<17}{first}", t.name);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn main() -> Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = argv.first().cloned() else {
-        help();
-        return Ok(());
+        return help(None);
     };
     match cmd.as_str() {
-        "help" | "--help" | "-h" => help(),
-        "mcp" if argv.get(1).is_some_and(|a| a == "--live") => {
-            pav_tools::mcp::serve_live(argv.get(2).map(String::as_str).unwrap_or(bridge::DEFAULT_ADDR))?;
-        }
+        "help" | "--help" | "-h" => help(argv.get(1).map(String::as_str))?,
         "mcp" => {
-            let scene = argv.get(1).cloned().unwrap_or_else(|| "playground".into());
-            pav_tools::mcp::serve(Session::new(&scene, 1)?)?;
+            let flag = |f: &str| argv.iter().any(|a| a == f);
+            let (live, all) = (flag("--live"), flag("--all"));
+            let listed = if all {
+                Listed::All
+            } else if live {
+                Listed::Studio
+            } else {
+                Listed::Core
+            };
+            let at = argv.iter().skip(1).find(|a| !a.starts_with("--")).cloned();
+            if live {
+                pav_tools::mcp::serve_live(at.as_deref().unwrap_or(bridge::DEFAULT_ADDR), listed)?;
+            } else {
+                pav_tools::mcp::serve(Session::new(at.as_deref().unwrap_or("playground"), 1)?, listed)?;
+            }
         }
         "live" => {
             let stop_on_error = argv.iter().any(|a| a == "--stop-on-error");
@@ -142,10 +178,10 @@ fn main() -> Result<()> {
             let scene = args.get("scene").and_then(|v| v.as_str()).unwrap_or("playground").to_string();
             let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(1);
             let mut session = Session::new(&scene, seed)?;
-            if name != "step" && name != "bench" {
-                if let Some(t) = args.get("ticks").and_then(|v| v.as_u64()) {
-                    session.step(t);
-                }
+            // (`ticks` is the tool's own where it takes one: `play`, `input`, `bench`...)
+            let own = tools::TOOLS.iter().any(|t| t.name == name && t.args.iter().any(|a| a.name == "ticks"));
+            if let Some(t) = args.get("ticks").and_then(|v| v.as_u64()).filter(|_| !own) {
+                session.step(t);
             }
             let output = tools::call(&mut session, name, &args)
                 .and_then(|output| pav_tools::creature_tools::finish_one_shot(&mut session, output));

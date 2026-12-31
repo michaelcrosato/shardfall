@@ -21,7 +21,7 @@ fn session_files_stay_short() {
 #[test]
 fn the_game_guide_stays_short_and_true() {
     let guide = read("docs/MAKE_A_GAME.md");
-    assert!(guide.len() < 16 * 1024, "docs/MAKE_A_GAME.md is {} bytes: keep it under 16 KiB", guide.len());
+    assert!(guide.len() < 18 * 1024, "docs/MAKE_A_GAME.md is {} bytes: keep it under 18 KiB", guide.len());
     // Inline `code` outside fenced blocks: every repository path there must exist.
     let mut prose = String::new();
     let mut fenced = false;

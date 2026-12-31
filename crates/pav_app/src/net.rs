@@ -1,0 +1,832 @@
+//! The two sides of a shared world (docs/AI_HUB.md): the host's copy runs it, the guests show
+//! it. Nothing here knows the hub or the window: `coop` carries the messages and the ticks.
+//!
+//! - **The world is its inputs.** Every copy builds the same world from the round's seed and
+//!   steps it with the same inputs, tick by tick, so what travels is each tick's inputs
+//!   (`Tick`), a byte or two when nothing is new. The host says how its world stands now and
+//!   then (a hash), and a copy that differs logs it.
+//! - **Nothing waits for a lost packet.** The host sends every tick again until each guest has
+//!   it, and a guest every input again until the host has used it, over thirty times a second,
+//!   unreliably. A guest further behind than a packet covers gets the stretch it lacks once,
+//!   reliably.
+//! - **Nobody waits for anybody.** The host steps on time whatever has come: a player whose
+//!   input is late keeps doing what they last did, and one whose inputs bunched up catches up
+//!   two at a time. A guest shows the world a few ticks behind the newest one it has, so that
+//!   late and lost packets don't show, and plays a little faster or slower to stay there.
+//! - **A player's own hero is played ahead** (`pav_core::arpg::ahead`): it answers on the frame
+//!   the player acts. When the host's world, having used the same inputs, has it elsewhere, it
+//!   is taken from there again and slides over the difference.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use glam::Vec3;
+use pav_core::arpg::ahead::{Ahead, Pose};
+use pav_core::{EntityId, InputFrame, Sim, SimEvent};
+
+use crate::wire::{PACKET, Pace, Reader, SHARED, Writer, carried, get_input, put_input, quantized};
+
+/// The world's ticks per second (the game's default rate).
+pub const HZ: f64 = 60.0;
+/// Seats in a round, at most.
+pub const SEATS: usize = 4;
+/// The host hashes its world every this many ticks.
+const HASH_EVERY: u32 = 120;
+/// A guest this many ticks behind is sent what it lacks reliably.
+const FAR_BEHIND: u32 = 50;
+/// Bytes of a reliable catch-up (the hub takes 16 KB of JSON).
+const CATCH_UP: usize = 9_000;
+
+/// One tick of the world: each seat's input (in seat order), how many of that player's own
+/// inputs it used, and the seats whose heroes leave at it (bits).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tick {
+    pub inputs: [InputFrame; SEATS],
+    pub used: [u8; SEATS],
+    pub gone: u8,
+}
+
+/// What every copy does to its world for a tick. The first seat plays the game's own hero.
+fn apply(sim: &mut Sim, seats: &[u32], t: &Tick) {
+    for (k, seat) in seats.iter().enumerate().skip(1) {
+        if t.gone >> k & 1 == 1 {
+            sim.remove_party_hero(*seat);
+        }
+        sim.set_party_input(*seat, t.inputs[k]);
+    }
+    sim.step(&t.inputs[0]);
+}
+
+fn put_tick(w: &mut Writer, t: &Tick, before: &Tick, seats: usize) {
+    let new: Vec<bool> = (0..seats).map(|k| t.inputs[k] != carried(&before.inputs[k])).collect();
+    let mask = new.iter().enumerate().fold(0u8, |m, (k, n)| m | (*n as u8) << k);
+    w.u8(mask | if t.gone != 0 { 0x10 } else { 0 });
+    w.u8((0..seats).fold(0, |u, k| u | (t.used[k] & 3) << (2 * k)));
+    if t.gone != 0 {
+        w.u8(t.gone);
+    }
+    for k in (0..seats).filter(|k| new[*k]) {
+        put_input(w, &t.inputs[k], &before.inputs[k]);
+    }
+}
+
+fn get_tick(r: &mut Reader, before: &Tick, seats: usize) -> Tick {
+    let mut t = Tick::default();
+    let mask = r.u8();
+    let used = r.u8();
+    if mask & 0x10 != 0 {
+        t.gone = r.u8();
+    }
+    for k in 0..seats {
+        t.used[k] = used >> (2 * k) & 3;
+        t.inputs[k] = if mask >> k & 1 == 1 { get_input(r, &before.inputs[k]) } else { carried(&before.inputs[k]) };
+    }
+    t
+}
+
+/// A message to send: to one player, or to all; and whether it must arrive.
+#[derive(Clone, Debug)]
+pub struct Out {
+    pub to: Option<u32>,
+    pub text: String,
+    pub reliable: bool,
+}
+
+/// Another player, as the host hears them.
+#[derive(Clone, Debug, Default)]
+struct Remote {
+    here: bool,
+    /// Their inputs that have come and wait for their tick, by number; the next to use; the
+    /// last used.
+    waiting: BTreeMap<u32, InputFrame>,
+    next: u32,
+    last: InputFrame,
+    /// How many are kept waiting to ride out late packets, and ticks since they last ran out.
+    cushion: f32,
+    /// Every tick before this one has reached them.
+    have: u32,
+    /// When they were last sent a reliable catch-up.
+    caught_up: f64,
+}
+
+/// The host's side.
+#[derive(Clone, Debug, Default)]
+pub struct Host {
+    pub seats: Vec<u32>,
+    /// This copy's own seat (none: a host with no player of its own).
+    pub me: Option<usize>,
+    /// Ticks run so far.
+    pub tick: u32,
+    clock: f64,
+    time: f64,
+    remotes: Vec<Remote>,
+    leaving: u8,
+    /// Ticks some guest may still lack; the first one's number.
+    log: VecDeque<Tick>,
+    log_from: u32,
+    hash: Option<(u32, u64)>,
+    pace: Pace,
+    turn: bool,
+}
+
+impl Host {
+    pub fn new(seats: Vec<u32>, me: Option<u32>) -> Self {
+        let me = me.and_then(|m| seats.iter().position(|s| *s == m));
+        let remotes = (0..seats.len())
+            .map(|k| Remote { here: Some(k) != me, cushion: 2.0, caught_up: -10.0, ..Default::default() })
+            .collect();
+        Self { seats, me, remotes, ..Default::default() }
+    }
+
+    pub fn leave(&mut self, seat: u32) {
+        if let Some(k) = self.seats.iter().position(|s| *s == seat) {
+            self.leaving |= 1 << k;
+            self.remotes[k] = Remote::default();
+        }
+    }
+
+    /// What a guest says: the ticks it has, and its player's inputs.
+    pub fn message(&mut self, text: &str, from: u32) {
+        let Some(k) = self.seats.iter().position(|s| *s == from) else { return };
+        let mut r = Reader::new(text);
+        let (have, first, count) = (r.u32(), r.u32(), r.u8());
+        let mut inputs = Vec::with_capacity(count as usize);
+        let mut last = InputFrame::default();
+        for _ in 0..count {
+            last = get_input(&mut r, &last);
+            inputs.push(last);
+        }
+        let m = &mut self.remotes[k];
+        if !r.ok || !m.here {
+            return;
+        }
+        m.have = m.have.max(have.min(self.tick));
+        for (n, i) in inputs.into_iter().enumerate() {
+            let n = first + n as u32;
+            if n >= m.next && n < m.next + 600 {
+                m.waiting.entry(n).or_insert(i);
+            }
+        }
+    }
+
+    /// The next of a player's inputs for a tick: usually one, two when they have piled up, none
+    /// when they are late (what they last did goes on).
+    fn take(m: &mut Remote) -> (InputFrame, u8) {
+        let mut ready = 0;
+        while ready < 12 && m.waiting.contains_key(&(m.next + ready)) {
+            ready += 1;
+        }
+        if ready == 0 {
+            if m.here && m.next > 0 {
+                m.cushion = (m.cushion + 0.5).min(9.0);
+            }
+            m.last = carried(&m.last);
+            return (m.last, 0);
+        }
+        m.cushion = (m.cushion - 0.004).max(2.0);
+        let mut i = m.waiting.remove(&m.next).unwrap();
+        m.next += 1;
+        let mut used = 1;
+        while used < 3 && ready as f32 - used as f32 > m.cushion + 2.0 {
+            // A press, or a command, is never lost: at most one command a tick.
+            let next = m.waiting[&m.next];
+            if i.cmd.is_some() && next.cmd.is_some() {
+                break;
+            }
+            m.waiting.remove(&m.next);
+            m.next += 1;
+            i = InputFrame { pressed: i.pressed | next.pressed, cmd: i.cmd.or(next.cmd), aim: next.aim.or(i.aim), ..next };
+            used += 1;
+        }
+        m.last = i;
+        (i, used)
+    }
+
+    /// Runs the ticks that are due and shows the last two; returns how far the clock is into
+    /// the next one.
+    pub fn frame(&mut self, sim: &mut Sim, dt: f64, input: &InputFrame, show: &mut dyn FnMut(&mut Sim)) -> f32 {
+        self.time += dt;
+        self.clock = (self.clock + dt * HZ).min(12.0);
+        let n = self.clock.floor() as usize;
+        self.clock -= n as f64;
+        for k in 0..n {
+            let mut t = Tick { gone: std::mem::take(&mut self.leaving), ..Default::default() };
+            for (seat, m) in self.remotes.iter_mut().enumerate() {
+                if Some(seat) == self.me {
+                    // A press counts once, on the frame's first tick.
+                    let i = quantized(input);
+                    t.inputs[seat] = if k == 0 { i } else { carried(&i) };
+                } else {
+                    (t.inputs[seat], t.used[seat]) = Self::take(m);
+                }
+            }
+            apply(sim, &self.seats, &t);
+            self.log.push_back(t);
+            self.tick += 1;
+            if self.tick.is_multiple_of(HASH_EVERY) {
+                self.hash = Some((self.tick, sim.world_hash()));
+            }
+            if k + 2 >= n {
+                show(sim);
+            }
+        }
+        // What everyone has is done with.
+        let have = self.remotes.iter().filter(|m| m.here).map(|m| m.have).min().unwrap_or(self.tick);
+        while self.log_from < have && !self.log.is_empty() {
+            self.log.pop_front();
+            self.log_from += 1;
+        }
+        self.clock.fract() as f32
+    }
+
+    /// Ticks from `from` on, as many as fit, as text.
+    fn bundle(&self, from: u32, bytes: usize) -> String {
+        let mut w = Writer::default();
+        w.u32(from);
+        match self.hash {
+            Some((t, h)) => {
+                w.u32(t);
+                w.u64(h);
+            }
+            None => w.u32(0),
+        }
+        let at = w.len();
+        w.u8(0);
+        let mut before = Tick::default();
+        for t in self.log.iter().skip((from - self.log_from) as usize).take(250) {
+            let mark = w.len();
+            put_tick(&mut w, t, &before, self.seats.len());
+            if w.len() > bytes {
+                w.0.truncate(mark);
+                break;
+            }
+            w.0[at] += 1;
+            before = t.clone();
+        }
+        w.text()
+    }
+
+    /// What goes out this frame: the ticks some guest still lacks, over thirty times a second.
+    pub fn send(&mut self, dt: f64) -> Vec<Out> {
+        let mut out = Vec::new();
+        let here: Vec<(u32, u32, f64)> =
+            self.remotes.iter().enumerate().filter(|(_, m)| m.here).map(|(k, m)| (self.seats[k], m.have, m.caught_up)).collect();
+        for (seat, have, last) in &here {
+            if self.tick - have.min(&self.tick) > FAR_BEHIND && self.time - last > 0.4 {
+                out.push(Out { to: Some(*seat), text: self.bundle((*have).max(self.log_from), CATCH_UP), reliable: true });
+                let k = self.seats.iter().position(|s| s == seat).unwrap();
+                self.remotes[k].caught_up = self.time;
+            }
+        }
+        for _ in 0..self.pace.due(dt, SHARED) {
+            let near = here.iter().map(|h| h.1).filter(|h| self.tick - h.min(&self.tick) <= FAR_BEHIND).min();
+            let mut from = near.unwrap_or(self.tick.saturating_sub(4)).max(self.log_from);
+            // When all they lack doesn't fit a packet, the newest ticks take turns with the oldest.
+            self.turn = !self.turn;
+            if self.turn && self.tick - from > 24 {
+                from = self.tick - 12;
+            }
+            out.push(Out { to: None, text: self.bundle(from.min(self.tick), PACKET), reliable: false });
+        }
+        out
+    }
+}
+
+/// A guest's side.
+#[derive(Clone, Debug, Default)]
+pub struct Guest {
+    pub seats: Vec<u32>,
+    pub me: Option<usize>,
+    /// Ticks that have come and wait to be run; every tick before `have` has come, every one
+    /// before `run` has been run.
+    waiting: BTreeMap<u32, Tick>,
+    have: u32,
+    pub run: u32,
+    /// Where the world is shown (ticks), and how far behind the newest it is kept.
+    play: f64,
+    cushion: f64,
+    /// This player's inputs the host is not known to have used: the first one's number; how
+    /// many the ticks run have used, and the ticks come.
+    mine: VecDeque<InputFrame>,
+    mine_from: u32,
+    used: u32,
+    heard: u32,
+    clock: f64,
+    /// The player's own hero, ahead of the world: as it was a tick ago and is now, where it was
+    /// after each input, and how much of a correction is still to slide over.
+    hero: Option<Ahead>,
+    was: Option<Pose>,
+    now: Option<Pose>,
+    trail: VecDeque<(u32, Vec3)>,
+    slip: Vec3,
+    unlike: u32,
+    hashes: BTreeMap<u32, u64>,
+    /// This copy's world differs from the host's.
+    pub desync: bool,
+    pace: Pace,
+    /// For checks: times the hero ahead was taken from the world again.
+    pub taken: u32,
+}
+
+/// The least and the most a guest's world is behind the newest tick it has.
+const CUSHION: (f64, f64) = (4.0, 16.0);
+/// Further ahead than this the player's hero waits for the host.
+const AHEAD_MOST: usize = 100;
+
+impl Guest {
+    pub fn new(seats: Vec<u32>, me: Option<u32>) -> Self {
+        let me = me.and_then(|m| seats.iter().position(|s| *s == m));
+        Self { seats, me, cushion: CUSHION.0 + 2.0, ..Default::default() }
+    }
+
+    /// What the host says: ticks of its world, and how it stood.
+    pub fn message(&mut self, text: &str) {
+        let mut r = Reader::new(text);
+        let from = r.u32();
+        let hash_at = r.u32();
+        let hash = if hash_at > 0 { r.u64() } else { 0 };
+        let mut before = Tick::default();
+        let ticks: Vec<Tick> = (0..r.u8())
+            .map(|_| {
+                before = get_tick(&mut r, &before, self.seats.len());
+                before.clone()
+            })
+            .collect();
+        if !r.ok {
+            return;
+        }
+        for (k, t) in ticks.into_iter().enumerate() {
+            let at = from + k as u32;
+            if at >= self.have {
+                self.waiting.entry(at).or_insert(t);
+            }
+        }
+        while let Some(t) = self.waiting.get(&self.have) {
+            self.heard += self.me.map_or(0, |m| t.used[m] as u32);
+            self.have += 1;
+        }
+        while self.mine_from < self.heard && !self.mine.is_empty() && self.mine_from < self.used {
+            self.mine.pop_front();
+            self.mine_from += 1;
+        }
+        if hash_at > self.run {
+            self.hashes.insert(hash_at, hash);
+        }
+    }
+
+    /// The seat's hero in this world.
+    fn hero_id(sim: &Sim, seat: u32) -> Option<EntityId> {
+        let g = sim.state.game.as_ref()?;
+        match g.seat_slot(seat)? {
+            None => g.hero_id,
+            Some(i) => g.party[i].id,
+        }
+    }
+
+    /// Where the hero's feet are in the world, and whether it is down.
+    fn hero_at(sim: &Sim, id: EntityId) -> Option<(Vec3, bool)> {
+        let dead = sim.state.game.as_ref()?.actors.get(&id)?.dead;
+        Some((sim.feet(id)?, dead))
+    }
+
+    /// Plays the frame: the player's inputs, the host's ticks that are due (showing the last
+    /// two), and the player's hero ahead of them. Returns how far the clock is into the next
+    /// tick; `events` gets what the hero ahead sounds and looks like at once.
+    pub fn frame(
+        &mut self,
+        sim: &mut Sim,
+        dt: f64,
+        input: &InputFrame,
+        show: &mut dyn FnMut(&mut Sim),
+        events: &mut Vec<SimEvent>,
+    ) -> f32 {
+        // This player's inputs, a tick at a time.
+        self.clock = (self.clock + dt * HZ).min(12.0);
+        let mine = self.clock.floor() as usize;
+        self.clock -= mine as f64;
+        if self.me.is_some() {
+            for k in 0..mine {
+                let i = quantized(input);
+                self.mine.push_back(if k == 0 { i } else { carried(&i) });
+            }
+        }
+        // The world, a little behind the newest tick: faster or slower by a hair to stay there,
+        // and at a run when far behind.
+        let lead = self.have as f64 - self.play;
+        let rate = if lead > 45.0 { 4.0 } else { 1.0 + ((lead - self.cushion) * 0.03).clamp(-0.12, 0.25) };
+        self.play += dt * HZ * rate;
+        if self.play >= self.have as f64 {
+            // Nothing newer has come: wait here, and keep further back from now on.
+            if self.have > 0 {
+                self.cushion = (self.cushion + 1.0).min(CUSHION.1);
+            }
+            self.play = self.have as f64;
+        } else {
+            self.cushion = (self.cushion - dt * 0.25).max(CUSHION.0);
+        }
+        let id = self.me.and_then(|m| Self::hero_id(sim, self.seats[m]));
+        let to = (self.play.floor() as u32).min(self.run + 24);
+        let from = self.run;
+        while self.run < to {
+            let Some(t) = self.waiting.remove(&self.run) else { break };
+            apply(sim, &self.seats, &t);
+            self.run += 1;
+            self.used += self.me.map_or(0, |m| t.used[m] as u32);
+            if let Some(h) = self.hashes.remove(&self.run)
+                && h != sim.world_hash()
+                && !self.desync
+            {
+                log::warn!("shared world: this copy differs from the host's at tick {}", self.run);
+                self.desync = true;
+            }
+            // The hero ahead made its own footsteps, swings and rolls already.
+            if let Some((feet, _)) = id.and_then(|id| Self::hero_at(sim, id)).filter(|_| self.hero.is_some()) {
+                sim.retain_events(|e| !own_sound(e, feet));
+            }
+            if self.run + 2 > to {
+                show(sim);
+            }
+        }
+        self.hashes = self.hashes.split_off(&(self.run + 1));
+        self.ahead(sim, id, if self.me.is_some() { mine } else { 0 }, self.run > from, events);
+        self.slip *= (-dt as f32 * 11.0).exp();
+        self.play.fract() as f32
+    }
+
+    /// The player's hero, `fresh` inputs further on.
+    fn ahead(&mut self, sim: &mut Sim, id: Option<EntityId>, fresh: usize, moved: bool, events: &mut Vec<SimEvent>) {
+        let Some((id, (feet, dead))) = id.and_then(|id| Some((id, Self::hero_at(sim, id)?))) else {
+            (self.hero, self.was, self.now) = (None, None, None);
+            return;
+        };
+        // Does the world, having used the same inputs, have the hero where it was then?
+        let mut agrees = self.hero.as_ref().is_some_and(|h| h.id == id && h.dead() == dead);
+        if agrees && moved && self.used > 0 {
+            while self.trail.front().is_some_and(|t| t.0 + 1 < self.used) {
+                self.trail.pop_front();
+            }
+            if let Some((n, at)) = self.trail.front()
+                && *n + 1 == self.used
+            {
+                agrees = at.distance(feet) < 0.12;
+            }
+            // Casting one thing here and another there: a beat of that is the network's, more is not.
+            let casting = sim.state.game.as_ref().and_then(|g| g.actors.get(&id)).and_then(|a| a.cast.as_ref()).map(|c| c.skill);
+            self.unlike = if casting == self.hero.as_ref().and_then(|h| h.casting()) { 0 } else { self.unlike + 1 };
+            agrees &= self.unlike < 30;
+        }
+        let total = self.mine_from + self.mine.len() as u32;
+        if !agrees {
+            // From the world again, with every input it has not used yet.
+            let shown = self.now.as_ref().map(|p| p.pos + self.slip);
+            self.hero = sim.ahead(id);
+            self.trail.clear();
+            self.unlike = 0;
+            self.taken += 1;
+            let start = self.used.max(self.mine_from);
+            let start = start.max(total.saturating_sub(AHEAD_MOST as u32));
+            let last = total.saturating_sub(fresh as u32).max(start);
+            self.step_ahead(sim, start..last, &mut Vec::new());
+            self.step_ahead(sim, last..total, events);
+            self.slip = match (shown, &self.now) {
+                (Some(s), Some(n)) if s.distance(n.pos) < 3.0 => s - n.pos,
+                _ => Vec3::ZERO,
+            };
+            if start == total {
+                self.now = self.hero.as_ref().map(|h| h.pose());
+                self.was = self.now.clone();
+            }
+        } else if total - self.used.min(total) <= AHEAD_MOST as u32 {
+            self.step_ahead(sim, total - (fresh as u32).min(total)..total, events);
+        }
+    }
+
+    fn step_ahead(&mut self, sim: &mut Sim, inputs: std::ops::Range<u32>, events: &mut Vec<SimEvent>) {
+        let Some(h) = &mut self.hero else { return };
+        for n in inputs {
+            let Some(i) = self.mine.get((n - self.mine_from) as usize) else { break };
+            sim.ahead_step(h, i, events);
+            self.trail.push_back((n, h.feet()));
+            self.was = self.now.take();
+            self.now = Some(h.pose());
+            if self.was.is_none() {
+                self.was = self.now.clone();
+            }
+        }
+    }
+
+    /// The player's hero as it is shown this frame.
+    pub fn hero(&self) -> Option<Pose> {
+        let (was, now) = (self.was.as_ref()?, self.now.as_ref()?);
+        let mut p = was.toward(now, self.clock.fract() as f32);
+        p.pos += self.slip;
+        Some(p)
+    }
+
+    /// What goes out this frame: what has come, and this player's inputs the host may lack.
+    pub fn send(&mut self, dt: f64) -> Vec<Out> {
+        let from = self.heard.max(self.mine_from);
+        (0..self.pace.due(dt, SHARED))
+            .map(|_| {
+                let mut w = Writer::default();
+                w.u32(self.have);
+                w.u32(from);
+                let at = w.len();
+                w.u8(0);
+                let mut before = InputFrame::default();
+                for i in self.mine.iter().skip((from - self.mine_from) as usize).take(250) {
+                    let mark = w.len();
+                    put_input(&mut w, i, &before);
+                    if w.len() > PACKET {
+                        w.0.truncate(mark);
+                        break;
+                    }
+                    w.0[at] += 1;
+                    before = *i;
+                }
+                Out { to: None, text: w.text(), reliable: false }
+            })
+            .collect()
+    }
+
+    /// Ticks the world shown is behind the newest that has come, and inputs the hero is ahead
+    /// of it.
+    #[cfg(test)]
+    pub fn behind(&self) -> (f64, u32) {
+        (
+            self.have as f64 - self.play,
+            self.mine_from + self.mine.len() as u32 - self.used.min(self.mine_from + self.mine.len() as u32),
+        )
+    }
+}
+
+/// A sound or a puff the hero at `feet` makes by moving and acting, which its player heard when
+/// they did it.
+fn own_sound(e: &SimEvent, feet: Vec3) -> bool {
+    match e {
+        SimEvent::Step { pos } | SimEvent::Roll { pos } | SimEvent::Jump { pos } => pos.distance(feet) < 1.2,
+        SimEvent::Land { pos, .. } | SimEvent::Swing { pos, .. } => pos.distance(feet) < 1.6,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec2;
+    use pav_core::input::buttons;
+    use pav_core::rng::Rng;
+
+    /// 52in1's harness: 150 ms each way, 50 either side of it, one packet in twenty lost.
+    struct Net {
+        rng: Rng,
+        wire: Vec<(f64, usize, usize, String)>,
+        /// Reliable messages arrive in order, late when lost.
+        order: BTreeMap<(usize, usize), f64>,
+        bytes: usize,
+        sent: usize,
+    }
+
+    impl Net {
+        fn new(seed: u64) -> Self {
+            Self { rng: Rng::new(seed), wire: Vec::new(), order: BTreeMap::new(), bytes: 0, sent: 0 }
+        }
+        fn send(&mut self, now: f64, from: usize, to: usize, o: &Out) {
+            let json = o.text.len() + 8;
+            assert!(o.reliable || json <= 1_100, "a packet of {json} bytes");
+            assert!(json < 16_000);
+            self.bytes += json;
+            self.sent += 1;
+            let mut at = now + 0.1 + self.rng.f32() as f64 * 0.1;
+            if self.rng.f32() < 0.05 {
+                if !o.reliable {
+                    return;
+                }
+                at += 0.35;
+            }
+            if o.reliable {
+                let last = self.order.entry((from, to)).or_insert(0.0);
+                at = at.max(*last);
+                *last = at;
+            }
+            self.wire.push((at, from, to, o.text.clone()));
+        }
+        fn arrived(&mut self, now: f64, to: usize) -> Vec<(usize, String)> {
+            let mut out: Vec<(f64, usize, String)> = Vec::new();
+            self.wire.retain(|(at, from, t, text)| {
+                let here = *t == to && *at <= now;
+                if here {
+                    out.push((*at, *from, text.clone()));
+                }
+                !here
+            });
+            out.sort_by(|a, b| a.0.total_cmp(&b.0));
+            out.into_iter().map(|(_, f, t)| (f, t)).collect()
+        }
+    }
+
+    fn build(seats: &[u32]) -> Sim {
+        let mut sim = pav_core::arpg::round::round_sim(11, 1, "wanderer");
+        sim.state.game.as_mut().unwrap().seat = seats[0];
+        for (k, s) in seats.iter().enumerate().skip(1) {
+            sim.add_party_hero(*s, pav_core::arpg::round::SEAT_CHARACTERS[k]);
+        }
+        sim
+    }
+
+    /// Walks a loop with a dodge and swings now and then, each seat its own.
+    fn hands(seat: usize, t: f64) -> InputFrame {
+        let a = t as f32 * 1.3 + seat as f32 * 1.6;
+        let beat = ((t * 60.0) as u32 + seat as u32 * 17) % 90;
+        let b = match beat {
+            0 => buttons::DODGE,
+            40 => buttons::PRIMARY,
+            70 => buttons::SKILL3,
+            _ => 0,
+        };
+        InputFrame {
+            move_dir: Vec2::new(a.cos(), (a * 0.7).sin()),
+            held: b,
+            pressed: b,
+            aim: Some(Vec3::new(a.cos() * 9.0, 0.0, a.sin() * 9.0)),
+            ..Default::default()
+        }
+    }
+
+    /// Where the frame pair a copy shows has an entity: between its last two ticks.
+    struct Shown {
+        two: VecDeque<BTreeMap<u32, Vec3>>,
+    }
+
+    impl Shown {
+        fn at(&self, seat: u32, into: f32) -> Option<Vec3> {
+            let (a, b) = (self.two.front()?.get(&seat)?, self.two.back()?.get(&seat)?);
+            Some(if a.distance(*b) < 2.0 { a.lerp(*b, into) } else { *b })
+        }
+    }
+
+    fn seat_places(sim: &Sim, seats: &[u32]) -> BTreeMap<u32, Vec3> {
+        seats.iter().filter_map(|s| Some((*s, sim.feet(Guest::hero_id(sim, *s)?)?))).collect()
+    }
+
+    /// Plays `secs` of a round with two guests at their own frame rates over a poor network.
+    #[test]
+    fn a_shared_world_moves_on_every_screen_over_a_poor_network() {
+        let seats = [0u32, 1, 2];
+        let mut host = Host::new(seats.to_vec(), Some(0));
+        let mut guests = [Guest::new(seats.to_vec(), Some(1)), Guest::new(seats.to_vec(), Some(2))];
+        let mut sims = [build(&seats), build(&seats), build(&seats)];
+        let mut net = Net::new(3);
+        let mut shown: [Shown; 3] = std::array::from_fn(|_| Shown { two: VecDeque::new() });
+        // Frames: 60 a second on the host, 48 and 30 on the guests.
+        let rate = [1.0 / 60.0, 1.0 / 48.0, 1.0 / 30.0];
+        let mut next = [0.0f64, 0.004, 0.009];
+        // Per copy and seat: (when, where) of every frame.
+        let mut tracks: BTreeMap<(usize, u32), Vec<(f64, Vec3)>> = BTreeMap::new();
+        let mut hashes: [BTreeMap<u32, u64>; 3] = Default::default();
+        let secs = 24.0;
+        let mut now = 0.0;
+        while now < secs {
+            let c = (0..3).min_by(|a, b| next[*a].total_cmp(&next[*b])).unwrap();
+            now = next[c];
+            let dt = rate[c];
+            next[c] += dt;
+            for (from, text) in net.arrived(now, c) {
+                match c {
+                    0 => host.message(&text, seats[from]),
+                    _ => guests[c - 1].message(&text),
+                }
+            }
+            let input = hands(c, now);
+            let two = &mut shown[c].two;
+            let sim = &mut sims[c];
+            let log = &mut hashes[c];
+            let mut show = |sim: &mut Sim| {
+                two.push_back(seat_places(sim, &seats));
+                if two.len() > 2 {
+                    two.pop_front();
+                }
+                log.insert(sim.state.tick as u32, sim.world_hash());
+            };
+            let into = match c {
+                0 => host.frame(sim, dt, &input, &mut show),
+                _ => guests[c - 1].frame(sim, dt, &input, &mut show, &mut Vec::new()),
+            };
+            for s in seats {
+                let own = c > 0 && s == seats[c];
+                let at = if own { guests[c - 1].hero().map(|p| p.pos - Vec3::Y * p.feet_offset) } else { shown[c].at(s, into) };
+                if let Some(at) = at {
+                    tracks.entry((c, s)).or_default().push((now, at));
+                }
+            }
+            let out = match c {
+                0 => host.send(dt),
+                _ => guests[c - 1].send(dt),
+            };
+            for o in out {
+                for (to, seat) in seats.iter().enumerate() {
+                    let wanted = if c == 0 { to != 0 && o.to.is_none_or(|t| t == *seat) } else { to == 0 };
+                    if wanted {
+                        net.send(now, c, to, &o);
+                    }
+                }
+            }
+        }
+        // The worlds are one: every tick a guest ran has the host's hash.
+        for g in 1..3 {
+            let same = hashes[g].iter().filter(|(t, h)| hashes[0].get(t).is_some_and(|x| x == *h)).count();
+            assert_eq!(same, hashes[g].len(), "guest {g}'s world is the host's");
+            assert!(!guests[g - 1].desync);
+            assert!(hashes[g].len() > 900, "guest {g} ran {} ticks", hashes[g].len());
+        }
+        // Everyone moves on every frame of every screen: standing still a frame while its owner
+        // walks, or jumping, is rare.
+        let measure = |copy: usize, seat: u32| {
+            let t: Vec<_> = tracks[&(copy, seat)].iter().filter(|(at, _)| *at > 3.0).collect();
+            let steps: Vec<f32> = t.windows(2).map(|w| w[1].1.distance(w[0].1) / (w[1].0 - w[0].0) as f32).collect();
+            let still = steps.iter().filter(|v| **v < 0.5).count() as f32 / steps.len() as f32;
+            (still, steps.iter().filter(|v| **v > 26.0).count() as f32 / (secs as f32 - 3.0))
+        };
+        for (copy, seat) in tracks.keys() {
+            // (A hero stands now and then on its own player's screen too: against a wall, casting.)
+            let (own, _) = measure(seats.iter().position(|s| s == seat).unwrap(), *seat);
+            let (still, jumps) = measure(*copy, *seat);
+            println!(
+                "copy {copy} shows seat {seat}: still {:.1}% ({:.1}% its own), {jumps:.2} jumps a second",
+                still * 100.0,
+                own * 100.0
+            );
+            assert!(still - own < 0.1, "copy {copy}, seat {seat}: still in {still} of the frames, {own} its own");
+            assert!(jumps < 0.6, "copy {copy}, seat {seat}: {jumps} jumps a second");
+        }
+        // How long after the host a guest shows the host's hero (the path laid over it).
+        let own = &tracks[&(0, 0)];
+        for g in 1..3 {
+            let seen = &tracks[&(g, 0)];
+            let place = |t: f64| {
+                let k = own.partition_point(|x| x.0 < t).clamp(1, own.len() - 1);
+                own[k - 1].1.lerp(own[k].1, (((t - own[k - 1].0) / (own[k].0 - own[k - 1].0)) as f32).clamp(0.0, 1.0))
+            };
+            let cost = |lag: f64| {
+                let late = seen.iter().filter(|(t, _)| *t > 4.0);
+                late.clone().map(|(t, p)| p.distance(place(t - lag))).sum::<f32>() / late.count() as f32
+            };
+            let lag = (0..200).map(|k| k as f64 * 0.005).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap();
+            println!("guest {g} shows the host's hero {:.0} ms after ({:.2} m off)", lag * 1000.0, cost(lag));
+            assert!(lag < 0.4, "guest {g}: {lag} s behind (the network's own share is 0.15)");
+        }
+        let kbs = net.bytes as f64 / secs / 1000.0;
+        println!(
+            "{:.1} KB/s in all, {:.0} messages a second in all; heroes taken again {} and {} times; behind {:?} {:?}",
+            kbs,
+            net.sent as f64 / secs,
+            guests[0].taken,
+            guests[1].taken,
+            guests[0].behind(),
+            guests[1].behind()
+        );
+        assert!(kbs < 66.0 * 4.0);
+    }
+
+    #[test]
+    fn a_players_own_hero_answers_on_the_frame_they_act() {
+        let seats = [0u32, 1];
+        let mut guest = Guest::new(seats.to_vec(), Some(1));
+        let mut sim = build(&seats);
+        // Nothing has come from the host yet: the hero walks all the same.
+        let input = InputFrame { move_dir: Vec2::X, ..Default::default() };
+        let start = sim.feet(Guest::hero_id(&sim, 1).unwrap()).unwrap();
+        let mut at = start;
+        for _ in 0..12 {
+            guest.frame(&mut sim, 1.0 / 60.0, &input, &mut |_| {}, &mut Vec::new());
+            let p = guest.hero().unwrap();
+            at = p.pos - Vec3::Y * p.feet_offset;
+        }
+        assert!(at.x - start.x > 0.5, "after a fifth of a second it has gone {} m", at.x - start.x);
+        assert_eq!(sim.feet(Guest::hero_id(&sim, 1).unwrap()).unwrap(), start, "in the world it waits for the host");
+    }
+
+    #[test]
+    fn a_player_who_leaves_leaves_every_copy_at_the_same_tick() {
+        let seats = [0u32, 1, 2];
+        let mut host = Host::new(seats.to_vec(), Some(0));
+        let mut guest = Guest::new(seats.to_vec(), Some(1));
+        let (mut a, mut b) = (build(&seats), build(&seats));
+        for k in 0..240 {
+            if k == 100 {
+                host.leave(2);
+            }
+            host.frame(&mut a, 1.0 / 60.0, &hands(0, k as f64 / 60.0), &mut |_| {});
+            for o in host.send(1.0 / 60.0) {
+                if o.to.is_none_or(|t| t == 1) {
+                    guest.message(&o.text);
+                }
+            }
+            guest.frame(&mut b, 1.0 / 60.0, &hands(1, k as f64 / 60.0), &mut |_| {}, &mut Vec::new());
+            for o in guest.send(1.0 / 60.0) {
+                host.message(&o.text, 1);
+            }
+        }
+        assert!(Guest::hero_id(&a, 2).is_none() && Guest::hero_id(&b, 2).is_none(), "gone from both");
+        assert!(guest.run > 200 && !guest.desync);
+    }
+}

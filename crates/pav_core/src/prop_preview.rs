@@ -277,6 +277,7 @@ impl PropPreviewState {
         }
         objects.sort_by_key(|o| o.id);
         RenderFrame {
+            ambience: Default::default(),
             tick: self.ticks,
             time: self.time as f64,
             dt,
@@ -288,6 +289,7 @@ impl PropPreviewState {
             player: Some(subject),
             puppet_def: config.puppet.clone(),
             room: None,
+            scenery: None,
             config,
             events: Vec::new(),
             projectiles: Vec::new(),

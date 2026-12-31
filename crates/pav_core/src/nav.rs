@@ -1,11 +1,12 @@
-//! Navigation: a walkable grid over the ground, built from what is actually there (floor
-//! blocks to stand on, walls, furniture and fixed props in the way, grown by a walker's
-//! radius), with A* paths (smoothed by line of sight) and flow fields (every cell's distance
-//! to a goal, so a whole pack can follow one field downhill). The game's bot plans its way
-//! through levels with paths; monsters chase the hero around walls with a flow field. Both are
-//! pure functions of the grid and the goal, so replays and rewind stay exact.
+//! Navigation: a walkable grid over the ground, built from what is actually there (floors to
+//! stand on, walls, furniture and fixed props in the way, grown by a walker's radius), with A*
+//! paths (smoothed by line of sight) and flow fields (every cell's distance to a goal, so a
+//! whole pack can follow one field downhill). It knows heights: steps and ramps lead up and down
+//! from the floor it starts on, a ledge doesn't. And it knows where in a cell one can stand, so
+//! a door only just wider than the walker is a way through. Everything is a pure function of the
+//! grid and the goal, so replays and rewind stay exact.
 
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, VecDeque};
 
 use glam::{Vec2, Vec3};
 
@@ -22,6 +23,30 @@ pub struct NavGrid {
     pub h: usize,
     /// true = can't stand there (wall, furniture, no floor).
     pub blocked: Vec<bool>,
+    /// The height of each cell's floor.
+    pub floor: Vec<f32>,
+    /// Which of a cell's `SUB` x `SUB` points one can stand on (bits), and the one its walkers
+    /// make for (metres from the grid's origin).
+    free: Vec<u32>,
+    spot: Vec<Vec2>,
+    /// Which of the eight neighbours one can step to (bits, as `DIRS`).
+    links: Vec<u8>,
+}
+
+/// Points across a cell.
+const SUB: usize = 5;
+const ALL: u32 = (1 << (SUB * SUB)) - 1;
+/// The highest step a walker takes (m); what is lower than the knee is no obstacle, nor what
+/// begins above the head.
+const STEP: f32 = 0.45;
+const KNEE: f32 = 0.3;
+const HEAD: f32 = 1.6;
+
+/// Something solid: its box, and whether its top is a floor.
+struct Solid {
+    min: Vec3,
+    max: Vec3,
+    floor: bool,
 }
 
 const DIRS: [(i32, i32, f32); 8] = [
@@ -36,18 +61,17 @@ const DIRS: [(i32, i32, f32); 8] = [
 ];
 
 impl NavGrid {
-    /// The walkable grid of the room the scene is in (a game's level): 0.5 m cells, walls grown
-    /// by 0.4 m (a little more than a character's radius, so paths keep off them).
+    /// The walkable grid of the room the scene is in (a game's level), from the height the
+    /// player starts at: 0.5 m cells, walls grown by 0.35 m (a little more than a character's
+    /// radius, so paths keep off them).
     pub fn for_room(sim: &Sim) -> Option<NavGrid> {
         let w = &sim.state.world;
         let r = w.rooms.get(w.current_room? as usize)?;
         let (min, max) = (Vec2::new(r.min.x, r.min.z), Vec2::new(r.max.x, r.max.z));
-        Some(NavGrid::build(sim, min, max, 0.5, 0.4, &|_| false))
+        Some(NavGrid::build_from(sim, sim.state.spawn.y, min, max, 0.5, 0.35, &|_| false))
     }
 
-    /// Builds the grid over `min..max` (ground plane): floor is any block whose top is near
-    /// height 0; obstacles are solid blocks and fixed props between knee and head height,
-    /// grown by `radius`.
+    /// The grid over `min..max` (ground plane) with its floor at height 0.
     /// `skip` leaves out entities that come and go (the game's kegs and totems), so the grid
     /// is the same whenever it is built; crumbled tiles count as floor for the same reason.
     pub fn build(
@@ -58,79 +82,124 @@ impl NavGrid {
         radius: f32,
         skip: &dyn Fn(crate::entity::EntityId) -> bool,
     ) -> NavGrid {
+        Self::build_from(sim, 0.0, min, max, cell, radius, skip)
+    }
+
+    /// The same from any height: the floor within a hand of `height`, and everything steps and
+    /// ramps lead to from there. (One floor to a cell: under a bridge, what lies at `height`.
+    /// For a storey of its own, build another grid.)
+    pub fn build_from(
+        sim: &Sim,
+        height: f32,
+        min: Vec2,
+        max: Vec2,
+        cell: f32,
+        radius: f32,
+        skip: &dyn Fn(crate::entity::EntityId) -> bool,
+    ) -> NavGrid {
         let w = ((max.x - min.x) / cell).ceil().max(1.0) as usize;
         let h = ((max.y - min.y) / cell).ceil().max(1.0) as usize;
-        let mut floor = vec![false; w * h];
-        let mut solid = vec![false; w * h];
+        let n = w * h;
+        let solids = solids(sim, skip);
+        // The cells a box touches.
         let cells = |lo: Vec2, hi: Vec2| {
-            let x0 = (((lo.x - min.x) / cell).floor().max(0.0) as usize).min(w);
-            let x1 = (((hi.x - min.x) / cell).ceil().max(0.0) as usize).min(w);
-            let y0 = (((lo.y - min.y) / cell).floor().max(0.0) as usize).min(h);
-            let y1 = (((hi.y - min.y) / cell).ceil().max(0.0) as usize).min(h);
-            (x0, x1, y0, y1)
+            let at = |v: f32, o: f32, most: usize| ((v - o) / cell).clamp(0.0, most as f32);
+            let (x0, x1) = (at(lo.x, min.x, w).floor() as usize, at(hi.x, min.x, w).ceil() as usize);
+            let (y0, y1) = (at(lo.y, min.y, h).floor() as usize, at(hi.y, min.y, h).ceil() as usize);
+            (y0..y1).flat_map(move |y| (x0..x1).map(move |x| (x, y)))
         };
-        let mark = |grid: &mut Vec<bool>, lo: Vec2, hi: Vec2, centers_only: bool| {
-            let (x0, x1, y0, y1) = cells(lo, hi);
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let c = min + Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * cell;
-                    if !centers_only || (c.cmpge(lo).all() && c.cmple(hi).all()) {
-                        grid[y * w + x] = true;
-                    }
+        let center = |x: usize, y: usize| min + Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * cell;
+        let flat = |v: Vec3| Vec2::new(v.x, v.z);
+        // The tops a cell's centre is over, with room for a walker to stand on them.
+        let mut over: Vec<Vec<(f32, f32, bool)>> = vec![Vec::new(); n];
+        for s in &solids {
+            let (lo, hi) = (flat(s.min), flat(s.max));
+            for (x, y) in cells(lo, hi) {
+                let c = center(x, y);
+                if c.cmpge(lo).all() && c.cmple(hi).all() {
+                    over[y * w + x].push((s.min.y, s.max.y, s.floor));
                 }
             }
-        };
-        for chunk in sim.state.statics.chunks.values() {
-            for b in &chunk.blocks {
-                if b.flags & block_flags::GHOST != 0 {
+        }
+        let tops: Vec<Vec<f32>> = over
+            .iter()
+            .map(|c| {
+                let room = |t: f32| c.iter().all(|(lo, hi, _)| *hi <= t + 0.02 || *lo >= t + HEAD);
+                c.iter().filter(|(_, t, floor)| *floor && room(*t)).map(|(_, t, _)| *t).collect()
+            })
+            .collect();
+        // The floor: what lies at the height asked for, and from there up and down by steps.
+        let mut floor = vec![f32::NAN; n];
+        let mut open = VecDeque::new();
+        for i in 0..n {
+            let near = tops[i].iter().copied().filter(|t| (t - height).abs() < 0.15);
+            if let Some(t) = near.max_by(f32::total_cmp) {
+                floor[i] = t;
+                open.push_back(i);
+            }
+        }
+        while let Some(i) = open.pop_front() {
+            for (dx, dy, _) in &DIRS[..4] {
+                let (x, y) = ((i % w) as i32 + dx, (i / w) as i32 + dy);
+                if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
                     continue;
                 }
-                let (lo, hi) = (Vec2::new(b.min.x, b.min.z), Vec2::new(b.max.x, b.max.z));
-                if b.max.y > -0.15 && b.max.y < 0.15 {
-                    // Floor: the cell's centre must be on it.
-                    mark(&mut floor, lo, hi, true);
-                } else if b.max.y >= 0.3 && b.min.y < 1.6 {
-                    mark(&mut solid, lo - Vec2::splat(radius), hi + Vec2::splat(radius), true);
-                }
-            }
-            // Baked props: the box they collide with.
-            for b in chunk.props.iter().filter_map(|p| p.solid_bounds()) {
-                if b.max.y >= 0.3 && b.min.y < 1.6 {
-                    let (lo, hi) = (Vec2::new(b.min.x, b.min.z), Vec2::new(b.max.x, b.max.z));
-                    mark(&mut solid, lo - Vec2::splat(radius), hi + Vec2::splat(radius), true);
+                let j = y as usize * w + x as usize;
+                if floor[j].is_nan()
+                    && let Some(t) = tops[j].iter().copied().filter(|t| (t - floor[i]).abs() <= STEP).max_by(f32::total_cmp)
+                {
+                    floor[j] = t;
+                    open.push_back(j);
                 }
             }
         }
-        for e in sim.state.entities.iter() {
-            if e.body_kind != BodyKind::Fixed || e.character.is_some() || skip(e.id) {
-                continue;
-            }
-            if let Some(prop) = &e.prop {
-                if prop.collide {
-                    for part in prop.parts().parts.iter().filter(|p| p.solid) {
-                        let b = crate::prop_instance::transform_bounds(part.bounds(prop.scale), e.pos, e.rot);
-                        if b.min.y <= 1.6 && b.max.y >= 0.3 {
-                            mark(
-                                &mut solid,
-                                Vec2::new(b.min.x, b.min.z) - Vec2::splat(radius),
-                                Vec2::new(b.max.x, b.max.z) + Vec2::splat(radius),
-                                true,
-                            );
-                        }
+        // What stands in the way, grown by the walker's radius. (A step's own block doesn't.)
+        let mut covered = vec![0u32; n];
+        for s in &solids {
+            let (lo, hi) = (flat(s.min), flat(s.max));
+            let walked = s.floor && cells(lo, hi).any(|(x, y)| (floor[y * w + x] - s.max.y).abs() < 0.02);
+            let (lo, hi) = (lo - Vec2::splat(radius), hi + Vec2::splat(radius));
+            for (x, y) in cells(lo, hi) {
+                let i = y * w + x;
+                let f = floor[i];
+                if f.is_nan() || s.max.y < f + KNEE || s.min.y >= f + HEAD || (walked && s.max.y < f + 1.0) {
+                    continue;
+                }
+                for k in 0..SUB * SUB {
+                    let p = min + (Vec2::new(x as f32, y as f32) + point(k)) * cell;
+                    if p.cmpge(lo).all() && p.cmple(hi).all() {
+                        covered[i] |= 1 << k;
                     }
                 }
-                continue;
             }
-            let Some(v) = &e.visual else { continue };
-            let he = v.shape.half_extents();
-            if e.pos.y - he.y > 1.6 || e.pos.y + he.y < 0.3 {
-                continue;
-            }
-            let r = he.x.max(he.z) + radius;
-            mark(&mut solid, Vec2::new(e.pos.x - r, e.pos.z - r), Vec2::new(e.pos.x + r, e.pos.z + r), true);
         }
-        let blocked = floor.iter().zip(&solid).map(|(f, s)| !f || *s).collect();
-        NavGrid { origin: min, cell, w, h, blocked }
+        let free: Vec<u32> = covered.iter().zip(&floor).map(|(c, f)| if f.is_nan() { 0 } else { !c & ALL }).collect();
+        // Where in its cell a walker stands: in the middle of what is free.
+        let spot = (0..n)
+            .map(|i| {
+                let corner = Vec2::new((i % w) as f32, (i / w) as f32);
+                let points = || (0..SUB * SUB).filter(|k| free[i] >> k & 1 == 1).map(point);
+                let count = free[i].count_ones();
+                let mean = if count == 0 { Vec2::splat(0.5) } else { points().sum::<Vec2>() / count as f32 };
+                let best = points().min_by(|a, b| a.distance_squared(mean).total_cmp(&b.distance_squared(mean)));
+                (corner + if free[i] == ALL { Vec2::splat(0.5) } else { best.unwrap_or(mean) }) * cell
+            })
+            .collect();
+        let blocked = free.iter().map(|f| *f == 0).collect();
+        let floor = floor.into_iter().map(|f| if f.is_nan() { height } else { f }).collect();
+        let mut g = NavGrid { origin: min, cell, w, h, blocked, floor, free, spot, links: vec![0; n] };
+        for i in 0..n {
+            for (d, (dx, dy, _)) in DIRS.iter().enumerate() {
+                let Some(j) = g.at((i % w) as i32 + dx, (i / w) as i32 + dy) else { continue };
+                if !g.blocked[i] && !g.blocked[j] && (g.floor[i] - g.floor[j]).abs() <= STEP {
+                    let whole = g.free[i] == ALL && g.free[j] == ALL;
+                    if whole || g.clear(g.center(i), g.center(j)) {
+                        g.links[i] |= 1 << d;
+                    }
+                }
+            }
+        }
+        g
     }
 
     pub fn cell_of(&self, p: Vec3) -> Option<usize> {
@@ -142,21 +211,29 @@ impl NavGrid {
         Some(y as usize * self.w + x as usize)
     }
 
+    /// Where in cell `i` one stands: its middle, or the middle of what is free of it.
     pub fn center(&self, i: usize) -> Vec3 {
-        let (x, y) = (i % self.w, i / self.w);
-        let c = self.origin + Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * self.cell;
-        Vec3::new(c.x, 0.0, c.y)
+        let c = self.origin + self.spot[i];
+        Vec3::new(c.x, self.floor[i], c.y)
     }
 
+    /// Whether a walker can stand at `p` (its height aside).
     pub fn walkable(&self, p: Vec3) -> bool {
-        self.cell_of(p).is_some_and(|i| !self.blocked[i])
+        let Some(i) = self.cell_of(p).filter(|i| !self.blocked[*i]) else { return false };
+        let at = (Vec2::new(p.x, p.z) - self.origin) / self.cell;
+        let k = ((at - at.floor()) * SUB as f32).min(Vec2::splat(SUB as f32 - 1.0)).as_uvec2();
+        self.free[i] >> (k.y as usize * SUB + k.x as usize) & 1 == 1
     }
 
-    /// The nearest walkable cell to `p` (within a few cells), for starts and goals that sit
-    /// on an obstacle's margin.
+    /// The nearest walkable cell to `p` (within a few cells, on its floor rather than another),
+    /// for starts and goals that sit on an obstacle's margin.
     pub fn nearest_open(&self, p: Vec3) -> Option<usize> {
         let i = self.cell_of(p)?;
-        if !self.blocked[i] {
+        let far = |j: usize| {
+            let c = self.center(j);
+            Vec2::new(c.x - p.x, c.z - p.z).length() + ((c.y - p.y).abs() - 1.0).max(0.0) * 3.0
+        };
+        if !self.blocked[i] && far(i) < self.cell {
             return Some(i);
         }
         let (cx, cy) = ((i % self.w) as i32, (i / self.w) as i32);
@@ -169,7 +246,7 @@ impl NavGrid {
                     }
                     let Some(j) = self.at(cx + dx, cy + dy) else { continue };
                     if !self.blocked[j] {
-                        let d = (self.center(j) - Vec3::new(p.x, 0.0, p.z)).length();
+                        let d = far(j);
                         if best.is_none_or(|b| d < b.0) {
                             best = Some((d, j));
                         }
@@ -180,7 +257,7 @@ impl NavGrid {
                 return Some(j);
             }
         }
-        None
+        (!self.blocked[i]).then_some(i)
     }
 
     fn at(&self, x: i32, y: i32) -> Option<usize> {
@@ -190,9 +267,9 @@ impl NavGrid {
     /// Neighbours of a cell with step costs (no cutting corners past obstacles).
     fn neighbours(&self, i: usize) -> impl Iterator<Item = (usize, f32)> + '_ {
         let (x, y) = ((i % self.w) as i32, (i / self.w) as i32);
-        DIRS.iter().filter_map(move |(dx, dy, c)| {
+        DIRS.iter().enumerate().filter_map(move |(d, (dx, dy, c))| {
             let j = self.at(x + dx, y + dy)?;
-            if self.blocked[j] {
+            if self.blocked[j] || self.links[i] >> d & 1 == 0 {
                 return None;
             }
             if *dx != 0
@@ -205,17 +282,42 @@ impl NavGrid {
         })
     }
 
-    /// Whether a straight walk from `a` to `b` stays on open cells.
+    /// Whether a straight walk from `a` to `b` stays on open ground, with no step too high.
     pub fn clear(&self, a: Vec3, b: Vec3) -> bool {
         let d = Vec3::new(b.x - a.x, 0.0, b.z - a.z);
-        let n = (d.length() / (self.cell * 0.5)).ceil().max(1.0) as usize;
-        (0..=n).all(|k| self.walkable(a + d * (k as f32 / n as f32)))
+        let n = (d.length() / (self.cell * 0.2)).ceil().max(1.0) as usize;
+        let mut last = None;
+        (0..=n).all(|k| {
+            let p = a + d * (k as f32 / n as f32);
+            let f = self.cell_of(p).map(|i| self.floor[i]);
+            let step = last.zip(f).is_none_or(|(l, f): (f32, f32)| (l - f).abs() <= STEP);
+            last = f;
+            step && self.walkable(p)
+        })
     }
 
     /// A* from `from` to `to`: waypoints (smoothed by line of sight), ending at `to`'s cell.
+    /// None when there is no way: the goal in a wall, in deep water, on another storey, or cut
+    /// off (`path_near` goes as far as one can).
     pub fn path(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
-        let s = self.nearest_open(from)?;
-        let g = self.nearest_open(to)?;
+        self.way(from, self.nearest_open(from)?, self.nearest_open(to)?)
+    }
+
+    /// The path to `to`, or to the nearest place to it that can be reached; and whether that
+    /// is `to` itself. (No waypoints: already as near as one gets.)
+    pub fn path_near(&self, from: Vec3, to: Vec3) -> (Vec<Vec3>, bool) {
+        let Some(s) = self.nearest_open(from) else { return (Vec::new(), false) };
+        if let Some(way) = self.nearest_open(to).and_then(|g| self.way(from, s, g)) {
+            return (way, true);
+        }
+        let Some(reach) = self.flow(from, f32::INFINITY) else { return (Vec::new(), false) };
+        let off = |i: &usize| self.center(*i).distance_squared(to);
+        let best = (0..self.blocked.len()).filter(|i| reach.dist[*i].is_finite()).min_by(|a, b| off(a).total_cmp(&off(b)));
+        let way = best.filter(|g| *g != s).and_then(|g| self.way(from, s, g));
+        (way.unwrap_or_default(), false)
+    }
+
+    fn way(&self, from: Vec3, s: usize, g: usize) -> Option<Vec<Vec3>> {
         let goal = self.center(g);
         let hcost = |i: usize| (self.center(i) - goal).length() / self.cell;
         let mut cost = vec![f32::INFINITY; self.blocked.len()];
@@ -249,7 +351,7 @@ impl NavGrid {
         // String-pulling: skip every waypoint that can be walked past in a straight line.
         let pts: Vec<Vec3> = cells.iter().map(|i| self.center(*i)).collect();
         let mut out = Vec::new();
-        let mut anchor = Vec3::new(from.x, 0.0, from.z);
+        let mut anchor = if self.walkable(from) { from } else { self.center(s) };
         let mut k = 0;
         while k + 1 < pts.len() {
             let mut far = k + 1;
@@ -312,7 +414,8 @@ impl FlowField {
             }
             i = next.0;
         }
-        let d = grid.center(i) - Vec3::new(p.x, 0.0, p.z);
+        let d = grid.center(i) - p;
+        let d = Vec3::new(d.x, 0.0, d.z);
         (d.length() > 1e-3).then(|| d.normalize())
     }
 
@@ -321,6 +424,39 @@ impl FlowField {
         let i = grid.cell_of(p)?;
         self.dist[i].is_finite().then(|| self.dist[i] * grid.cell)
     }
+}
+
+/// Point `k` of a cell, in cells from its corner.
+fn point(k: usize) -> Vec2 {
+    (Vec2::new((k % SUB) as f32, (k / SUB) as f32) + 0.5) / SUB as f32
+}
+
+/// Everything solid that stays where it is.
+fn solids(sim: &Sim, skip: &dyn Fn(crate::entity::EntityId) -> bool) -> Vec<Solid> {
+    let mut out = Vec::new();
+    for chunk in sim.state.statics.chunks.values() {
+        let blocks = chunk.blocks.iter().filter(|b| b.flags & block_flags::GHOST == 0);
+        out.extend(blocks.map(|b| Solid { min: b.min, max: b.max, floor: true }));
+        // Baked props: the box they collide with.
+        out.extend(chunk.props.iter().filter_map(|p| p.solid_bounds()).map(|b| Solid { min: b.min, max: b.max, floor: false }));
+    }
+    for e in sim.state.entities.iter() {
+        if e.body_kind != BodyKind::Fixed || e.character.is_some() || skip(e.id) {
+            continue;
+        }
+        if let Some(prop) = &e.prop {
+            for part in prop.parts().parts.iter().filter(|p| p.solid && prop.collide) {
+                let b = crate::prop_instance::transform_bounds(part.bounds(prop.scale), e.pos, e.rot);
+                out.push(Solid { min: b.min, max: b.max, floor: false });
+            }
+            continue;
+        }
+        let Some(v) = &e.visual else { continue };
+        let he = v.shape.half_extents();
+        let half = Vec3::new(he.x.max(he.z), he.y, he.x.max(he.z));
+        out.push(Solid { min: e.pos - half, max: e.pos + half, floor: false });
+    }
+    out
 }
 
 #[derive(PartialEq)]
@@ -371,5 +507,47 @@ mod tests {
         let d = f.dir(&grid, from).unwrap();
         assert!(d.z.abs() > 0.3, "flow heads for an end of the wall, not into it: {d}");
         assert!(f.distance(&grid, from).unwrap() > 12.0);
+    }
+
+    fn blocks(list: &[([f32; 3], [f32; 3])]) -> Sim {
+        let mut sim = Sim::new("empty", 1).unwrap();
+        for (min, max) in list {
+            let b = Block::new(Vec3::from(*min), Vec3::from(*max), Color::hex("#808080"));
+            sim.state.statics.add(&mut sim.state.physics, b);
+        }
+        sim
+    }
+
+    #[test]
+    fn a_door_a_metre_wide_is_a_way_through_and_a_thin_wall_is_not() {
+        // Wherever it falls on the grid.
+        for off in [0.0, 0.1, 0.2, 0.3, 0.4] {
+            let sim = blocks(&[([-0.1, 0.0, -9.0], [0.1, 2.0, off - 0.5]), ([-0.1, 0.0, off + 0.5], [0.1, 2.0, 9.0])]);
+            let grid = NavGrid::build(&sim, Vec2::splat(-8.0), Vec2::splat(8.0), 0.5, 0.35, &|_| false);
+            let p = grid.path(Vec3::new(-4.0, 0.0, -5.0), Vec3::new(4.0, 0.0, -5.0)).unwrap_or_else(|| panic!("closed at {off}"));
+            let through = p.iter().chain([&Vec3::new(-4.0, 0.0, -5.0)]).any(|q| (q.z - off).abs() < 0.6);
+            assert!(through, "through the door: {p:?}");
+        }
+        let sim = blocks(&[([-0.1, 0.0, -9.0], [0.1, 2.0, 9.0])]);
+        let grid = NavGrid::build(&sim, Vec2::splat(-8.0), Vec2::splat(8.0), 0.5, 0.35, &|_| false);
+        let to = Vec3::new(4.0, 0.0, 0.0);
+        assert!(grid.path(Vec3::new(-4.0, 0.0, 0.0), to).is_none());
+        let (way, there) = grid.path_near(Vec3::new(-4.0, 0.0, 3.0), to);
+        assert!(!there && way.last().unwrap().x > -1.2 && way.last().unwrap().z.abs() < 0.6, "as near as one gets: {way:?}");
+    }
+
+    #[test]
+    fn steps_lead_up_and_a_ledge_does_not() {
+        // Four steps of 0.25 m up to a deck a metre high; its other sides are sheer.
+        let mut list = vec![([4.0, 0.0, -4.0], [9.0, 1.0, 4.0])];
+        list.extend((0..3).map(|k| ([1.0 + k as f32, 0.0, -1.0], [2.0 + k as f32, 0.25 * (k + 1) as f32, 1.0])));
+        let sim = blocks(&list);
+        let grid = NavGrid::build(&sim, Vec2::splat(-10.0), Vec2::splat(10.0), 0.5, 0.35, &|_| false);
+        let p = grid.path(Vec3::new(6.0, 0.0, -7.0), Vec3::new(6.0, 1.0, 0.0)).expect("up the steps");
+        assert!(p.iter().any(|q| q.x < 2.2 && q.z.abs() < 1.2), "round to the lowest step: {p:?}");
+        assert!((p.last().unwrap().y - 1.0).abs() < 0.01);
+        // From the deck's own height, the ground is what lies below.
+        let up = NavGrid::build_from(&sim, 1.0, Vec2::splat(-10.0), Vec2::splat(10.0), 0.5, 0.35, &|_| false);
+        assert!(up.walkable(Vec3::new(6.0, 1.0, 0.0)));
     }
 }

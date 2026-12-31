@@ -72,6 +72,15 @@ fn face_frame(n: Vec3) -> (Vec3, Vec3) {
 const FACES: [Vec3; 6] = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
 
 impl MeshData {
+    /// The sphere round its vertices: the middle of their box, and the farthest from it.
+    pub fn bounding_sphere(&self) -> (Vec3, f32) {
+        let at = |v: &Vertex| Vec3::from(v.pos);
+        let Some(first) = self.vertices.first().map(at) else { return (Vec3::ZERO, 0.0) };
+        let (lo, hi) = self.vertices.iter().map(at).fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        let c = (lo + hi) * 0.5;
+        (c, self.vertices.iter().map(|v| at(v).distance_squared(c)).fold(0.0, f32::max).sqrt())
+    }
+
     fn push(&mut self, pos: Vec3, normal: Vec3, uv: [f32; 2]) -> u32 {
         self.vertices.push(Vertex { pos: pos.to_array(), normal: normal.to_array(), uv, color: [1.0; 4] });
         (self.vertices.len() - 1) as u32

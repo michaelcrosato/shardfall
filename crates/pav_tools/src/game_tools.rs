@@ -45,10 +45,11 @@ fn hero_json(s: &Session) -> Result<Value> {
         "stash": g.hero.stash.len(),
         // The other playable characters' heroes, waiting in the Hall of Heroes.
         "hall": g.roster.iter().map(|(k, h)| json!({ "character": k, "level": h.level, "max_depth": h.max_depth })).collect::<Vec<_>>(),
-        // A moment for the 52in1 hub (scene moment/<id>): its clock, what is left and the outcome.
-        "moment": g.moment.as_ref().map(|m| {
-            let v = m.view(g);
-            json!({ "id": v.id, "left": round3(v.left), "remaining": v.remaining, "outcome": v.outcome })
+        // A trial (scene trial/<id>, or the run `trials`): its clock, its score and the outcome.
+        "trial": g.trial.as_ref().map(|t| {
+            let v = t.view(g);
+            json!({ "id": v.id, "left": round3(v.left), "score": v.score, "target": v.target, "outcome": v.outcome,
+                "over": v.over, "run": v.run })
         }),
     }))
 }
@@ -188,6 +189,18 @@ pub fn t_autoplay(s: &mut Session, a: &Args) -> Result<Output> {
         "hero": hero_json(s)?,
         "wall_ms": t.elapsed().as_millis(),
     })))
+}
+
+/// Plays the running game's own bot tick by tick: Shardfall's (which remembers its route), or a
+/// hook game's. A scene without a game gets no input.
+#[derive(Default)]
+pub(crate) struct BotPlayer(pav_core::arpg::bot::Bot);
+
+impl BotPlayer {
+    pub fn step(&mut self, s: &mut Session) {
+        let input = if s.sim.state.game.is_some() { self.0.input(&s.sim) } else { s.sim.bot_input() };
+        s.sim.step(&input);
+    }
 }
 
 pub fn t_skills(_: &mut Session, a: &Args) -> Result<Output> {
@@ -1512,6 +1525,14 @@ pub fn t_ui(s: &mut Session, a: &Args) -> Result<Output> {
         s.keep_events();
         s.sync_camera();
         reply["did"] = json!(did);
+        if let Some((choice, turn)) = drawn.choice {
+            let mut f = pav_core::InputFrame::default();
+            (f.raw.choice, f.raw.turn) = (choice, turn);
+            s.sim.step(&f);
+            s.keep_events();
+            s.sync_camera();
+            reply["did"] = json!([format!("row {choice} of the game's menu")]);
+        }
         if let Some(key) = drawn.plaza {
             // A plaza station's button: the window opens what it names (the rift: `load scene=town`).
             reply["station"] = json!(key);

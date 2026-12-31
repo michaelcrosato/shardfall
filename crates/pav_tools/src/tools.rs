@@ -40,6 +40,47 @@ pub(crate) const fn arg(name: &'static str, kind: &'static str, help: &'static s
     Arg { name, kind, help }
 }
 
+/// The tools by what they are for: `pav help`, the MCP server's `tool` gateway. Every tool is in
+/// one family (a test checks).
+pub static FAMILIES: &[(&str, &[&str])] = &[
+    ("Run a scene", &["scenes", "load", "step", "status", "input", "player", "entities", "npcs", "spawn", "despawn", "teleport"]),
+    ("Look", &["capture", "filmstrip", "camera", "camera_bench", "see", "ui", "look", "gpu"]),
+    ("Check", &["play", "bench", "feel", "course", "record_save", "replay", "rewind", "snapshot_save", "snapshot_load"]),
+    ("Tune", &["params", "set"]),
+    ("Levels as data", &["rooms", "room", "goto", "room_check", "room_reload", "room_reset", "stream", "signal", "guide"]),
+    ("Sound and words", &["audio_capture", "lines"]),
+    ("Assets", &["assets", "asset_edit", "asset_preview", "asset_spawn", "asset_import", "studio_status"]),
+    ("Animation", &["clips", "anim_edit", "anim_preview", "anim_reload", "animsheet", "clip_import", "mocap"]),
+    ("Creatures", &["creature_catalog", "creature_edit", "creature_preview", "creature_status"]),
+    (
+        "Shardfall",
+        &[
+            "game",
+            "hero",
+            "monster",
+            "autoplay",
+            "campaign",
+            "skills",
+            "game_reload",
+            "loot_roll",
+            "give",
+            "inventory",
+            "game_cmd",
+            "tree",
+            "tree_map",
+            "genome",
+            "bestiary",
+            "boss",
+            "turntable",
+            "level",
+            "levelmap",
+            "go",
+            "goto_feature",
+            "theme_swatch",
+        ],
+    ),
+];
+
 pub static TOOLS: &[Tool] = &[
     Tool { name: "scenes", help: "List built-in scenes.", args: &[], run: t_scenes },
     Tool {
@@ -85,8 +126,13 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "camera",
-        help: "Apply a camera preset (no args lists them).",
-        args: &[arg("preset", "string", "preset name")],
+        help: "Apply a camera preset (no args lists them), or look from a point of your own (eye= at=) until the next preset.",
+        args: &[
+            arg("preset", "string", "preset name"),
+            arg("eye", "array", "[x, y, z] where from"),
+            arg("at", "array", "[x, y, z] looked at (default: the player)"),
+            arg("fov", "number", "degrees (default 60)"),
+        ],
         run: t_camera,
     },
     Tool {
@@ -103,8 +149,15 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "bench",
-        help: "Measure simulation ticks per second.",
-        args: &[arg("ticks", "integer", "ticks to run (default 600)")],
+        help: "Measure ticks per second; frames= a drawn frame's cost too; profile=true where the time goes.",
+        args: &[
+            arg("ticks", "integer", "ticks to run (default 600)"),
+            arg("frames", "integer", "draw this many, a tick before each"),
+            arg("profile", "boolean", "phases: [ms, calls] per tick"),
+            arg("bot", "boolean", "the game's bot plays"),
+            arg("width", "integer", ""),
+            arg("height", "integer", ""),
+        ],
         run: t_bench,
     },
     Tool { name: "gpu", help: "Describe the GPU adapter used for captures.", args: &[], run: t_gpu },
@@ -116,12 +169,16 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "input",
-        help: "Drive the player: hold a move direction/buttons for N ticks (press = only on the first tick).",
+        help: "Drive the player: hold a move direction/buttons for N ticks (press, look and menu: the first tick only).",
         args: &[
             arg("move", "array", "[x, z] world direction, e.g. [1, 0] = east, [0, -1] = north"),
             arg("hold", "string", "held buttons, comma separated: jump,crouch,crawl,use,focus,interact,sprint,primary"),
             arg("press", "string", "buttons pressed on the first tick"),
             arg("aim", "array", "[x, y, z] aim point (bomb throws)"),
+            arg("look", "array", "[x, y] turn a game's view (radians)"),
+            arg("sticks", "array", "[lx, ly, rx, ry] as pushed (games)"),
+            arg("triggers", "array", "[l2, r2] 0..1 (games)"),
+            arg("menu", "boolean", "Esc / Options, for a game's own pause"),
             arg("ticks", "integer", "ticks to run (default 1)"),
         ],
         run: t_input,
@@ -266,8 +323,13 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "audio_capture",
-        help: "Run N ticks (optionally driving the player) and render the game's sounds to a .wav file.",
+        help: "Hear it: run N ticks, or one sound= or piece of music=, to a .wav, its loudness and tone in numbers, and a spectrogram (picture=).",
         args: &[
+            arg("sound", "string", "a sound of sound/sounds.toml (list: all names)"),
+            arg("music", "string", "a track of sound/music.toml"),
+            arg("intensity", "number", "0 calm .. 1 a fight (music's parts)"),
+            arg("seconds", "number", "how long, for sound= and music="),
+            arg("picture", "string", "output .png: pitch up, time across"),
             arg("ticks", "integer", "ticks to run (default 180)"),
             arg("move", "array", "[x, z] move direction"),
             arg("hold", "string", "held buttons"),
@@ -324,6 +386,7 @@ pub static TOOLS: &[Tool] = &[
             arg("bot", "boolean", "its bot plays until won or lost"),
             arg("ticks", "integer", "bot run cap (3600)"),
             arg("seeds", "integer", "bot runs on seeds 1..N"),
+            arg("choose", "integer", "take this row of its menu"),
         ],
         run: crate::play_tools::t_play,
     },
@@ -923,6 +986,11 @@ pub fn find(name: &str) -> Option<&'static Tool> {
 }
 
 pub fn call(session: &mut Session, name: &str, args: &Args) -> Result<Output> {
+    crate::warnings::listen();
+    crate::warnings::attach(run(session, name, args))
+}
+
+fn run(session: &mut Session, name: &str, args: &Args) -> Result<Output> {
     let original = find(name).ok_or_else(|| {
         let fix = pav_core::issue::suggestion(name, TOOLS.iter().map(|t| t.name)).unwrap_or_else(|| "try `help`".into());
         anyhow!("unknown tool \"{name}\" — {fix}")
@@ -1143,6 +1211,8 @@ fn t_load(s: &mut Session, a: &Args) -> Result<Output> {
     }
     s.reset_view(view);
     s.reset_camera(camera);
+    // The last scene's particles must not drift into this one's captures.
+    s.clear_view_effects();
     t_status(s, a)
 }
 
@@ -1244,6 +1314,23 @@ fn t_set(s: &mut Session, a: &Args) -> Result<Output> {
 
 fn t_camera(s: &mut Session, a: &Args) -> Result<Output> {
     let presets = pav_view::CameraParams::PRESETS;
+    let point = |key: &str| -> Result<Option<glam::Vec3>> {
+        match vec_arg(a, key)? {
+            None => Ok(None),
+            Some(v) if v.len() == 3 => Ok(Some(glam::Vec3::new(v[0], v[1], v[2]))),
+            Some(_) => bail!("{key} is a point [x, y, z]"),
+        }
+    };
+    if let Some(eye) = point("eye")? {
+        let at = point("at")?.unwrap_or(s.sim.state.focus);
+        let c =
+            pav_core::games::screen::Camera { fov: get_f32(a, "fov", 60.0)?, ..pav_core::games::screen::Camera::new(eye, at) };
+        s.free_camera = Some(c);
+        s.sync_camera();
+        return Ok(Output::Json(json!({ "eye": eye.to_array(), "at": at.to_array(), "fov": c.fov })));
+    }
+    s.free_camera = None;
+    s.sync_camera();
     match get_str(a, "preset") {
         None => Ok(Output::Json(json!(presets.iter().map(|p| p.0).collect::<Vec<_>>()))),
         Some(name) => {
@@ -1303,17 +1390,56 @@ fn t_capture(s: &mut Session, a: &Args) -> Result<Output> {
 }
 
 fn t_bench(s: &mut Session, a: &Args) -> Result<Output> {
-    let n = get_u64(a, "ticks", 600)?.max(1);
+    let frames = get_u64(a, "frames", 0)?;
+    let n = if frames > 0 { frames } else { get_u64(a, "ticks", 600)?.max(1) };
+    let profile = get_bool(a, "profile", false)?;
+    let mut bot = get_bool(a, "bot", false)?.then(crate::game_tools::BotPlayer::default);
+    let (w, h) = (get_u64(a, "width", 1280)?.clamp(16, 7680) as u32, get_u64(a, "height", 720)?.clamp(16, 4320) as u32);
+    if frames > 0 {
+        // The first frames compile pipelines and fill caches: not counted.
+        s.draw_frames(5, w, h, bot.as_mut())?;
+    }
+    if profile || frames > 0 {
+        pav_core::prof::start();
+    }
     let t = Instant::now();
-    s.step(n);
+    let mut drawn = None;
+    if frames > 0 {
+        drawn = Some(s.draw_frames(frames, w, h, bot.as_mut())?);
+    } else if let Some(bot) = &mut bot {
+        for _ in 0..n {
+            bot.step(s);
+        }
+        s.keep_events();
+        s.sync_camera();
+    } else {
+        s.step(n);
+    }
     let secs = t.elapsed().as_secs_f64();
-    Ok(Output::Json(json!({
+    let mut out = json!({
         "ticks": n,
         "seconds": (secs * 1000.0).round() / 1000.0,
         "ticks_per_second": (n as f64 / secs).round(),
         "realtime_factor": ((n as f64 / s.sim.config.tick_rate.hz() as f64) / secs * 10.0).round() / 10.0,
         "entities": s.sim.state.entities.len(),
-    })))
+    });
+    if profile || frames > 0 {
+        // ("a.b" is part of phase a, or of drawing: `draw.*`.)
+        let rows = pav_core::prof::stop();
+        let per = |x: f64| (x / n as f64 * 1000.0).round() / 1000.0;
+        let ms = |want: &str| rows.iter().filter(|r| r.0.starts_with(want)).map(|r| r.1).sum::<f64>();
+        out["ms_per_tick"] = json!(per(secs * 1000.0 - ms("draw.")));
+        if let Some(d) = drawn {
+            out["frame"] = json!({
+                "ms": per(ms("draw.")), "cpu_ms": per(ms("draw.") - ms("draw.gpu")), "size": [w, h],
+                "meshes": d.mesh_instances, "sdf": d.sdf_instances, "draw_calls": d.draw_calls, "triangles": d.triangles,
+                "lights": d.lights,
+            });
+        }
+        let rows = rows.iter().map(|(name, ms, calls)| (name.to_string(), json!([per(*ms), per(*calls as f64)])));
+        out["phases"] = rows.collect::<serde_json::Map<_, _>>().into();
+    }
+    Ok(Output::Json(out))
 }
 
 fn t_gpu(s: &mut Session, _: &Args) -> Result<Output> {
@@ -1398,17 +1524,35 @@ fn t_input(s: &mut Session, a: &Args) -> Result<Output> {
     let press = buttons_arg(a, "press")?;
     let aim = vec_arg(a, "aim")?.filter(|v| v.len() == 3).map(|v| glam::Vec3::new(v[0], v[1], v[2]));
     let n = get_u64(a, "ticks", 1)?.max(1);
-    for i in 0..n {
-        let f = pav_core::InputFrame {
-            move_dir: dir.clamp_length_max(1.0),
-            vertical: 0.0,
-            aim,
-            held: held | if i == 0 { press } else { 0 },
-            pressed: if i == 0 { press } else { 0 },
-            cmd: None,
-        };
+    let list = |key: &str, len: usize| -> Result<Vec<f32>> {
+        let v = vec_arg(a, key)?.unwrap_or_else(|| vec![0.0; len]);
+        if v.len() != len {
+            bail!("{key} takes {len} numbers");
+        }
+        Ok(v)
+    };
+    let (look, sticks, triggers) = (list("look", 2)?, list("sticks", 4)?, list("triggers", 2)?);
+    let raw = pav_core::input::Raw {
+        left: if a.contains_key("sticks") { glam::Vec2::new(sticks[0], sticks[1]) } else { glam::Vec2::new(dir.x, -dir.y) },
+        right: glam::Vec2::new(sticks[2], sticks[3]),
+        triggers: glam::Vec2::new(triggers[0], triggers[1]),
+        look: glam::Vec2::new(look[0], look[1]),
+        menu: get_bool(a, "menu", false)?,
+        ..Default::default()
+    };
+    let mut f = pav_core::InputFrame {
+        move_dir: dir.clamp_length_max(1.0),
+        aim,
+        held: held | press,
+        pressed: press,
+        raw,
+        ..Default::default()
+    };
+    for _ in 0..n {
         s.sim.step(&f);
         s.sync_camera();
+        f.held = held;
+        f.spend();
     }
     s.keep_events();
     Ok(Output::Json(player_json(s)))
@@ -1741,45 +1885,96 @@ fn t_filmstrip(s: &mut Session, a: &Args) -> Result<Output> {
     Ok(Output::Image { png, path: Some(path), meta })
 }
 
+/// The engine's sounds, with those of the game being played.
+fn sound_bank(s: &Session) -> std::sync::Arc<pav_audio::Bank> {
+    let own = s.sim.state.play.as_ref().and_then(|p| pav_core::games::find(p.key())).map_or("", |g| g.sounds);
+    std::sync::Arc::new(pav_audio::Bank::load(own))
+}
+
 fn t_audio_capture(s: &mut Session, a: &Args) -> Result<Output> {
-    let n = get_u64(a, "ticks", 180)?.max(1);
-    let mv = vec_arg(a, "move")?.unwrap_or_default();
-    let dir = glam::Vec2::new(mv.first().copied().unwrap_or(0.0), mv.get(1).copied().unwrap_or(0.0));
-    let held = buttons_arg(a, "hold")?;
-    let press = buttons_arg(a, "press")?;
-    let aim = vec_arg(a, "aim")?.filter(|v| v.len() == 3).map(|v| glam::Vec3::new(v[0], v[1], v[2]));
-    s.keep_events();
-    let dt = s.sim.dt();
-    let mut events = Vec::new();
-    for i in 0..n {
-        let f = pav_core::InputFrame {
-            move_dir: dir.clamp_length_max(1.0),
-            aim,
-            held: held | if i == 0 { press } else { 0 },
-            pressed: if i == 0 { press } else { 0 },
-            ..Default::default()
-        };
-        s.sim.step(&f);
-        s.sync_camera();
-        for e in s.sim.drain_events() {
-            events.push((i as f32 * dt, e));
-        }
+    let bank = sound_bank(s);
+    let (sound, music) = (get_str(a, "sound"), get_str(a, "music"));
+    if sound == Some("list") || music == Some("list") {
+        let sounds: Vec<&String> = bank.sounds.keys().collect();
+        let music: Vec<&String> = bank.music.keys().collect();
+        return Ok(Output::Json(json!({ "sounds": sounds, "music": music, "problems": bank.problems })));
     }
-    let listener = pav_audio::Listener { pos: s.sim.state.focus, right: glam::Vec3::X };
-    let duration = n as f32 * dt + 1.5;
-    let samples = pav_audio::render_events(&events, duration, 44100.0, &listener);
+    if let Some(name) = sound
+        && bank.sound(name).is_none()
+    {
+        bail!("no sound '{name}': sound=list shows them (sound/sounds.toml)");
+    }
+    if let Some(name) = music
+        && !bank.music.contains_key(name)
+    {
+        let known: Vec<&str> = bank.music.keys().map(|k| k.as_str()).collect();
+        bail!("no music '{name}' (sound/music.toml has {})", known.join(", "));
+    }
+    let mut score = pav_audio::Score { music: music.map(String::from), ..Default::default() };
+    let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut seconds = get_f32(a, "seconds", if music.is_some() { 12.0 } else { 2.0 })?.clamp(0.1, 300.0);
+    let mut listener = pav_audio::Listener::default();
+    if let Some(name) = sound {
+        // Three times, as they come: no two alike.
+        score.sounds = (0..3).map(|k| (k as f32 * seconds / 3.0, name.to_string())).collect();
+    } else if music.is_none() {
+        let n = get_u64(a, "ticks", 180)?.max(1);
+        let mv = vec_arg(a, "move")?.unwrap_or_default();
+        let dir = glam::Vec2::new(mv.first().copied().unwrap_or(0.0), mv.get(1).copied().unwrap_or(0.0));
+        let held = buttons_arg(a, "hold")?;
+        let press = buttons_arg(a, "press")?;
+        let aim = vec_arg(a, "aim")?.filter(|v| v.len() == 3).map(|v| glam::Vec3::new(v[0], v[1], v[2]));
+        s.keep_events();
+        let dt = s.sim.dt();
+        for i in 0..n {
+            let f = pav_core::InputFrame {
+                move_dir: dir.clamp_length_max(1.0),
+                aim,
+                held: held | if i == 0 { press } else { 0 },
+                pressed: if i == 0 { press } else { 0 },
+                ..Default::default()
+            };
+            s.sim.step(&f);
+            s.sync_camera();
+            for e in s.sim.drain_events() {
+                let kind = serde_json::to_value(&e).ok().and_then(|v| v["type"].as_str().map(String::from)).unwrap_or_default();
+                *kinds.entry(kind).or_default() += 1;
+                score.events.push((i as f32 * dt, e));
+            }
+        }
+        let air = s.sim.frame().ambience;
+        score.space = pav_audio::Space { size: air.echo, wet: air.wet, ..Default::default() };
+        score.music = air.music.filter(|m| bank.music.contains_key(m));
+        score.intensity = air.intensity;
+        listener = pav_audio::Listener { pos: s.sim.state.focus, right: glam::Vec3::X };
+        seconds = n as f32 * dt + 1.5;
+    }
+    score.intensity = get_f32(a, "intensity", score.intensity)?;
+    let samples = pav_audio::render(bank, &score, seconds, 44_100.0, &listener);
     let path = PathBuf::from(get_str(a, "out").map(String::from).unwrap_or(format!("out/audio-{}.wav", s.sim.state.tick)));
-    pav_audio::write_wav(&path, &samples, 44100)?;
-    let peak = samples.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-    let kinds: std::collections::BTreeMap<String, usize> = events.iter().fold(Default::default(), |mut m, (_, e)| {
-        let k = serde_json::to_value(e)
-            .ok()
-            .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(String::from))
-            .unwrap_or_default();
-        *m.entry(k).or_default() += 1;
-        m
+    pav_audio::write_wav(&path, &samples, 44_100)?;
+    let h = pav_audio::listen::measure(&samples, 44_100.0);
+    let mut out = json!({
+        "path": path, "seconds": seconds,
+        "heard": {
+            "peak": round3(h.peak), "loudest_db": h.loudest_db.round(), "mean_db": h.mean_db.round(), "centre_hz": h.centre_hz.round(),
+            "below_150_hz": round3(h.low), "above_4_khz": round3(h.high), "until_silent_s": round3(h.length), "stereo": round3(h.width),
+        },
     });
-    Ok(Output::Json(json!({ "path": path, "seconds": duration, "events": kinds, "peak": (peak * 1000.0).round() / 1000.0 })))
+    if let Some(m) = &score.music {
+        out["music"] = json!({ "track": m, "intensity": round3(score.intensity) });
+    }
+    if !kinds.is_empty() {
+        out["events"] = json!(kinds);
+    }
+    if let Some(p) = get_str(a, "picture") {
+        let (w, h) = (900, 420);
+        let rgb = pav_audio::listen::picture(&samples, 44_100.0, w, h);
+        let rgba: Vec<u8> = rgb.chunks(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+        pav_render::capture::save_png(std::path::Path::new(p), w as u32, h as u32, &rgba)?;
+        out["picture"] = json!(p);
+    }
+    Ok(Output::Json(out))
 }
 
 fn t_course(s: &mut Session, _: &Args) -> Result<Output> {

@@ -29,7 +29,7 @@ pub enum MenuAction {
     Rooms,
     RoomCard,
     LoadScene(String),
-    /// Shardfall: erase the save, start over in town.
+    /// Shardfall: a new hero in place of the saved one (the player has agreed).
     NewHero,
     Tuning,
     /// The Look & Filters window.
@@ -114,7 +114,7 @@ pub fn stats_panel(ctx: &egui::Context, i: &OverlayInfo, free: egui::Rect, compa
             ui.label(RichText::new(format!("sim {:.0} tps  {:.3} ms/tick", i.tps, i.tick_ms)).monospace());
             ui.label(RichText::new(format!("tick {}  entities {}", i.tick, i.entities)).monospace());
             if i.rewinding {
-                ui.label(RichText::new("◀◀ REWINDING").color(Color32::from_rgb(120, 200, 255)).strong());
+                ui.label(RichText::new("REWINDING").color(Color32::from_rgb(120, 200, 255)).strong());
             } else if i.paused {
                 ui.label(RichText::new("PAUSED").color(Color32::YELLOW).strong());
             } else if (i.speed - 1.0).abs() > 0.01 {

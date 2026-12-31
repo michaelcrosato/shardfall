@@ -39,6 +39,8 @@ pub struct Drawn {
     pub commands: Vec<GameCmd>,
     /// The plaza station whose button was clicked (`pav_core::plaza`), for the caller to open.
     pub plaza: Option<&'static str>,
+    /// The row of a `games` game's own menu that was clicked, and which way it was turned.
+    pub choice: Option<(u8, i8)>,
 }
 
 /// What is on screen, as text.
@@ -142,7 +144,7 @@ impl Headless {
         // As the window does: the device's prompts, and the UI grown with the screen (a TV's
         // 1080p half as big again as 720p). Pixels in (clicks) and out (the reading) stay pixels.
         crate::controls::set_current(self.device, crate::controls::current().1);
-        let zoom = crate::ten_foot_zoom(height as f32, 1.0, touch);
+        let zoom = crate::ten_foot_zoom([width as f32, height as f32], 1.0, touch);
         ctx.set_zoom_factor(zoom);
         let input = Input { hover: input.hover.map(|p| p / zoom), click: input.click.map(|p| p / zoom) };
         ctx.all_styles_mut(|s| {
@@ -159,6 +161,7 @@ impl Headless {
         let mut textures = egui::TexturesDelta::default();
         let mut commands = Vec::new();
         let mut plaza = None;
+        let mut choice = None;
         let mut output = None;
         let mut layers = Vec::new();
         let hover = if input.hover.is_some() && input.click.is_none() { HOVER_PASSES } else { 0 };
@@ -200,12 +203,25 @@ impl Headless {
                     }
                 }
                 crate::game_lines(&ctx, hud_lines);
+                if let Some(s) = &hud_lines.screen {
+                    let took = crate::screen::draw(&ctx, s, &Projector { vp, size: screen.size() });
+                    if pass == PASSES {
+                        choice = took;
+                    }
+                }
                 if let Some(d) = &hud_lines.drive {
                     crate::drive::gear(&ctx, d, touch);
                 }
                 if let Some(hud) = hud_lines.plaza {
                     let proj = Projector { vp, size: screen.size() };
-                    let view = crate::plaza::View { hud, device: self.device, hero: None, covered: self.language };
+                    let view = crate::plaza::View {
+                        hud,
+                        device: self.device,
+                        hero: None,
+                        best_run: 0,
+                        covered: self.language,
+                        title: false,
+                    };
                     let used = crate::plaza::draw(&ctx, &view, &proj);
                     if pass == PASSES {
                         plaza = used;
@@ -234,7 +250,7 @@ impl Headless {
         let reading = scaled(self.read(&output, screen, layers), zoom);
         let pixels_per_point = output.pixels_per_point;
         let primitives = ctx.tessellate(output.shapes, pixels_per_point);
-        Drawn { paint: Paint { primitives, textures, pixels_per_point }, reading, commands, plaza }
+        Drawn { paint: Paint { primitives, textures, pixels_per_point }, reading, commands, plaza, choice }
     }
 
     /// What `out` shows: the windows' text (`layers`, from `window_layers`), and the rest as HUD.

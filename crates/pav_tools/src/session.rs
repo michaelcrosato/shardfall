@@ -14,9 +14,30 @@ pub struct Gpu {
     studio_mode: pav_core::prop_preview::StudioMode,
     /// Paints the game UI over captures (made on first use).
     overlay: Option<pav_ui::headless::Overlay>,
+    /// What `draw_frames` draws into.
+    bench: Option<pav_render::wgpu::Texture>,
 }
 
 impl Gpu {
+    /// A target for frames that are drawn only to be measured.
+    fn bench_target(&mut self, width: u32, height: u32) -> pav_render::wgpu::TextureView {
+        use pav_render::wgpu;
+        let fresh = self.bench.as_ref().is_none_or(|t| (t.width(), t.height()) != (width, height));
+        if fresh {
+            self.bench = Some(self.headless.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("bench"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: pav_render::capture::CAPTURE_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }));
+        }
+        self.bench.as_ref().unwrap().create_view(&Default::default())
+    }
+
     fn prepare_frame(&mut self, frame: &RenderFrame) {
         let studio_mode = frame.studio_mode();
         if self.studio_mode != studio_mode {
@@ -31,6 +52,8 @@ impl Gpu {
 pub struct Session {
     pub sim: Sim,
     pub camera: CameraRig,
+    /// Where captures are taken from, when not from the game's camera (`camera eye=`).
+    pub free_camera: Option<pav_core::games::screen::Camera>,
     pub view: ViewSettings,
     pub input: InputFrame,
     pub gpu: Option<Gpu>,
@@ -39,8 +62,11 @@ pub struct Session {
     room_cam: Option<(u16, CameraParams)>,
     cue_serial: u64,
     cue_base: Option<CameraParams>,
-    /// Events since the last render (they become particles and shockwaves in captures).
-    pub(crate) events: Vec<pav_core::frame::SimEvent>,
+    /// The last moments' events, each with its tick: they become particles and shockwaves in a
+    /// capture. Older ones would have faded, and are dropped (`take_events`).
+    pub(crate) events: Vec<(u64, pav_core::frame::SimEvent)>,
+    /// The tick `keep_events` last ran at.
+    kept_at: u64,
     /// View settings before the current room's `[view]` table / pad overrides.
     view_base: Option<ViewSettings>,
     view_room: Option<u16>,
@@ -95,6 +121,7 @@ impl Session {
         let mut s = Self {
             sim,
             camera,
+            free_camera: None,
             view: ViewSettings::default(),
             input: InputFrame::default(),
             gpu: None,
@@ -103,6 +130,7 @@ impl Session {
             cue_serial: 0,
             cue_base: None,
             events: Vec::new(),
+            kept_at: 0,
             view_base: None,
             view_room: None,
             view_serial: 0,
@@ -122,6 +150,7 @@ impl Session {
         Self {
             sim,
             camera,
+            free_camera: None,
             view,
             input: InputFrame::default(),
             gpu,
@@ -130,6 +159,7 @@ impl Session {
             cue_serial: 0,
             cue_base: None,
             events: Vec::new(),
+            kept_at: 0,
             view_base: None,
             view_room: None,
             view_serial: 0,
@@ -164,6 +194,7 @@ impl Session {
                 builder: ViewBuilder::new(),
                 studio_mode: pav_core::prop_preview::StudioMode::World,
                 overlay: None,
+                bench: None,
             });
         }
         Ok(self.gpu.as_mut().unwrap())
@@ -172,20 +203,31 @@ impl Session {
     pub fn step(&mut self, ticks: u64) {
         for _ in 0..ticks {
             self.sim.step(&self.input);
-            self.input.pressed = 0;
+            self.input.spend();
         }
         self.keep_events();
         self.sync_camera();
     }
 
-    /// Moves the simulation's new events into the render queue (bounded).
+    /// Moves the simulation's new events into the render queue. (The simulation doesn't stamp
+    /// them: over a long run their ticks are estimated, evenly apart.)
     pub fn keep_events(&mut self) {
         let ev = self.sim.drain_events();
-        self.events.extend(ev);
-        if self.events.len() > 400 {
-            let cut = self.events.len() - 400;
-            self.events.drain(..cut);
-        }
+        let now = self.sim.state.tick;
+        let (from, n) = (self.kept_at.min(now), ev.len() as u64);
+        let stamped = ev.into_iter().enumerate().map(|(i, e)| (from + (i as u64 + 1) * (now - from) / n, e));
+        self.events.extend(stamped);
+        self.events.retain(|(t, _)| t + Self::RECENT >= now);
+        self.kept_at = now;
+    }
+
+    /// Ticks an event's burst still shows for in a still picture (half a second).
+    const RECENT: u64 = 30;
+
+    /// The events a picture taken now shows.
+    fn take_events(&mut self) -> Vec<pav_core::frame::SimEvent> {
+        let now = self.sim.state.tick;
+        std::mem::take(&mut self.events).into_iter().filter(|(t, _)| t + Self::RECENT >= now).map(|(_, e)| e).collect()
     }
 
     /// Drops live particles: a previewed prop's emitters must not drift into the next one.
@@ -210,12 +252,13 @@ impl Session {
     /// Applies a room's camera defaults when the player enters/leaves it, and level camera
     /// cues, the way the game does (without blending). Called after every step.
     pub fn sync_camera(&mut self) {
+        self.camera.own = self.free_camera.or_else(|| self.sim.play().and_then(|g| g.screen(&self.sim).camera));
         use pav_core::params::{ParamValue, apply_map};
         if self.live || self.sim.studio_active() {
             return;
         }
         let w = &self.sim.state.world;
-        let now = w.current_room;
+        let now = w.scenery();
         let rot = |yaw: f64, q: u8| ParamValue::Float((yaw + q as f64 * 90.0 + 540.0).rem_euclid(360.0) - 180.0);
         let c = &self.sim.state.courses;
         if c.cue_serial != self.cue_serial {
@@ -224,7 +267,7 @@ impl Session {
             // sweeps start at their `from` value (captures are single moments).
             match c.cue() {
                 Some(cue) => {
-                    let q = now.and_then(|i| w.rooms.get(i as usize)).map(|r| r.place.quarters).unwrap_or(0);
+                    let q = now.as_ref().map(|r| r.quarters).unwrap_or(0);
                     let base = self.cue_base.get_or_insert_with(|| self.camera.params.clone()).clone();
                     let mut set = cue.set.clone();
                     for sw in &cue.sweep {
@@ -244,15 +287,15 @@ impl Session {
             }
         }
         // Room changes after cues (leaving a room clears its cue first, then restores the camera).
-        if now != self.room_cam.as_ref().map(|r| r.0) {
+        if now.as_ref().map(|r| r.id) != self.room_cam.as_ref().map(|r| r.0) {
             if let Some((_, saved)) = self.room_cam.take() {
                 self.camera.params = saved;
             }
-            if let Some(r) = now.and_then(|i| w.rooms.get(i as usize)).filter(|r| !r.def.camera.is_empty()) {
+            if let Some(r) = now.filter(|r| !r.def.camera.is_empty()) {
                 let saved = self.camera.params.clone();
                 let mut cam = r.def.camera.clone();
                 let yaw = cam.get("yaw").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                cam.insert("yaw".into(), rot(yaw, r.place.quarters));
+                cam.insert("yaw".into(), rot(yaw, r.quarters));
                 apply_map(&mut self.camera.params, &cam);
                 self.room_cam = Some((r.id, saved));
             }
@@ -289,8 +332,8 @@ impl Session {
 
     /// Room `[view]` tables and pad `view.*` overrides, like the game applies them.
     fn sync_view(&mut self) {
-        let w = &self.sim.state.world;
-        let now = w.current_room;
+        let scenery = self.sim.state.world.scenery();
+        let now = scenery.as_ref().map(|r| r.id);
         let serial = self.sim.state.courses.view_serial;
         if now == self.view_room && serial == self.view_serial {
             return;
@@ -300,9 +343,8 @@ impl Session {
         }
         self.view_room = now;
         self.view_serial = serial;
-        let q = now.and_then(|i| w.rooms.get(i as usize)).map(|r| r.place.quarters).unwrap_or(0);
-        let room =
-            now.and_then(|i| w.rooms.get(i as usize)).map(|r| pav_view::build::room_view_map(&r.def.view, q)).unwrap_or_default();
+        let q = scenery.as_ref().map(|r| r.quarters).unwrap_or(0);
+        let room = scenery.map(|r| pav_view::build::room_view_map(&r.def.view, q)).unwrap_or_default();
         let pads = pav_view::build::room_view_map(&self.sim.state.courses.view, q);
         if room.is_empty() && pads.is_empty() {
             return;
@@ -331,7 +373,7 @@ impl Session {
         let view = self.view_for(&frame);
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
-        let events = std::mem::take(&mut self.events);
+        let events = self.take_events();
         let gpu = self.gpu()?;
         gpu.prepare_frame(&frame);
         if !frame.studio_active() {
@@ -356,7 +398,7 @@ impl Session {
         let view = self.view_for(&frame);
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
-        let events = std::mem::take(&mut self.events);
+        let events = self.take_events();
         let gpu = self.gpu()?;
         gpu.prepare_frame(&frame);
         if !frame.studio_active() {
@@ -380,6 +422,57 @@ impl Session {
             |device, queue, encoder, target| overlay.paint(device, queue, encoder, target, (width, height), paint),
         )?;
         Ok((rgba, drawn))
+    }
+
+    /// Draws `n` frames as the window does, a tick before each, into a texture nobody reads.
+    /// While a profile runs (`pav_core::prof`) its scopes say what each stage cost: `draw.frame`
+    /// (the simulation's frame), `draw.build` (the view), `draw.encode` (the renderer's CPU
+    /// work) and `draw.gpu` (waiting for the GPU to finish).
+    pub(crate) fn draw_frames(
+        &mut self,
+        n: u64,
+        width: u32,
+        height: u32,
+        mut bot: Option<&mut crate::game_tools::BotPlayer>,
+    ) -> Result<pav_render::renderer::RenderStats> {
+        use pav_core::prof;
+        let mut prev = self.sim.frame();
+        self.gpu()?;
+        for _ in 0..n {
+            match bot.as_mut() {
+                Some(bot) => {
+                    bot.step(self);
+                    self.keep_events();
+                    self.sync_camera();
+                }
+                None => self.step(1),
+            }
+            let p = prof::scope("draw.frame");
+            let curr = self.sim.frame();
+            drop(p);
+            self.camera.update(curr.focus, curr.dt);
+            let view = self.view_for(&curr);
+            self.camera.max_reach = view.camera_reach();
+            let camera = self.camera.clone();
+            let events = self.take_events();
+            let gpu = self.gpu.as_mut().unwrap();
+            gpu.prepare_frame(&curr);
+            let p = prof::scope("draw.build");
+            gpu.builder.add_events(&events);
+            let scene = gpu.builder.build(&prev, &curr, 0.5, &camera, width as f32 / height as f32, &view, curr.focus);
+            drop(p);
+            let p = prof::scope("draw.encode");
+            let target = gpu.bench_target(width, height);
+            let mut encoder = gpu.headless.device.create_command_encoder(&Default::default());
+            gpu.renderer.render(&mut encoder, &scene, &target, pav_render::capture::CAPTURE_FORMAT, (width, height));
+            let commands = encoder.finish();
+            drop(p);
+            let _p = prof::scope("draw.gpu");
+            gpu.headless.queue.submit([commands]);
+            let _ = gpu.headless.device.poll(pav_render::wgpu::PollType::wait_indefinitely());
+            prev = curr;
+        }
+        Ok(self.gpu.as_ref().map(|g| g.renderer.stats).unwrap_or_default())
     }
 
     /// The game UI's reading without rendering (no GPU): what is on screen at `width` x
@@ -415,7 +508,7 @@ impl Session {
         let view = self.view_for(&frame);
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
-        let events = std::mem::take(&mut self.events);
+        let events = self.take_events();
         let gpu = self.gpu()?;
         gpu.prepare_frame(&frame);
         if !frame.studio_active() {
@@ -437,5 +530,6 @@ impl Session {
 
 /// A game's UI is on screen: Shardfall's, or a `pav_core::games` game's HUD lines.
 pub fn has_ui(frame: &RenderFrame) -> bool {
-    frame.game.is_some() || !frame.hud.lines.is_empty() || frame.hud.plaza.is_some() || frame.hud.drive.is_some()
+    let hud = &frame.hud;
+    frame.game.is_some() || !hud.lines.is_empty() || hud.screen.is_some() || hud.plaza.is_some() || hud.drive.is_some()
 }

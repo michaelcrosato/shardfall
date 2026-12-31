@@ -18,16 +18,19 @@ pub enum Style {
     Lit = 2,
     /// Pure albedo, ignores all lighting and shadows (UI-like markers, emissive signs).
     Unlit = 3,
+    /// Energy whirling into the middle of the surface's thinnest side: portals.
+    Rift = 4,
 }
 
 impl Style {
-    pub const ALL: [Style; 4] = [Style::Flat, Style::Cel, Style::Lit, Style::Unlit];
+    pub const ALL: [Style; 5] = [Style::Flat, Style::Cel, Style::Lit, Style::Unlit, Style::Rift];
     pub fn name(self) -> &'static str {
         match self {
             Style::Flat => "flat",
             Style::Cel => "cel",
             Style::Lit => "lit",
             Style::Unlit => "unlit",
+            Style::Rift => "rift",
         }
     }
 }
@@ -286,6 +289,9 @@ pub struct PointLight {
     pub radius: f32,
     /// Casts shadows (the brightest few such lights get shadow maps).
     pub shadows: bool,
+    /// Glows in the air (`PostSettings::halos`): a lamp does, a fill light that only helps the
+    /// picture does not.
+    pub halo: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -600,6 +606,16 @@ pub struct Cutaway {
     pub keep_below: f32,
 }
 
+/// A sky behind everything: `Scene::clear_color` at the horizon rising into `top` overhead,
+/// with the sun's glow where its light comes from, and stars.
+#[derive(Clone, Copy, Debug)]
+pub struct Sky {
+    /// Linear RGB.
+    pub top: Vec3,
+    /// How many stars show, 0..1.
+    pub stars: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub camera: CameraData,
@@ -610,6 +626,8 @@ pub struct Scene {
     pub sdfs: Vec<SdfInstance>,
     /// Linear RGB.
     pub clear_color: Vec3,
+    /// None: the clear colour alone.
+    pub sky: Option<Sky>,
     pub style: StyleSettings,
     pub post: PostSettings,
     pub filter: FilterSettings,
@@ -623,6 +641,8 @@ pub struct Scene {
     pub dynamic: Vec<DynamicMesh>,
     /// Particles born this frame.
     pub particles: Vec<ParticleBurst>,
+    /// Another place: the particles still in the air belong to the last one and go.
+    pub new_place: bool,
     pub distortions: Vec<Distortion>,
     pub wind: Wind,
     pub time: f32,
@@ -643,12 +663,14 @@ impl Default for Scene {
             meshes: Vec::new(),
             sdfs: Vec::new(),
             clear_color: srgb(0x8f, 0xb8, 0xd8),
+            sky: None,
             style: StyleSettings::default(),
             post: PostSettings::default(),
             filter: FilterSettings::default(),
             cutaway: Cutaway::default(),
             fog: Fog::default(),
             custom_meshes: Vec::new(),
+            new_place: false,
             texts: Vec::new(),
             dynamic: Vec::new(),
             particles: Vec::new(),

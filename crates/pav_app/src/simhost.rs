@@ -14,6 +14,8 @@ type Job = Box<dyn FnOnce(&mut Sim) + Send>;
 #[cfg(not(target_arch = "wasm32"))]
 enum Cmd {
     Run(Job),
+    /// Ticks of someone else's (`SimHost::drive`), who shows them.
+    Drive(Job),
     Quit,
 }
 
@@ -98,7 +100,7 @@ pub struct SimHost {
 /// In the browser the simulation lives on the main thread and `pump` advances it every frame.
 #[cfg(target_arch = "wasm32")]
 pub struct SimHost {
-    sim: std::cell::RefCell<Sim>,
+    sim: std::rc::Rc<std::cell::RefCell<Sim>>,
     clock: std::cell::RefCell<Clock>,
     pub shared: Arc<Shared>,
 }
@@ -156,6 +158,21 @@ impl SimHost {
         rrx.recv_timeout(Duration::from_secs(5)).ok()
     }
 
+    /// Runs `f`'s own ticks in place of the clock's (a shared world keeps its host's time): `f`
+    /// calls `show` after each tick to be shown, the last two at most, and says how far (0..1)
+    /// the picture is from the one before to the last. Its answer, unless the simulation is gone.
+    pub fn drive<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Sim, &mut dyn FnMut(&mut Sim)) -> (R, f32) + Send + 'static,
+    ) -> Option<R> {
+        let (rtx, rrx) = std::sync::mpsc::channel();
+        let sh = self.shared.clone();
+        let _ = self.tx.send(Cmd::Drive(Box::new(move |sim| {
+            let _ = rtx.send(drive(sim, &sh, f));
+        })));
+        rrx.recv_timeout(Duration::from_secs(5)).ok()
+    }
+
     /// Advances the simulation (the thread does this by itself natively).
     pub fn pump(&self) {}
 }
@@ -164,7 +181,9 @@ impl SimHost {
 impl SimHost {
     pub fn start(mut sim: Sim) -> Self {
         let shared = shared_for(&mut sim);
-        Self { sim: std::cell::RefCell::new(sim), clock: std::cell::RefCell::new(Clock::new()), shared }
+        let sim = std::rc::Rc::new(std::cell::RefCell::new(sim));
+        crate::save::save_as_hidden(sim.clone());
+        Self { sim, clock: std::cell::RefCell::new(Clock::new()), shared }
     }
 
     pub fn exec(&self, f: impl FnOnce(&mut Sim) + 'static) {
@@ -180,6 +199,13 @@ impl SimHost {
         let dt = sim.dt();
         publish(&mut sim, &self.shared, dt, Instant::now());
         Some(r)
+    }
+
+    /// Runs `f`'s own ticks in place of the clock's (a shared world keeps its host's time): `f`
+    /// calls `show` after each tick to be shown, the last two at most, and says how far (0..1)
+    /// the picture is from the one before to the last.
+    pub fn drive<R: 'static>(&self, f: impl FnOnce(&mut Sim, &mut dyn FnMut(&mut Sim)) -> (R, f32) + 'static) -> Option<R> {
+        Some(drive(&mut self.sim.borrow_mut(), &self.shared, f))
     }
 
     /// Runs the ticks that are due (called once per frame).
@@ -213,7 +239,25 @@ impl Drop for SimHost {
     }
 }
 
+fn drive<R>(sim: &mut Sim, sh: &Shared, f: impl FnOnce(&mut Sim, &mut dyn FnMut(&mut Sim)) -> (R, f32)) -> R {
+    let dt = sim.dt();
+    let (r, into) = f(sim, &mut |sim| publish(sim, sh, dt, Instant::now()));
+    publish_events(sim, sh);
+    let now = Instant::now();
+    sh.frames.lock().unwrap().curr_at = now.checked_sub(Duration::from_secs_f32(dt * into.clamp(0.0, 1.0))).unwrap_or(now);
+    r
+}
+
 fn publish(sim: &mut Sim, sh: &Shared, tick_wall: f32, at: Instant) {
+    publish_events(sim, sh);
+    let frame = Arc::new(sim.frame());
+    let mut f = sh.frames.lock().unwrap();
+    f.prev = std::mem::replace(&mut f.curr, frame);
+    f.curr_at = at;
+    f.tick_wall = tick_wall;
+}
+
+fn publish_events(sim: &mut Sim, sh: &Shared) {
     let events = sim.drain_events();
     if !events.is_empty() {
         let mut q = sh.events.lock().unwrap();
@@ -223,11 +267,6 @@ fn publish(sim: &mut Sim, sh: &Shared, tick_wall: f32, at: Instant) {
             q.drain(..n - 512);
         }
     }
-    let frame = Arc::new(sim.frame());
-    let mut f = sh.frames.lock().unwrap();
-    f.prev = std::mem::replace(&mut f.curr, frame);
-    f.curr_at = at;
-    f.tick_wall = tick_wall;
 }
 
 /// Fixed-rate ticking with time controls (pause, single steps, speed, rewind, scrubbing).
@@ -265,13 +304,14 @@ impl Clock {
         // controls stay untouched, including a paused or rewound game behind the stage.
         let tick_wall = if previewing { sim.dt() } else { sim.dt() / ctl.speed.clamp(0.01, 16.0) };
         let (busy, window_ticks) = (&mut self.busy, &mut self.window_ticks);
-        let mut tick_once = |sim: &mut Sim, at: Instant| {
+        // (`shown`: catching up, only the last two ticks' frames are ever drawn.)
+        let mut tick_once = |sim: &mut Sim, at: Instant, shown: bool| {
             let input = if previewing {
                 InputFrame::default()
             } else {
                 let mut i = sh.input.lock().unwrap();
                 let mut frame = *i;
-                i.pressed = 0;
+                i.spend();
                 frame.cmd = sh.cmds.lock().unwrap().pop_front();
                 frame
             };
@@ -283,16 +323,22 @@ impl Clock {
                 *sh.latency_probe.lock().unwrap() = Some((s, Instant::now(), sim.state.tick));
             }
             *window_ticks += 1;
-            publish(sim, sh, tick_wall, at);
+            if shown {
+                publish(sim, sh, tick_wall, at);
+            } else {
+                publish_events(sim, sh);
+            }
+        };
+        let due = |now: Instant, next: Instant| {
+            if now < next { 0 } else { ((now - next).as_secs_f32() / tick_wall.max(1e-4)) as u32 + 1 }.min(8)
         };
 
         let now = Instant::now();
         if previewing {
-            let mut n = 0;
-            while now >= self.next && n < 8 {
+            let n = due(now, self.next);
+            for k in 0..n {
                 self.next += Duration::from_secs_f32(tick_wall);
-                tick_once(sim, self.next);
-                n += 1;
+                tick_once(sim, self.next, k + 2 >= n);
             }
             if n == 8 && now > self.next {
                 self.next = now;
@@ -323,7 +369,7 @@ impl Clock {
                     sim.commit_rewind();
                     self.rewound = false;
                 }
-                tick_once(sim, now);
+                tick_once(sim, now, true);
             }
             self.next = now;
         } else {
@@ -333,11 +379,10 @@ impl Clock {
                 self.rewound = false;
                 self.next = now;
             }
-            let mut n = 0;
-            while now >= self.next && n < 8 {
+            let n = due(now, self.next);
+            for k in 0..n {
                 self.next += Duration::from_secs_f32(tick_wall);
-                tick_once(sim, self.next);
-                n += 1;
+                tick_once(sim, self.next, k + 2 >= n);
             }
             if n == 8 && now > self.next {
                 self.next = now; // too far behind: drop time instead of spiralling
@@ -376,6 +421,7 @@ fn run(mut sim: Sim, rx: std::sync::mpsc::Receiver<Cmd>, sh: Arc<Shared>) {
                     let dt = sim.dt();
                     publish(&mut sim, &sh, dt, Instant::now());
                 }
+                Ok(Cmd::Drive(job)) => job(&mut sim),
                 Ok(Cmd::Quit) => return,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
@@ -388,6 +434,7 @@ fn run(mut sim: Sim, rx: std::sync::mpsc::Receiver<Cmd>, sh: Arc<Shared>) {
                 let dt = sim.dt();
                 publish(&mut sim, &sh, dt, Instant::now());
             }
+            Ok(Cmd::Drive(job)) => job(&mut sim),
             Ok(Cmd::Quit) => return,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,

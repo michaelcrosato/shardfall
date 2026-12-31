@@ -1,0 +1,26 @@
+{"format":2,"name":"console","unit":"cm","mat":"wood",
+"description":"A sloped control desk: three sliders, two dials and a glowing gauge ($light).",
+"tags":["console","controls","panel","sliders","machine","tuning"],
+"category":"furniture",
+"materials":{
+"brass":{"base":"MAT/gold_trim"},
+"glow":{"color":"$light","look":"unlit","emissive":0.5},
+"knob":{"color":"#e8704a"},
+"plate":{"base":"MAT/wrought_iron"},
+"wood":{"base":"MAT/oak_planks"}},
+"parts":{
+"body":{"type":"box","size":[120,72,52],"pos":[0,36,0]},
+"desk":{"pos":[0,82,0],"pitch":24,"parts":{
+  "dial":{"type":"cylinder","radius":10,"height":7,"segments":16,"pos":[10,6,10],"mat":"brass"},
+  "dial_b":{"type":"cylinder","radius":10,"height":7,"segments":16,"pos":[10,6,-15],"mat":"brass"},
+  "gauge":{"type":"cylinder","radius":15,"height":7,"segments":24,"pos":[42,4.4,-3],"mat":"glow","light":{"color":"$light","radius":260,"intensity":0.7}},
+  "gauge_rim":{"type":"cylinder","radius":18,"height":6,"segments":24,"pos":[42,4,-3],"mat":"brass"},
+  "hand":{"type":"box","size":[2.4,1.5,13],"pos":[45,8.6,-8],"yaw":-32,"mat":"plate"},
+  "knob_a":{"type":"rounded_box","size":[11,8,7],"radius":1,"pos":[-59,7,10],"mat":"knob"},
+  "knob_b":{"type":"rounded_box","size":[11,8,7],"radius":1,"pos":[-42,7,-8],"mat":"knob"},
+  "knob_c":{"type":"rounded_box","size":[11,8,7],"radius":1,"pos":[-25,7,3],"mat":"knob"},
+  "needle":{"type":"box","size":[2,1.5,9],"pos":[13,10,7],"yaw":-40,"mat":"plate"},
+  "needle_b":{"type":"box","size":[2,1.5,9],"pos":[7,10,-18],"yaw":35,"mat":"plate"},
+  "plate":{"type":"rounded_box","size":[126,7,62],"radius":2,"mat":"plate"},
+  "slot":{"type":"box","size":[3,1,42],"pos":[-42,4,2],"mat":"glow","array":{"count":3,"step":[17,0,0]}}}},
+"skirt":{"type":"box","size":[126,8,58],"pos":[0,4,0]}}}

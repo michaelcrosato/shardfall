@@ -30,15 +30,33 @@ review_page.py` with a `flags` manifest): looks, feels, reads, works or broken (
 **Cost** is counted end to end from the agent's transcript (model calls, tokens read, weighted
 cost at cache reads 0.1, cache writes 1.25, visible output 5; hidden reasoning is not recorded).
 
-## Tally (1 game)
+## Tally: 28 builds (my-game-matrix, 2026-11 to 12)
+Twenty-eight games agents built on this engine for 52in1, each with its evaluation. What they asked
+for or worked around, most first, and where it stands (2026-12-31):
+
+| Asked for | Status |
+|---|---|
+| A game must own its screen, menus, camera, input and pause without threading them through `App::frame` | **done**: `Game::screen`, `InputFrame::raw` |
+| Audio: music, a sequencer, separate volumes, a reverb, sounds of the game's own | **done**: `sound/*.toml`, `Game::SOUNDS`, `[sound]` in rooms |
+| Saves, start again, next level | **done**: `keep`/`restore`, `sim.play_scene` |
+| Rounds on 52in1 for a game on the hook | **done** side by side and against ghosts (`Game::score`); a shared world is Shardfall's own |
+| Failures only logged (a missing prop shows as magenta) | **done**: `warnings` in every tool's answer |
+| Pathfinding closes 1 m doors, floors only at height 0, a silent None | **done**: `nav.rs` |
+| A bot that remembers; `play ticks=` stepping first; level files read only from the root | **done** |
+| Free captures (`camera eye= at=`) | **done** |
+| Several sets in one scene, each with its own fog, culling and view | waiting: `play_scene` between them for now |
+| Split screen and a shared world on the hook | waiting |
+| Vehicles on uneven ground; seated riders drawn | waiting |
+
+## Tally of the first test game
 | Asked for | Games | Impact | Status |
 |---|---|---|---|
 | A supported second-game path: a `Game` hook for step, frame, view and HUD instead of editing `sim.rs`, `frame.rs`, `build.rs` and `app.rs` | 1 | high | **done** (2026-10-16): `pav_core::games` (step, HUD text, status, bot), the starter game, `docs/MAKE_A_GAME.md`; drawing and HUD widgets still mean view or app code |
 | Entities, shots, health and AI that don't require rapier (`health.rs`, `projectile.rs`) | 1 | high | waiting |
 | A single-file web build (gzip + inline) | 1 | high | **done**: `scripts/build-web.sh --single-file` |
 | Primitive-part models drawn per frame from game state (props can't be) | 1 | medium | **done**: `pav_view::assets::emit_asset` (plan row 4.1) |
-| Stock HUD widgets (bars, radar, off-screen markers, boss bar, banner) | 1 | medium | waiting |
-| Data-driven sound bank (`pav_audio::sounds_for` is a closed match) | 1 | medium | waiting |
+| Stock HUD widgets (bars, radar, off-screen markers, boss bar, banner) | 1 | medium | **done** (2026-12-31): `games/screen.rs` (no radar) |
+| Data-driven sound bank (`pav_audio::sounds_for` is a closed match) | 1 | medium | **done** (2026-12-31): `sound/*.toml`, `SimEvent::sound` |
 | Per-scene default camera on `load` | 1 | medium | waiting |
 | HUD visible to headless capture | 1 | medium | **done** (2026-10-19): captures draw the game UI (a hook game's HUD lines too); `ui` reads it as text |
 | Open top-down map data (roads, water, spawns) | 1 | low | waiting |

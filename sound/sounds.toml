@@ -1,0 +1,577 @@
+# Every sound of the engine and of Shardfall, by name (pav_audio::synth makes them, once each).
+# Try one with `pav audio_capture sound=NAME picture=out/x.png`: a WAV, its loudness, and a
+# picture of what is in it. The program reads this file when it runs from the repository.
+#
+# A sound:
+#   volume   vary = semitones each playing differs by (0.6)   takes = different noises (3)
+#   wet = share sent through the reverb (0.15)   most = at once (6)
+#   layer = [ {..}, {..} ]   played together:
+#     wave      sine triangle saw square noise fm pluck
+#     freq      Hz, or [from, to]; left out in an instrument: the note's own pitch, times `ratio`
+#     glide     seconds from the first to the second freq (0: the whole sound)
+#     duty      square: share of the cycle that is high
+#     fm        [ratio, depth, decay]: a second sine bends the first (bells, glass, metal)
+#     damp      pluck: 0 rings .. 1 thud
+#     voices detune   copies side by side, cents apart      vibrato = [times a second, cents]
+#     delay attack decay sustain hold release      seconds, sustain 0..1
+#     volume    filter = low band high    cutoff = Hz or [from, to]    ring = 0..1    pan = -1..1
+# A name with a dot falls back to the one before the dot: `step.wood` plays `step`.
+
+# --- moving
+[sound.step]
+vary = 1.5
+takes = 4
+wet = 0.1
+layer = [
+  { wave = "noise", decay = 0.05, volume = 0.10, cutoff = [1500, 400] },
+  { wave = "sine", freq = [120, 70], decay = 0.05, volume = 0.05 },
+]
+[sound.jump]
+layer = [
+  { wave = "sine", freq = [240, 480], glide = 0.12, decay = 0.17, volume = 0.16 },
+  { wave = "noise", filter = "band", cutoff = [700, 2400], decay = 0.1, volume = 0.10 },
+]
+[sound.land]
+layer = [
+  { wave = "noise", decay = 0.12, volume = 0.32, cutoff = [1000, 180] },
+  { wave = "sine", freq = [115, 45], glide = 0.1, decay = 0.17, volume = 0.45 },
+]
+[sound.roll]
+layer = [
+  { wave = "noise", filter = "band", attack = 0.05, decay = 0.26, volume = 0.30, cutoff = [500, 1900], ring = 0.2 },
+  { wave = "noise", delay = 0.08, decay = 0.07, volume = 0.10, cutoff = [900, 300] },
+]
+[sound.throw]
+layer = [{ wave = "noise", filter = "band", attack = 0.04, decay = 0.2, volume = 0.26, cutoff = [700, 2600], ring = 0.25 }]
+[sound.grab]
+layer = [{ wave = "noise", decay = 0.06, volume = 0.16, cutoff = [1500, 500] }]
+[sound.splash]
+wet = 0.3
+layer = [
+  { wave = "noise", attack = 0.012, decay = 0.4, volume = 0.26, cutoff = [2800, 350] },
+  { wave = "sine", freq = [300, 900], delay = 0.09, glide = 0.07, decay = 0.09, volume = 0.05 },
+  { wave = "sine", freq = [420, 1200], delay = 0.19, glide = 0.06, decay = 0.07, volume = 0.04 },
+]
+[sound.bounce]
+layer = [{ wave = "sine", freq = [170, 720], glide = 0.2, decay = 0.26, volume = 0.18 }]
+[sound.respawn]
+vary = 0
+wet = 0.5
+layer = [
+  { wave = "fm", freq = 523, fm = [2, 1.0, 0.4], attack = 0.02, decay = 0.9, volume = 0.10 },
+  { wave = "fm", freq = 784, fm = [2, 1.0, 0.4], delay = 0.09, decay = 1.0, volume = 0.10 },
+  { wave = "sine", freq = [220, 880], glide = 0.3, attack = 0.08, decay = 0.35, volume = 0.07 },
+]
+
+# --- the world
+[sound.explosion]
+volume = 0.75
+wet = 0.35
+takes = 3
+layer = [
+  { wave = "noise", attack = 0.003, decay = 0.9, volume = 0.75, cutoff = [3200, 90] },
+  { wave = "sine", freq = [92, 27], glide = 0.5, decay = 0.9, volume = 0.85 },
+  { wave = "noise", decay = 0.03, volume = 0.4, cutoff = 9000 },
+  { wave = "noise", filter = "band", delay = 0.12, attack = 0.1, decay = 0.8, volume = 0.14, cutoff = [1800, 500], ring = 0.3 },
+]
+[sound.impact]
+layer = [{ wave = "noise", decay = 0.05, volume = 0.10, cutoff = [900, 250] }]
+[sound.hit]
+layer = [
+  { wave = "noise", decay = 0.09, volume = 0.36, cutoff = [2400, 260] },
+  { wave = "sine", freq = [210, 70], glide = 0.1, decay = 0.17, volume = 0.40 },
+]
+[sound.damage]
+takes = 4
+layer = [{ wave = "noise", filter = "band", decay = 0.04, volume = 0.16, cutoff = [2600, 1200] }]
+[sound.crack]
+layer = [
+  { wave = "noise", decay = 0.03, volume = 0.18, cutoff = [5000, 1800] },
+  { wave = "noise", delay = 0.035, decay = 0.05, volume = 0.10, cutoff = [2400, 700] },
+]
+[sound.break]
+takes = 4
+layer = [
+  { wave = "noise", decay = 0.16, volume = 0.34, cutoff = [4800, 700] },
+  { wave = "sine", freq = [165, 65], glide = 0.14, decay = 0.2, volume = 0.28 },
+  { wave = "noise", filter = "band", delay = 0.06, decay = 0.07, volume = 0.16, cutoff = 1900, ring = 0.4 },
+  { wave = "noise", filter = "band", delay = 0.13, decay = 0.09, volume = 0.11, cutoff = 1300, ring = 0.4 },
+]
+[sound.destroyed]
+wet = 0.3
+layer = [
+  { wave = "noise", decay = 0.45, volume = 0.42, cutoff = [3800, 160] },
+  { wave = "sine", freq = [135, 38], glide = 0.32, decay = 0.45, volume = 0.45 },
+]
+[sound.shot]
+layer = [
+  { wave = "sine", freq = [1300, 380], glide = 0.06, decay = 0.08, volume = 0.10 },
+  { wave = "noise", filter = "band", decay = 0.05, volume = 0.08, cutoff = [3000, 1200] },
+]
+[sound.spotted]
+vary = 0.2
+layer = [
+  { wave = "triangle", freq = 740, decay = 0.13, volume = 0.16 },
+  { wave = "triangle", freq = 988, delay = 0.11, decay = 0.24, volume = 0.18 },
+]
+[sound.pad]
+vary = 0
+layer = [{ wave = "sine", freq = [600, 1150], glide = 0.08, decay = 0.14, volume = 0.11 }]
+[sound.room]
+vary = 0
+wet = 0.4
+layer = [
+  { wave = "fm", freq = 659.3, fm = [2, 0.8, 0.2], decay = 0.5, volume = 0.10 },
+  { wave = "fm", freq = 987.8, fm = [2, 0.8, 0.2], delay = 0.09, decay = 0.7, volume = 0.10 },
+]
+[sound.checkpoint]
+vary = 0
+wet = 0.4
+layer = [
+  { wave = "fm", freq = 1174.7, fm = [2, 0.7, 0.2], decay = 0.35, volume = 0.10 },
+  { wave = "fm", freq = 1568, fm = [2, 0.7, 0.2], delay = 0.07, decay = 0.6, volume = 0.10 },
+]
+[sound.gate.ok]
+vary = 0
+layer = [{ wave = "fm", freq = 1046.5, fm = [2, 0.6, 0.15], decay = 0.25, volume = 0.13 }]
+[sound.gate.miss]
+vary = 0
+layer = [{ wave = "square", freq = [300, 150], duty = 0.3, decay = 0.25, volume = 0.09, cutoff = 1800 }]
+[sound.course.start]
+vary = 0
+layer = [{ wave = "square", freq = 880, decay = 0.14, volume = 0.08, cutoff = 2600 }]
+[sound.course.finish]
+vary = 0
+wet = 0.3
+layer = [
+  { wave = "triangle", freq = 523.3, decay = 0.25, volume = 0.15 },
+  { wave = "triangle", freq = 659.3, delay = 0.1, decay = 0.25, volume = 0.15 },
+  { wave = "triangle", freq = 784, delay = 0.2, decay = 0.5, volume = 0.16 },
+]
+[sound.course.best]
+vary = 0
+wet = 0.4
+layer = [
+  { wave = "triangle", freq = 523.3, decay = 0.25, volume = 0.15 },
+  { wave = "triangle", freq = 659.3, delay = 0.1, decay = 0.25, volume = 0.15 },
+  { wave = "triangle", freq = 784, delay = 0.2, decay = 0.4, volume = 0.15 },
+  { wave = "fm", freq = 1046.5, fm = [2, 1, 0.4], delay = 0.32, decay = 1.0, volume = 0.14 },
+]
+
+# --- Shardfall: blades and blows
+[sound.swing]
+takes = 5
+vary = 1.2
+wet = 0.08
+layer = [
+  { wave = "noise", filter = "band", attack = 0.045, decay = 0.13, volume = 0.42, cutoff = [900, 3000], ring = 0.35 },
+  { wave = "noise", filter = "high", attack = 0.05, decay = 0.07, volume = 0.05, cutoff = 5200 },
+]
+[sound.swing.heavy]
+takes = 4
+vary = 1.0
+layer = [
+  { wave = "noise", filter = "band", attack = 0.08, decay = 0.22, volume = 0.60, cutoff = [420, 1700], ring = 0.35 },
+  { wave = "sine", freq = [70, 110], attack = 0.06, decay = 0.2, volume = 0.12 },
+]
+[sound.strike]
+takes = 5
+vary = 1.2
+layer = [
+  { wave = "noise", decay = 0.075, volume = 0.42, cutoff = [3000, 320] },
+  { wave = "sine", freq = [175, 62], glide = 0.08, decay = 0.14, volume = 0.50 },
+  { wave = "fm", freq = 1450, fm = [3.7, 1.6, 0.04], decay = 0.09, volume = 0.07 },
+]
+[sound.strike.fire]
+takes = 4
+layer = [
+  { wave = "noise", decay = 0.2, volume = 0.40, cutoff = [2600, 240] },
+  { wave = "sine", freq = [150, 55], glide = 0.1, decay = 0.17, volume = 0.45 },
+  { wave = "noise", filter = "band", delay = 0.04, decay = 0.16, volume = 0.16, cutoff = [1700, 700], ring = 0.4 },
+]
+[sound.strike.cold]
+takes = 4
+wet = 0.3
+layer = [
+  { wave = "noise", decay = 0.07, volume = 0.26, cutoff = [5200, 900] },
+  { wave = "fm", freq = 1900, fm = [2.76, 2.2, 0.07], decay = 0.24, volume = 0.13 },
+  { wave = "fm", freq = 2650, fm = [3.1, 1.6, 0.05], delay = 0.02, decay = 0.17, volume = 0.08 },
+  { wave = "sine", freq = [190, 80], decay = 0.1, volume = 0.30 },
+]
+[sound.strike.lightning]
+takes = 5
+layer = [
+  { wave = "noise", decay = 0.05, volume = 0.40, cutoff = [9000, 2600] },
+  { wave = "saw", freq = [880, 110], glide = 0.05, decay = 0.09, volume = 0.16, cutoff = 6000 },
+  { wave = "noise", filter = "high", delay = 0.05, decay = 0.05, volume = 0.16, cutoff = 4200 },
+  { wave = "noise", filter = "high", delay = 0.1, decay = 0.04, volume = 0.10, cutoff = 5200 },
+]
+[sound.strike.poison]
+takes = 4
+layer = [
+  { wave = "noise", decay = 0.1, volume = 0.26, cutoff = [1500, 300] },
+  { wave = "sine", freq = [260, 520], glide = 0.06, decay = 0.08, volume = 0.18 },
+  { wave = "sine", freq = [340, 700], delay = 0.06, glide = 0.05, decay = 0.07, volume = 0.13 },
+  { wave = "sine", freq = [170, 70], decay = 0.12, volume = 0.30 },
+]
+[sound.crit]
+vary = 0.8
+wet = 0.3
+layer = [
+  { wave = "fm", freq = 1240, fm = [2.4, 2.6, 0.09], decay = 0.38, volume = 0.17 },
+  { wave = "noise", filter = "high", decay = 0.05, volume = 0.14, cutoff = 5000 },
+]
+[sound.block]
+wet = 0.25
+layer = [
+  { wave = "fm", freq = 620, fm = [2.76, 3.0, 0.08], decay = 0.34, volume = 0.20 },
+  { wave = "noise", decay = 0.04, volume = 0.26, cutoff = [5200, 1600] },
+]
+[sound.slain]
+takes = 5
+vary = 2.0
+layer = [
+  { wave = "saw", freq = [190, 62], glide = 0.28, attack = 0.012, decay = 0.36, volume = 0.18, cutoff = [900, 260], ring = 0.4, vibrato = [23, 90] },
+  { wave = "noise", delay = 0.02, decay = 0.24, volume = 0.20, cutoff = [1400, 180] },
+  { wave = "sine", freq = [110, 42], delay = 0.12, decay = 0.2, volume = 0.32 },
+]
+[sound.slam]
+volume = 0.8
+wet = 0.3
+takes = 4
+layer = [
+  { wave = "sine", freq = [112, 34], glide = 0.3, decay = 0.5, volume = 0.70 },
+  { wave = "noise", decay = 0.34, volume = 0.42, cutoff = [1900, 120] },
+  { wave = "noise", filter = "band", delay = 0.07, decay = 0.25, volume = 0.16, cutoff = [1200, 500], ring = 0.3 },
+]
+
+# --- Shardfall: spells (physical, fire, cold, lightning, poison)
+[sound.spell]
+layer = [
+  { wave = "noise", filter = "band", attack = 0.05, decay = 0.2, volume = 0.24, cutoff = [600, 1900], ring = 0.4 },
+  { wave = "triangle", freq = [240, 420], attack = 0.02, decay = 0.2, volume = 0.12 },
+]
+[sound.spell.fire]
+takes = 4
+layer = [
+  { wave = "noise", attack = 0.05, decay = 0.38, volume = 0.38, cutoff = [500, 1900] },
+  { wave = "noise", filter = "band", delay = 0.04, decay = 0.2, volume = 0.16, cutoff = [2600, 900], ring = 0.4 },
+  { wave = "sine", freq = [95, 60], attack = 0.03, decay = 0.25, volume = 0.24 },
+]
+[sound.spell.cold]
+wet = 0.45
+layer = [
+  { wave = "fm", freq = [1300, 1750], fm = [2.76, 1.4, 0.18], attack = 0.02, decay = 0.45, volume = 0.10 },
+  { wave = "fm", freq = 2350, fm = [2.1, 1.1, 0.12], delay = 0.06, decay = 0.4, volume = 0.07 },
+  { wave = "noise", filter = "high", attack = 0.05, decay = 0.25, volume = 0.05, cutoff = 4800 },
+]
+[sound.spell.lightning]
+takes = 4
+layer = [
+  { wave = "saw", freq = [420, 1500], glide = 0.12, decay = 0.17, volume = 0.10, cutoff = 5200, vibrato = [47, 160] },
+  { wave = "noise", filter = "high", decay = 0.16, volume = 0.18, cutoff = [3000, 7000] },
+]
+[sound.spell.poison]
+layer = [
+  { wave = "sine", freq = [180, 420], glide = 0.1, decay = 0.12, volume = 0.18 },
+  { wave = "sine", freq = [230, 560], delay = 0.08, glide = 0.09, decay = 0.1, volume = 0.15 },
+  { wave = "noise", attack = 0.04, decay = 0.25, volume = 0.20, cutoff = [1100, 380] },
+]
+[sound.blast]
+wet = 0.3
+takes = 4
+layer = [
+  { wave = "noise", decay = 0.32, volume = 0.45, cutoff = [2300, 160] },
+  { wave = "sine", freq = [135, 45], glide = 0.24, decay = 0.36, volume = 0.45 },
+]
+[sound.blast.fire]
+volume = 0.85
+wet = 0.3
+takes = 4
+layer = [
+  { wave = "noise", decay = 0.5, volume = 0.52, cutoff = [2700, 130] },
+  { wave = "sine", freq = [120, 38], glide = 0.3, decay = 0.45, volume = 0.52 },
+  { wave = "noise", filter = "band", delay = 0.08, attack = 0.03, decay = 0.4, volume = 0.13, cutoff = [1600, 500], ring = 0.4 },
+]
+[sound.blast.cold]
+wet = 0.5
+takes = 3
+layer = [
+  { wave = "noise", decay = 0.22, volume = 0.32, cutoff = [6000, 900] },
+  { wave = "fm", freq = 1500, fm = [2.76, 3.0, 0.1], decay = 0.5, volume = 0.13 },
+  { wave = "fm", freq = 2100, fm = [3.3, 2.2, 0.08], delay = 0.03, decay = 0.4, volume = 0.09 },
+  { wave = "sine", freq = [150, 60], decay = 0.22, volume = 0.34 },
+]
+[sound.blast.lightning]
+wet = 0.4
+takes = 4
+layer = [
+  { wave = "noise", decay = 0.06, volume = 0.60, cutoff = 9500 },
+  { wave = "noise", delay = 0.03, decay = 0.4, volume = 0.38, cutoff = [4200, 180] },
+  { wave = "saw", freq = [1400, 90], glide = 0.08, decay = 0.12, volume = 0.16, cutoff = 6500 },
+]
+[sound.blast.poison]
+layer = [
+  { wave = "noise", attack = 0.02, decay = 0.35, volume = 0.36, cutoff = [1500, 260] },
+  { wave = "sine", freq = [160, 330], glide = 0.1, decay = 0.13, volume = 0.24 },
+  { wave = "sine", freq = [120, 50], decay = 0.25, volume = 0.34 },
+]
+
+# --- Shardfall: finds and fortunes
+[sound.coin]
+takes = 1
+vary = 0.8
+wet = 0.2
+layer = [
+  { wave = "fm", freq = 2093, fm = [3.4, 0.9, 0.05], decay = 0.13, volume = 0.10 },
+  { wave = "fm", freq = 2794, fm = [3.4, 0.9, 0.06], delay = 0.045, decay = 0.22, volume = 0.10 },
+]
+[sound.loot]
+wet = 0.2
+layer = [{ wave = "sine", freq = [520, 390], decay = 0.08, volume = 0.10 }]
+[sound.loot.magic]
+wet = 0.35
+layer = [{ wave = "fm", freq = 1318, fm = [2, 0.8, 0.12], decay = 0.35, volume = 0.10 }]
+[sound.loot.rare]
+vary = 0
+wet = 0.5
+layer = [
+  { wave = "fm", freq = 1568, fm = [2, 1.0, 0.25], decay = 0.9, volume = 0.12 },
+  { wave = "fm", freq = 2093, fm = [2, 0.9, 0.25], delay = 0.09, decay = 1.1, volume = 0.11 },
+]
+[sound.loot.unique]
+vary = 0
+wet = 0.6
+layer = [
+  { wave = "fm", freq = 784, fm = [2, 1.4, 0.4], decay = 1.3, volume = 0.13 },
+  { wave = "fm", freq = 988, fm = [2, 1.4, 0.4], delay = 0.07, decay = 1.3, volume = 0.12 },
+  { wave = "fm", freq = 1175, fm = [2, 1.4, 0.4], delay = 0.14, decay = 1.4, volume = 0.12 },
+  { wave = "fm", freq = 1568, fm = [2, 1.6, 0.5], delay = 0.21, decay = 1.8, volume = 0.13 },
+  { wave = "saw", voices = 3, detune = 14, freq = 392, attack = 0.15, decay = 0.9, volume = 0.06, cutoff = [900, 2600] },
+]
+[sound.pickup]
+takes = 1
+layer = [
+  { wave = "sine", freq = [620, 1180], glide = 0.06, decay = 0.1, volume = 0.12 },
+  { wave = "noise", decay = 0.03, volume = 0.06, cutoff = 3000 },
+]
+[sound.potion]
+vary = 0.4
+layer = [
+  { wave = "sine", freq = [300, 560], glide = 0.08, decay = 0.1, volume = 0.18 },
+  { wave = "sine", freq = [340, 640], delay = 0.1, glide = 0.08, decay = 0.1, volume = 0.18 },
+  { wave = "sine", freq = [390, 740], delay = 0.2, glide = 0.08, decay = 0.12, volume = 0.18 },
+  { wave = "fm", freq = 1046, fm = [2, 0.6, 0.2], delay = 0.3, decay = 0.5, volume = 0.05 },
+]
+[sound.level_up]
+vary = 0
+takes = 1
+wet = 0.5
+layer = [
+  { wave = "triangle", freq = 523.3, decay = 0.35, volume = 0.18 },
+  { wave = "triangle", freq = 659.3, delay = 0.09, decay = 0.35, volume = 0.18 },
+  { wave = "triangle", freq = 784, delay = 0.18, decay = 0.4, volume = 0.18 },
+  { wave = "fm", freq = 1046.5, fm = [2, 1.2, 0.5], delay = 0.27, decay = 1.4, volume = 0.17 },
+  { wave = "saw", voices = 3, detune = 12, freq = 261.6, attack = 0.2, decay = 1.1, volume = 0.08, cutoff = [700, 2400] },
+  { wave = "saw", voices = 3, detune = 12, freq = 392, attack = 0.2, decay = 1.1, volume = 0.07, cutoff = [700, 2400] },
+]
+[sound.travel]
+vary = 0
+takes = 1
+wet = 0.7
+layer = [
+  { wave = "sine", freq = [160, 820], glide = 0.6, attack = 0.1, decay = 0.8, volume = 0.14 },
+  { wave = "noise", filter = "band", attack = 0.35, decay = 0.6, volume = 0.22, cutoff = [400, 2800], ring = 0.5 },
+  { wave = "fm", freq = 659.3, fm = [2, 1, 0.4], delay = 0.45, decay = 1.3, volume = 0.08 },
+  { wave = "fm", freq = 987.8, fm = [2, 1, 0.4], delay = 0.55, decay = 1.4, volume = 0.08 },
+]
+
+# --- menus
+[sound.tick.move]
+vary = 0
+takes = 1
+wet = 0
+layer = [{ wave = "sine", freq = [900, 820], decay = 0.035, volume = 0.05 }]
+[sound.tick.take]
+vary = 0
+takes = 1
+wet = 0.1
+layer = [
+  { wave = "triangle", freq = 660, decay = 0.05, volume = 0.09 },
+  { wave = "triangle", freq = 990, delay = 0.04, decay = 0.1, volume = 0.09 },
+]
+[sound.tick.back]
+vary = 0
+takes = 1
+wet = 0.1
+layer = [
+  { wave = "triangle", freq = 700, decay = 0.05, volume = 0.08 },
+  { wave = "triangle", freq = 470, delay = 0.04, decay = 0.1, volume = 0.08 },
+]
+
+# --- the air of a place (played by music parts, a little at random)
+[sound.air.drip]
+takes = 1
+layer = [{ wave = "sine", freq = [850, 1750], glide = 0.045, decay = 0.09, volume = 0.10 }]
+[sound.air.wind]
+takes = 1
+layer = [{ wave = "noise", filter = "band", attack = 2.2, decay = 3.5, volume = 0.9, cutoff = [260, 620], ring = 0.55 }]
+[sound.air.rumble]
+takes = 1
+layer = [{ wave = "noise", attack = 1.4, decay = 3.6, volume = 1.6, cutoff = [90, 60] }]
+[sound.air.bird]
+takes = 1
+layer = [
+  { wave = "sine", freq = [2600, 3300], glide = 0.08, attack = 0.02, decay = 0.12, volume = 0.03, vibrato = [22, 60] },
+  { wave = "sine", freq = [3100, 2500], delay = 0.17, glide = 0.1, attack = 0.02, decay = 0.13, volume = 0.03, vibrato = [22, 60] },
+]
+[sound.air.crackle]
+takes = 1
+layer = [
+  { wave = "noise", filter = "band", decay = 0.02, volume = 0.10, cutoff = 2600, ring = 0.4 },
+  { wave = "noise", filter = "band", delay = 0.07, decay = 0.015, volume = 0.07, cutoff = 3400, ring = 0.4 },
+]
+
+# --- instruments (no `freq`: the note's own pitch)
+[sound.inst.harp]
+vary = 0
+takes = 1
+layer = [
+  { wave = "pluck", damp = 0.12, decay = 2.6, volume = 0.42, cutoff = [4200, 1100] },
+  { wave = "sine", decay = 0.7, volume = 0.10 },
+]
+[sound.inst.lute]
+vary = 0
+takes = 1
+layer = [
+  { wave = "pluck", damp = 0.3, decay = 1.3, volume = 0.46, cutoff = [3600, 900] },
+  { wave = "triangle", decay = 0.25, volume = 0.07 },
+]
+[sound.inst.bell]
+vary = 0
+takes = 1
+layer = [
+  { wave = "fm", fm = [3.5, 1.5, 0.5], decay = 2.8, volume = 0.16 },
+  { wave = "sine", ratio = 2.0, decay = 1.3, volume = 0.05 },
+]
+[sound.inst.glass]
+vary = 0
+takes = 1
+layer = [{ wave = "fm", fm = [2.0, 0.7, 0.6], attack = 0.01, decay = 2.0, volume = 0.16 }]
+[sound.inst.pad]
+vary = 0
+takes = 1
+layer = [
+  { wave = "saw", voices = 3, detune = 12, attack = 0.9, decay = 0.6, sustain = 0.8, release = 1.5, volume = 0.13, cutoff = [500, 760] },
+  { wave = "triangle", ratio = 0.5, attack = 0.7, decay = 0.6, sustain = 0.8, release = 1.3, volume = 0.10 },
+]
+[sound.inst.strings]
+vary = 0
+takes = 1
+layer = [{ wave = "saw", voices = 3, detune = 10, vibrato = [5.2, 9], attack = 0.16, decay = 0.4, sustain = 0.8, release = 0.45, volume = 0.28, cutoff = [1700, 2300] }]
+[sound.inst.stab]
+vary = 0
+takes = 1
+layer = [{ wave = "saw", voices = 3, detune = 12, attack = 0.012, decay = 0.3, volume = 0.36, cutoff = [3000, 800] }]
+[sound.inst.choir]
+vary = 0
+takes = 1
+layer = [
+  { wave = "saw", voices = 3, detune = 16, vibrato = [4.6, 13], attack = 0.6, decay = 0.5, sustain = 0.85, release = 1.1, volume = 0.34, filter = "band", cutoff = 840, ring = 0.4 },
+  { wave = "sine", vibrato = [4.6, 10], attack = 0.5, decay = 0.5, sustain = 0.8, release = 0.9, volume = 0.08 },
+]
+[sound.inst.flute]
+vary = 0
+takes = 1
+layer = [
+  { wave = "sine", vibrato = [5.1, 11], attack = 0.07, decay = 0.2, sustain = 0.8, release = 0.16, volume = 0.17 },
+  { wave = "triangle", vibrato = [5.1, 11], attack = 0.06, decay = 0.2, sustain = 0.6, release = 0.14, volume = 0.06 },
+  { wave = "noise", filter = "band", attack = 0.03, decay = 0.09, sustain = 0.15, release = 0.1, volume = 0.05, cutoff = 2400 },
+]
+[sound.inst.bass]
+vary = 0
+takes = 1
+layer = [
+  { wave = "saw", attack = 0.008, decay = 0.4, sustain = 0.45, release = 0.12, volume = 0.36, cutoff = [1700, 480] },
+  { wave = "sine", attack = 0.008, decay = 0.5, sustain = 0.6, release = 0.12, volume = 0.16 },
+]
+[sound.inst.drone]
+vary = 0
+takes = 1
+layer = [
+  { wave = "saw", voices = 3, detune = 7, attack = 1.6, decay = 1.0, sustain = 0.9, release = 2.2, volume = 0.22, cutoff = [280, 520] },
+  { wave = "sine", attack = 1.2, decay = 1.0, sustain = 0.9, release = 2.0, volume = 0.10 },
+]
+[sound.inst.horn]
+vary = 0
+takes = 1
+layer = [{ wave = "saw", voices = 2, detune = 6, attack = 0.07, decay = 0.35, sustain = 0.7, release = 0.3, volume = 0.34, cutoff = [600, 1700] }]
+[sound.inst.pulse]
+vary = 0
+takes = 1
+layer = [{ wave = "square", duty = 0.3, decay = 0.2, volume = 0.22, cutoff = [2600, 700] }]
+
+# --- drums
+[sound.drum.kick]
+vary = 0
+takes = 1
+layer = [
+  { wave = "sine", freq = [150, 48], glide = 0.07, decay = 0.26, volume = 0.62 },
+  { wave = "noise", decay = 0.015, volume = 0.30, cutoff = 4200 },
+]
+[sound.drum.taiko]
+vary = 0
+takes = 1
+layer = [
+  { wave = "sine", freq = [120, 58], glide = 0.12, decay = 0.5, volume = 0.55 },
+  { wave = "triangle", freq = [240, 130], glide = 0.08, decay = 0.2, volume = 0.16 },
+  { wave = "noise", decay = 0.08, volume = 0.45, cutoff = [1600, 260] },
+]
+[sound.drum.tom]
+vary = 0
+takes = 1
+layer = [
+  { wave = "sine", freq = [185, 95], glide = 0.1, decay = 0.34, volume = 0.55 },
+  { wave = "noise", decay = 0.03, volume = 0.12, cutoff = 1800 },
+]
+[sound.drum.frame]
+vary = 0
+takes = 1
+layer = [
+  { wave = "sine", freq = [160, 112], glide = 0.05, decay = 0.22, volume = 0.40 },
+  { wave = "noise", decay = 0.04, volume = 0.14, cutoff = [1500, 400] },
+]
+[sound.drum.snare]
+vary = 0
+takes = 1
+layer = [
+  { wave = "noise", filter = "band", decay = 0.17, volume = 0.70, cutoff = 1900 },
+  { wave = "triangle", freq = [230, 160], decay = 0.09, volume = 0.26 },
+]
+[sound.drum.rim]
+vary = 0
+takes = 1
+layer = [{ wave = "noise", filter = "band", decay = 0.03, volume = 0.6, cutoff = 1500, ring = 0.6 }]
+[sound.drum.hat]
+vary = 0
+takes = 1
+layer = [{ wave = "noise", filter = "high", decay = 0.045, volume = 0.24, cutoff = 6200 }]
+[sound.drum.shaker]
+vary = 0
+takes = 1
+layer = [{ wave = "noise", filter = "high", attack = 0.018, decay = 0.06, volume = 0.18, cutoff = 4600 }]
+[sound.drum.anvil]
+vary = 0
+takes = 1
+layer = [
+  { wave = "fm", freq = 1180, fm = [2.76, 2.4, 0.12], decay = 0.7, volume = 0.13 },
+  { wave = "noise", filter = "high", decay = 0.02, volume = 0.12, cutoff = 4000 },
+]
+[sound.drum.crash]
+vary = 0
+takes = 1
+layer = [{ wave = "noise", filter = "high", decay = 1.5, volume = 0.22, cutoff = [3600, 5200] }]
+[sound.drum.tick]
+vary = 0
+takes = 1
+layer = [{ wave = "sine", freq = [2300, 1900], decay = 0.02, volume = 0.13 }]

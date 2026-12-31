@@ -38,7 +38,7 @@ pub const LOOT_REACH: f32 = 1.4;
 /// Clicking an item label picks it up from this far.
 pub const CLICK_REACH: f32 = 5.0;
 
-fn pop(sim: &mut Sim, at: Vec3) -> (Vec3, Vec3) {
+pub(super) fn pop(sim: &mut Sim, at: Vec3) -> (Vec3, Vec3) {
     let rng = &mut sim.state.rng;
     let a = rng.range(0.0, std::f32::consts::TAU);
     let s = rng.range(1.2, 3.2);
@@ -48,8 +48,8 @@ fn pop(sim: &mut Sim, at: Vec3) -> (Vec3, Vec3) {
 impl Game {
     /// Drops from a slain monster (item level = its level).
     pub(crate) fn drop_loot(&mut self, sim: &mut Sim, at: Vec3, level: u32, rarity: Rarity, events: &mut Vec<SimEvent>) {
-        // A moment drops nothing: its goal is the only thing on the ground.
-        if self.moment.is_some() {
+        // A trial's stage drops nothing: its goal is the only thing on the ground.
+        if self.trial.as_ref().is_some_and(|t| t.from == 0) {
             return;
         }
         let d = data();

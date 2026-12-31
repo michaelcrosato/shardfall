@@ -942,7 +942,7 @@ mod tests {
             (r#"{"shape":{"type":"box","half":[0.1,0.1,0.1]},"pos":[0,1]}"#, "parts.p.pos: expected 3 numbers [x,y,z], got 2"),
             (
                 r#"{"shape":{"type":"box","half":[0.1,0.1,0.1]},"look":"toon"}"#,
-                r#"parts.p.look: unknown look "toon" (expected flat, cel, lit, unlit, cutout) — cel is the toon look"#,
+                r#"parts.p.look: unknown look "toon" (expected flat, cel, lit, unlit, rift, cutout) — cel is the toon look"#,
             ),
             (
                 r#"{"shape":{"type":"box","half":[0.1,0.1,0.1]},"yaw":"45"}"#,
@@ -1055,7 +1055,7 @@ mod tests {
         }
         assert_eq!(
             LOOKS,
-            ["flat", "cel", "lit", "unlit", "cutout"].map(|look| {
+            ["flat", "cel", "lit", "unlit", "rift", "cutout"].map(|look| {
                 serde_json::to_value(serde_json::from_value::<Look>(json!(look)).unwrap()).unwrap().as_str().unwrap().to_owned()
             })
         );

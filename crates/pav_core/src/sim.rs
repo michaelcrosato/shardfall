@@ -18,6 +18,7 @@ use crate::history::{History, Replay};
 use crate::input::InputFrame;
 use crate::params::{ChoiceParam, ParamVisitor, Tunable, nested};
 use crate::physics::{EventCollector, PhysicsState, entity_tag};
+use crate::prof;
 use crate::projectile::{Projectiles, Target};
 use crate::puppet::PuppetDef;
 use crate::rng::Rng;
@@ -132,6 +133,9 @@ pub struct SimState {
     /// A game from `crate::games` (the starter, or one an agent added), when this scene is one.
     #[serde(default)]
     pub play: Option<crate::games::GameBox>,
+    /// The scene that game asked for (`Sim::play_scene`): built at the end of the tick.
+    #[serde(default)]
+    pub play_next: Option<String>,
     /// The animation stage freezes this world and publishes its own render frame.
     #[serde(default)]
     pub animation_preview: Option<crate::animation_preview::PreviewState>,
@@ -209,6 +213,7 @@ impl Sim {
                 crumbles: Vec::new(),
                 game: None,
                 play: None,
+                play_next: None,
                 animation_preview: None,
                 studio_mode: Some(crate::prop_preview::StudioMode::World),
                 prop_preview: None,
@@ -242,6 +247,29 @@ impl Sim {
         fresh.config = self.config.clone();
         *self = fresh;
         Ok(())
+    }
+
+    /// An empty world for the next place to be built in, within this tick: the same random
+    /// stream goes on, and entity ids are new, so nothing is mistaken for the old place's.
+    pub(crate) fn elsewhere(&self) -> Sim {
+        let mut fresh = Sim::empty(self.state.seed);
+        fresh.config = self.config.clone();
+        fresh.state.rng = self.state.rng.clone();
+        fresh.state.entities.next = self.state.entities.next + 1;
+        fresh
+    }
+
+    /// Goes on in `fresh` (made by `elsewhere`) from this tick.
+    pub(crate) fn arrive(&mut self, mut fresh: Sim, scene: String) {
+        let tick = self.state.tick;
+        let bump = (tick + 1) << 20;
+        for c in fresh.state.statics.chunks.values_mut() {
+            std::sync::Arc::make_mut(c).version += bump;
+        }
+        fresh.state.tick = tick;
+        fresh.state.scene = scene;
+        self.config = fresh.config.clone();
+        self.restore(fresh.state);
     }
 
     pub fn dt(&self) -> f32 {
@@ -435,7 +463,11 @@ impl Sim {
         }
         let feet = self.feet(self.state.player?)?;
         let edge = crate::world::PLAZA_HALF + 4.0;
-        (feet.x.abs() < edge && feet.z.abs() < edge).then(|| crate::frame::PlazaHud { near: crate::plaza::near(feet), feet })
+        (feet.x.abs() < edge && feet.z.abs() < edge).then(|| crate::frame::PlazaHud {
+            near: crate::plaza::near(feet),
+            feet,
+            through: crate::plaza::in_rift(feet),
+        })
     }
 
     pub fn feet(&self, id: EntityId) -> Option<Vec3> {
@@ -530,6 +562,7 @@ impl Sim {
             crate::prop_preview::StudioMode::World => {}
         }
         if self.history.enabled && self.config.history_seconds > 0.0 {
+            let _p = prof::scope("history");
             self.history.window = (self.config.history_seconds * self.config.tick_rate.hz() as f32) as u64;
             self.history.record(&self.state, input);
         }
@@ -549,18 +582,25 @@ impl Sim {
         // Behaviours set this tick's velocities of moving objects; characters then move
         // (rapier's controller carries them with kinematic platforms) and the physics step
         // advances everything together.
-        self.run_behaviors(dt);
+        {
+            let _p = prof::scope("behaviors");
+            self.run_behaviors(dt);
+        }
 
         // Getting in and out of vehicles.
         self.vehicle_interact(input);
 
         // The game decides what the hero and its monsters do this tick.
         let mut events = Vec::new();
+        let p = prof::scope("game_pre");
         let mut game_inputs = self.game_pre(input, dt, &mut events);
         game_inputs.extend(self.play_pre(input, dt, &mut events));
+        drop(p);
 
         // Characters.
-        let ids: Vec<EntityId> = self.state.entities.iter().filter(|e| e.character.is_some()).map(|e| e.id).collect();
+        let p = prof::scope("characters");
+        let ids: Vec<EntityId> =
+            self.state.entities.iter().filter(|e| e.character.as_ref().is_some_and(|c| !c.dormant)).map(|e| e.id).collect();
         let mut actions = Vec::new();
         let idle = InputFrame::default();
         let player_feet = self.player().and_then(|p| Some(p.pos - Vec3::Y * p.character.as_ref()?.height() * 0.5));
@@ -611,6 +651,7 @@ impl Sim {
                 &mut actions,
             );
         }
+        drop(p);
         for (id, home) in fallen {
             self.set_position(id, home);
         }
@@ -644,8 +685,10 @@ impl Sim {
         self.drive_vehicles(input, dt);
         self.zone_props(dt);
         let collector = EventCollector::default();
+        let p = prof::scope("physics");
         self.state.physics.step(&mut self.pipeline, &collector);
         self.sync_from_physics();
+        drop(p);
         self.seat_riders();
         let contacts = collector.contacts.into_inner().unwrap_or_default();
         if !contacts.is_empty() {
@@ -728,17 +771,23 @@ impl Sim {
             }
         }
 
+        let p = prof::scope("game_post");
         self.game_post(dt, raw_dt, &mut events);
         self.play_post(dt, &mut events);
+        self.play_travel(&mut events);
         self.game_travel(&mut events);
+        drop(p);
 
         if let Some(p) = self.player() {
             self.state.focus = p.pos;
         }
+        let p = prof::scope("zones");
         self.update_zones(&mut events);
         self.measure_feel(input);
         self.update_room_tracking(&mut events);
+        drop(p);
         if self.state.tick.is_multiple_of(15) {
+            let _p = prof::scope("streaming");
             self.update_streaming(2);
         }
         self.state.tick += 1;
@@ -853,6 +902,11 @@ impl Sim {
         for _ in 0..n {
             self.step(input);
         }
+    }
+
+    /// Drops the waiting events `keep` says no to.
+    pub fn retain_events(&mut self, keep: impl FnMut(&SimEvent) -> bool) {
+        self.events.retain(keep);
     }
 
     /// Takes the events produced since the last call.
@@ -982,18 +1036,15 @@ impl Sim {
             }
             crate::prop_preview::StudioMode::World => {}
         }
-        let room = self
-            .state
-            .world
-            .current_room
-            .and_then(|i| self.state.world.rooms.get(i as usize))
-            .map(|r| crate::frame::RoomInfo { id: r.id, key: r.key.clone(), def: r.def.clone(), quarters: r.place.quarters });
+        let scenery = self.state.world.scenery();
+        let room = scenery.clone().filter(|_| self.state.world.current_room.is_some());
         let c = &self.state.courses;
         let viewer_pos = self.viewer.and_then(|v| self.state.entities.get(v)).map(|e| e.pos);
         let invuln = match self.viewer.filter(|_| viewer_pos.is_some()) {
             Some(v) => self.state.entities.get(v).and_then(|e| e.character.as_ref()).map(|c| c.invuln).unwrap_or(0.0),
             None => self.player().and_then(|p| p.character.as_ref()).map(|c| c.invuln).unwrap_or(0.0),
         };
+        let (screen, score) = self.play_screen();
         let hud = crate::frame::HudFrame {
             course: c.hud(self.state.tick, self.dt()),
             last_result: c.last.clone(),
@@ -1011,18 +1062,27 @@ impl Sim {
             pad_note: c.pad_note.clone(),
             lines: self.play_hud(),
             prompts: self.play_prompts(),
+            screen,
+            score,
+            over: self.outcome() != crate::games::Outcome::Playing,
             plaza: self.plaza_hud(),
             drive: self.drive_hud(),
+        };
+        let ambience = match &self.state.game {
+            Some(g) => g.ambience(self),
+            None => scenery.as_ref().and_then(|s| s.def.sound.clone()).unwrap_or_default(),
         };
         RenderFrame {
             tick: self.state.tick,
             time: self.time(),
             dt: self.dt(),
             live_edit_ticket: self.live_edit_ticket,
+            ambience,
             objects: self
                 .state
                 .entities
                 .iter()
+                .filter(|e| !e.character.as_ref().is_some_and(|c| c.dormant))
                 .filter_map(|e| {
                     let puppet = e.character.as_ref().filter(|c| c.riding.is_none()).map(|c| PuppetFrame {
                         state: c.anim,
@@ -1087,6 +1147,7 @@ impl Sim {
             player: if viewer_pos.is_some() { self.viewer } else { self.state.player },
             puppet_def: self.config.puppet.clone(),
             room,
+            scenery,
             config: self.config_arc.clone(),
             events: self.events.clone(),
             projectiles: self

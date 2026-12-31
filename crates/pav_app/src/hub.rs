@@ -36,7 +36,7 @@ pub struct Info {
     /// `other` (none: the shared world as it always played, co-op).
     #[serde(default)]
     pub play: Option<String>,
-    /// Moments: the moment this load plays (`arpg::moments`).
+    /// Moments: the trial this load plays (`arpg::trials`).
     #[serde(default)]
     pub moment: Option<String>,
     #[serde(default)]
@@ -90,6 +90,8 @@ pub enum Event {
     Message {
         data: serde_json::Value,
         from: u32,
+        /// When it was sent, on this copy's `time()`.
+        sent: f64,
     },
     Leave {
         id: u32,
@@ -125,6 +127,7 @@ fn parse(json: &str) -> Vec<Event> {
                 "message" => Event::Message {
                     data: a0.cloned().unwrap_or_default(),
                     from: r.args.get(1).and_then(|v| v.as_u64()).unwrap_or(u64::MAX) as u32,
+                    sent: num(r.args.get(2), "sent"),
                 },
                 "leave" => Event::Leave {
                     id: num(a0, "id") as u32,
@@ -159,6 +162,10 @@ mod js {
         pub fn time() -> f64;
         #[wasm_bindgen(js_namespace = shardfallHub)]
         pub fn send(json: &str, to: i32, reliable: bool) -> bool;
+        #[wasm_bindgen(js_namespace = shardfallHub, js_name = sendText)]
+        pub fn send_text(key: &str, text: &str, to: i32, reliable: bool);
+        #[wasm_bindgen(js_namespace = shardfallHub)]
+        pub fn drawn(id: u32, x: f32, y: f32, z: f32);
         #[wasm_bindgen(js_namespace = shardfallHub)]
         pub fn progress(score: f64, label: &str);
         #[wasm_bindgen(js_namespace = shardfallHub)]
@@ -166,9 +173,11 @@ mod js {
         #[wasm_bindgen(js_namespace = shardfallHub)]
         pub fn finish(json: &str);
         #[wasm_bindgen(js_namespace = shardfallHub)]
+        pub fn playing();
+        #[wasm_bindgen(js_namespace = shardfallHub)]
         pub fn fail(message: &str);
-        #[wasm_bindgen(js_namespace = shardfallHub, js_name = momentStanding)]
-        pub fn moment_standing(won: bool);
+        #[wasm_bindgen(js_namespace = shardfallHub)]
+        pub fn standby(json: &str);
         #[wasm_bindgen(js_namespace = shardfallHub, js_name = settingsJson)]
         pub fn settings_json() -> String;
         #[wasm_bindgen(js_namespace = shardfallHub, js_name = takeSettingsChanged)]
@@ -242,6 +251,23 @@ pub fn send(data: &serde_json::Value, to: Option<u32>, reliable: bool) -> bool {
     }
 }
 
+/// Sends `{key: text}` (`crate::net`'s bytes as text), without going through JSON here.
+pub fn send_text(key: &str, text: &str, to: Option<u32>, reliable: bool) {
+    #[cfg(target_arch = "wasm32")]
+    js::send_text(key, text, to.map(|t| t as i32).unwrap_or(-1), reliable);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (key, text, to, reliable);
+}
+
+/// Where this copy shows player `id` this frame, in the world's coordinates (the hub's tests
+/// compare the copies' pictures by it).
+pub fn drawn(id: u32, at: glam::Vec3) {
+    #[cfg(target_arch = "wasm32")]
+    js::drawn(id, at.x, at.y, at.z);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (id, at);
+}
+
 /// This player's standing (parallel and ghost): higher is ahead.
 pub fn progress(score: f64, label: &str) {
     #[cfg(target_arch = "wasm32")]
@@ -266,12 +292,13 @@ pub fn finish(outcome: &serde_json::Value) {
     let _ = outcome;
 }
 
-/// Moments: what the page reports at time-up if the game can't answer in time (a slow frame).
-pub fn moment_standing(won: bool) {
+/// Moments: the result the page gives at time-up if the game can't answer in time (a slow
+/// frame): how things stand now.
+pub fn standby(result: &str) {
     #[cfg(target_arch = "wasm32")]
-    js::moment_standing(won);
+    js::standby(result);
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = won;
+    let _ = result;
 }
 
 /// The player's 52in1 settings (`window.AIHubSettings`), as the hub hands them to every game it
@@ -279,7 +306,7 @@ pub fn moment_standing(won: bool) {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// Music volume, 0 to 1 (Shardfall has no music: kept for what may come).
+    /// Music volume, 0 to 1: multiplies the game's own.
     pub music: f32,
     /// Every other sound, 0 to 1: multiplies the game's own effects volume.
     pub effects: f32,
@@ -326,6 +353,12 @@ pub fn settings_changed() -> bool {
     return js::take_settings_changed();
     #[cfg(not(target_arch = "wasm32"))]
     false
+}
+
+/// The player has control of the action for the first time since the page opened.
+pub fn playing() {
+    #[cfg(target_arch = "wasm32")]
+    js::playing();
 }
 
 /// The game can't run here.

@@ -20,6 +20,8 @@ pub(crate) struct PointShadows {
     pub faces: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     /// View-projection of every face (light slot * 6 + face), read by the scene shader.
     pub mats: wgpu::Buffer,
+    /// Where the light in each slot stood last frame.
+    held: Vec<Vec3>,
 }
 
 impl PointShadows {
@@ -72,7 +74,25 @@ impl PointShadows {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { view, layers, faces, mats }
+        Self { view, layers, faces, mats, held: Vec::new() }
+    }
+
+    /// Puts each light (its position, and what the caller knows it by) back in the slot it had
+    /// last frame, so its faces can keep their pictures; new lights take what is free.
+    pub fn assign<T: Copy>(&mut self, at: &[Vec3], ids: &[T]) -> Vec<T> {
+        let mut slots: Vec<Option<usize>> = vec![None; at.len()];
+        let mut placed = vec![false; at.len()];
+        for (i, p) in at.iter().enumerate() {
+            let was = self.held.iter().take(at.len()).position(|h| h.distance_squared(*p) < 1e-6);
+            if let Some(s) = was.filter(|s| slots[*s].is_none()) {
+                slots[s] = Some(i);
+                placed[i] = true;
+            }
+        }
+        let mut rest = (0..at.len()).filter(|i| !placed[*i]);
+        let order: Vec<usize> = slots.into_iter().filter_map(|s| s.or_else(|| rest.next())).collect();
+        self.held = order.iter().map(|&i| at[i]).collect();
+        order.into_iter().map(|i| ids[i]).collect()
     }
 }
 

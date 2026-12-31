@@ -1,21 +1,29 @@
 {
-  "_about": "52in1's catalogue and session tags for Shardfall (AI Hub Catalogue v1 and Session Protocol v1, docs/AI_HUB.md). scripts/pack_single_html.py --hub writes them into the page's <head>; hub:model and hub:effort come from its --model and --effort, given when the package is made. moments must match pav_core::arpg::moments::MOMENTS (crates/pav_core/tests/moments.rs checks).",
+  "_about": "52in1's catalogue and session tags for Shardfall (AI Hub Catalogue v1 and Session Protocol v1, docs/AI_HUB.md). scripts/pack_single_html.py --hub writes them into the page's <head>; hub:model and hub:effort come from its --model and --effort, given when the package is made. challenges must match game/trials.toml (crates/pav_core/tests/trials.rs checks, and prints them).",
   "name": "Shardfall",
   "tagline": "A hack-and-slash descent into a shattered world",
-  "description": "A fast hack-and-slash action RPG: take a hero down through a shattered underworld, cut through monsters, gather loot and grow a passive tree. Up to four players descend together.",
+  "description": "A fast hack-and-slash action RPG: take a hero down through a shattered underworld, cut through monsters, gather loot and grow a passive tree. Alone, or up to four together.",
   "theme_color": "#e8b45a",
   "type": "Game",
   "genre": "RPG",
   "tags": [
+    "3d",
+    "top-down",
+    "combat",
+    "boss fights",
     "action-rpg",
+    "dungeon crawler",
     "loot",
+    "procedural",
+    "fantasy",
     "co-op",
-    "gamepad",
-    "touch"
+    "versus",
+    "race",
+    "touch",
+    "gamepad"
   ],
-  "controls": "WASD to move; mouse to aim; click or right click to attack; Q / E / R / F skills; Space to dodge; 1 potion; G to use; Esc for menu; gamepads to play and join",
+  "controls": "WASD to move; mouse to aim; click or right click to attack; Q / E / R / F to cast; Space to dodge; 1 to heal; G to use; Esc to pause; gamepad to play",
   "harness": "Claude Code",
-  "webgpu": "required",
   "players": "1-4",
   "multiplayer": [
     "parallel 1-4",
@@ -24,6 +32,10 @@
     "shared-world versus 2-4",
     "moments 1-4",
     "same-screen co-op 2-4"
+  ],
+  "saves": [
+    "shardfall_save",
+    "shardfall_best"
   ],
   "dualsense": [
     "light bar",
@@ -45,11 +57,28 @@
     "versus": "Slay more monsters than the others before time runs out",
     "moments": "Clear each moment's goal before its time runs out"
   },
-  "session_howto": "WASD or stick to move · mouse aim · click, Q, E, R, F skills · Space dodge",
-  "moments": [
-    "pack defeat 25 Defeat every monster in the pack",
-    "champion defeat 30 Slay the champion and its guards",
-    "swarm survive 20 Stay alive while the swarm closes in",
-    "gold collect 20 Grab every pile of gold before time runs out"
+  "session_howto": "WASD to move; mouse to aim; click, Q, E, R or F to attack; Space to dodge",
+  "challenges": [
+    ["hub:moment", "pack defeat 15 Defeat every monster in the pack"],
+    ["hub:moment", "champion defeat 15 Slay the champion and its guards"],
+    ["hub:moment", "swarm survive 12 Stay alive while the swarm closes in"],
+    ["hub:moment", "gold collect 12 Grab every pile of gold"],
+    ["hub:moment", "keg-chain destroy 10 Blow up every powder keg"],
+    ["hub:moment", "powder-nap destroy 10 Hit the keg to wipe out the sleeping pack"],
+    ["hub:moment", "spike-run reach 12 Cross the spikes to the light, unhurt"],
+    ["hub:moment", "crumble-run escape 9 Run! The floor is falling away"],
+    ["hub:moment", "lava-path reach 12 Pick a way through the lava to the light"],
+    ["hub:moment", "wind-ride reach 11 Ride the winds past the lava to the light"],
+    ["hub:moment", "last-breath dodge 10 One wound ends it: dodge every blow"],
+    ["hub:moment", "crossfire dodge 10 Don't get hit by the spitters"],
+    ["hub:moment", "wards destroy 14 Smash the two ward totems"],
+    ["hub:moment", "rift-pick find 12 One rift leads to the light: find it"],
+    ["hub:short", "way-down find Find the way down before time runs out"],
+    ["hub:short", "slaughter defeat Fell as many as you can in two minutes"],
+    ["hub:short", "treasure collect Carry off as much gold as you can"],
+    ["hub:short", "hollow-king defeat Bring down the Hollow King"],
+    ["hub:medium", "three-down reach Go three levels down in five minutes"],
+    ["hub:medium", "cinder-wyrm defeat Bring down the Cinder Wyrm"],
+    ["hub:long", "deep-dive reach Six levels down in ten minutes"]
   ]
 }

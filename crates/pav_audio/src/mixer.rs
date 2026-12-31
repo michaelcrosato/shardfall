@@ -1,0 +1,509 @@
+//! Mixes everything heard into stereo: sounds (each rendered once per take and kept), music (a
+//! track's bars laid out ahead of time, its parts faded by how intense the play is), a reverb
+//! they share, and a gentle limit at the end. It runs in the audio callback, in the browser on
+//! the page's own thread, so what it renders for later it renders a little at a time.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+use crate::bank::{Bank, Music, Sound};
+use crate::synth::{RATE, Render};
+
+/// How loud (0..1): everything, and the two kinds of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Volumes {
+    pub master: f32,
+    pub sfx: f32,
+    pub music: f32,
+}
+
+impl Default for Volumes {
+    fn default() -> Self {
+        Self { master: 0.8, sfx: 1.0, music: 0.7 }
+    }
+}
+
+/// The room around the listener: how long it rings (0..1), how soft its walls are, how much of
+/// it is heard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Space {
+    pub size: f32,
+    pub soft: f32,
+    pub wet: f32,
+}
+
+impl Default for Space {
+    fn default() -> Self {
+        Self { size: 0.5, soft: 0.5, wet: 0.6 }
+    }
+}
+
+/// One playing of a sound: how loud, how high (1 as written), where, and when.
+#[derive(Clone, Copy, Debug)]
+pub struct Play {
+    pub gain: f32,
+    pub pitch: f32,
+    /// -1 left .. 1 right.
+    pub pan: f32,
+    pub delay: f32,
+}
+
+impl Default for Play {
+    fn default() -> Self {
+        Self { gain: 1.0, pitch: 1.0, pan: 0.0, delay: 0.0 }
+    }
+}
+
+/// A sound's samples: one channel, or two when its layers stand apart.
+struct Take {
+    left: Vec<f32>,
+    right: Option<Vec<f32>>,
+}
+
+/// Which samples: the sound, its take, and for a note its pitch and length.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Key {
+    sound: Arc<str>,
+    take: u32,
+    freq: u32,
+    hold: u32,
+}
+
+struct Voice {
+    take: Arc<Take>,
+    sound: Arc<str>,
+    at: f64,
+    step: f64,
+    /// Output frames until it starts.
+    wait: u64,
+    gain: [f32; 2],
+    wet: f32,
+    /// A part of a deck: its fades hold for it.
+    part: Option<(u32, usize)>,
+}
+
+/// A track being played.
+struct Deck {
+    id: u32,
+    name: String,
+    music: Arc<Music>,
+    /// The next bar to lay out, and output frames until it begins (None: getting ready).
+    bar: usize,
+    until: Option<f64>,
+    gain: f32,
+    parts: Vec<f32>,
+    leaving: bool,
+}
+
+const BLOCK: usize = 64;
+const MOST: usize = 72;
+
+pub struct Mixer {
+    bank: Arc<Bank>,
+    pub rate: f32,
+    pub volumes: Volumes,
+    pub space: Space,
+    takes: HashMap<Key, Arc<Take>>,
+    /// Renders to do ahead of time, a little in every block.
+    jobs: VecDeque<(Key, Render)>,
+    voices: Vec<Voice>,
+    decks: Vec<Deck>,
+    decks_made: u32,
+    intensity: f32,
+    toward: f32,
+    reverb: Reverb,
+    seed: u32,
+    plays: u32,
+    /// How loud the effects are now: the music steps back a little for them.
+    level: f32,
+}
+
+impl Mixer {
+    pub fn new(bank: Arc<Bank>, rate: f32) -> Self {
+        let mut m = Self {
+            bank,
+            rate,
+            volumes: Volumes::default(),
+            space: Space::default(),
+            takes: HashMap::new(),
+            jobs: VecDeque::new(),
+            voices: Vec::new(),
+            decks: Vec::new(),
+            decks_made: 0,
+            intensity: 0.0,
+            toward: 0.0,
+            reverb: Reverb::new(rate),
+            seed: 0x9e37_79b9,
+            plays: 0,
+            level: 0.0,
+        };
+        m.warm();
+        m
+    }
+
+    /// Every sound's first take, ahead of the first time it is needed.
+    fn warm(&mut self) {
+        let bank = self.bank.clone();
+        for (name, s) in
+            bank.sounds.iter().filter(|(_, s)| s.layers.iter().all(|l| l.freq.is_some() || l.wave == crate::synth::Wave::Noise))
+        {
+            let key = Key { sound: name.as_str().into(), take: 0, freq: 0, hold: 0 };
+            self.later(key, s);
+        }
+    }
+
+    pub fn set_bank(&mut self, bank: Arc<Bank>) {
+        self.bank = bank;
+        self.takes.clear();
+        self.jobs.clear();
+        self.warm();
+    }
+
+    fn render_of(key: &Key, s: &Sound) -> Render {
+        let hold = (key.hold > 0).then_some(key.hold as f32 / 100.0);
+        let mut seed = 2_166_136_261u32 ^ key.take.wrapping_mul(0x9e37_79b9);
+        for b in key.sound.bytes() {
+            seed = (seed ^ b as u32).wrapping_mul(16_777_619);
+        }
+        Render::new(&s.layers, if key.freq > 0 { f32::from_bits(key.freq) } else { 440.0 }, 1.0, hold, seed)
+    }
+
+    fn later(&mut self, key: Key, s: &Sound) {
+        if !self.takes.contains_key(&key) && !self.jobs.iter().any(|j| j.0 == key) {
+            let r = Self::render_of(&key, s);
+            self.jobs.push_back((key, r));
+        }
+    }
+
+    fn take(&mut self, key: &Key, s: &Sound) -> Arc<Take> {
+        if let Some(t) = self.takes.get(key) {
+            return t.clone();
+        }
+        let r = match self.jobs.iter().position(|j| j.0 == *key) {
+            Some(i) => self.jobs.remove(i).unwrap().1,
+            None => Self::render_of(key, s),
+        };
+        self.keep(key.clone(), r)
+    }
+
+    fn keep(&mut self, key: Key, r: Render) -> Arc<Take> {
+        let (left, right) = r.all();
+        let t = Arc::new(Take { right: (left != right).then_some(right), left });
+        self.takes.insert(key, t.clone());
+        t
+    }
+
+    fn random(&mut self) -> f32 {
+        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.seed >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// Plays a sound by name (or the nearest to it, `Bank::sound`).
+    pub fn play(&mut self, name: &str, p: Play) {
+        let bank = self.bank.clone();
+        let Some((name, s)) = bank.sound(name) else {
+            log::debug!("no sound '{name}'");
+            return;
+        };
+        self.plays += 1;
+        let key = Key { sound: name.into(), take: self.plays % s.takes.max(1), freq: 0, hold: 0 };
+        let take = self.take(&key, s);
+        let same = self.voices.iter().filter(|v| v.part.is_none() && *v.sound == *name).count();
+        if same >= s.most.max(1)
+            && let Some(i) = self.voices.iter().position(|v| v.part.is_none() && *v.sound == *name)
+        {
+            self.voices.remove(i);
+        }
+        let vary = (self.random() * 2.0 - 1.0) * s.vary / 12.0;
+        let a = (p.pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+        let gain = p.gain * s.volume * std::f32::consts::SQRT_2;
+        self.add(Voice {
+            take,
+            sound: key.sound,
+            at: 0.0,
+            step: (RATE / self.rate * p.pitch * vary.exp2()) as f64,
+            wait: (p.delay.max(0.0) * self.rate) as u64,
+            gain: [a.cos() * gain, a.sin() * gain],
+            wet: s.wet,
+            part: None,
+        });
+    }
+
+    fn add(&mut self, v: Voice) {
+        if self.voices.len() >= MOST {
+            // The oldest effect goes; music only when there is nothing else.
+            let i = self.voices.iter().position(|v| v.part.is_none()).unwrap_or(0);
+            self.voices.remove(i);
+        }
+        self.voices.push(v);
+    }
+
+    /// The track to play from now on (None: silence). The one before fades out under it.
+    pub fn music(&mut self, name: Option<&str>) {
+        if self.decks.iter().any(|d| !d.leaving && Some(d.name.as_str()) == name) {
+            return;
+        }
+        self.decks.iter_mut().for_each(|d| d.leaving = true);
+        let Some(music) = name.and_then(|n| self.bank.music.get(n)).cloned() else { return };
+        self.decks_made += 1;
+        let parts = music.track.parts.iter().map(|p| p.heard(self.toward)).collect();
+        let deck = Deck {
+            id: self.decks_made,
+            name: name.unwrap().into(),
+            music,
+            bar: 0,
+            until: None,
+            gain: 0.0,
+            parts,
+            leaving: false,
+        };
+        self.ready_bar(&deck);
+        self.decks.push(deck);
+    }
+
+    /// What is being played.
+    pub fn playing(&self) -> Option<&str> {
+        self.decks.iter().find(|d| !d.leaving).map(|d| d.name.as_str())
+    }
+
+    /// How intense the play is (0 calm .. 1): parts of the track come and go by it.
+    pub fn intensity(&mut self, v: f32) {
+        self.toward = v.clamp(0.0, 1.0);
+    }
+
+    fn note_key(d: &Deck, part: usize, n: &crate::music::Note, s: &Sound) -> Key {
+        let t = &d.music.track;
+        let bar = 60.0 / t.bpm * t.beats;
+        let held = s.layers.iter().any(|l| l.sustain > 0.0);
+        let hold = if held { (n.len * bar * t.parts[part].gate * 100.0).round().max(1.0) as u32 } else { 0 };
+        Key { sound: n.sound.as_str().into(), take: 0, freq: if n.freq > 0.0 { n.freq.to_bits() } else { 0 }, hold }
+    }
+
+    /// Has the notes of a deck's next bar rendered in time.
+    fn ready_bar(&mut self, d: &Deck) {
+        let bank = self.bank.clone();
+        for (i, bars) in d.music.bars.iter().enumerate() {
+            for n in &bars[d.bar % bars.len()] {
+                if let Some(s) = bank.sounds.get(&n.sound) {
+                    self.later(Self::note_key(d, i, n, s), s);
+                }
+            }
+        }
+    }
+
+    /// Lays out a bar that begins `at` output frames from now.
+    fn lay_bar(&mut self, d: &Deck, at: f64) {
+        let bank = self.bank.clone();
+        let t = &d.music.track;
+        let bar = (60.0 / t.bpm * t.beats * self.rate) as f64;
+        for (i, bars) in d.music.bars.iter().enumerate() {
+            let p = &t.parts[i];
+            for n in &bars[d.bar % bars.len()] {
+                let Some(s) = bank.sounds.get(&n.sound) else { continue };
+                if n.chance < 1.0 && self.random() > n.chance {
+                    continue;
+                }
+                let key = Self::note_key(d, i, n, s);
+                let take = self.take(&key, s);
+                // Nobody plays quite on time, or twice as loud.
+                let late = self.random() * 0.012;
+                let eighth = n.at * t.beats * 2.0;
+                let swing = if (eighth.round() as i32) % 2 == 1 && (eighth - eighth.round()).abs() < 0.01 {
+                    t.swing * 0.5 / t.beats
+                } else {
+                    0.0
+                };
+                let gain = p.volume * t.volume * s.volume * n.loud * (0.92 + 0.16 * self.random()) * std::f32::consts::SQRT_2;
+                let a = (p.pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+                self.add(Voice {
+                    take,
+                    sound: key.sound,
+                    at: 0.0,
+                    step: (RATE / self.rate) as f64,
+                    wait: (at + (n.at + swing) as f64 * bar + (late * self.rate) as f64) as u64,
+                    gain: [a.cos() * gain, a.sin() * gain],
+                    wet: p.wet.unwrap_or(t.wet),
+                    part: Some((d.id, i)),
+                });
+            }
+        }
+    }
+
+    fn sequence(&mut self, frames: usize) {
+        let secs = frames as f32 / self.rate;
+        self.intensity +=
+            (self.toward - self.intensity) * (1.0 - (-secs / if self.toward > self.intensity { 0.5 } else { 2.5 }).exp());
+        let mut decks = std::mem::take(&mut self.decks);
+        for d in &mut decks {
+            let aim = if d.leaving { 0.0 } else { 1.0 };
+            d.gain += (aim - d.gain).clamp(-secs / 2.5, secs / 1.2);
+            for (g, p) in d.parts.iter_mut().zip(&d.music.track.parts) {
+                *g += (p.heard(self.intensity) - *g) * (1.0 - (-secs / 0.35).exp());
+            }
+            match &mut d.until {
+                None => {
+                    // It begins once its first bar is ready.
+                    if self.jobs.is_empty() || !self.waits_for(d) {
+                        d.until = Some(self.rate as f64 * 0.05);
+                    }
+                }
+                Some(u) => {
+                    *u -= frames as f64;
+                    if *u <= frames as f64 * 2.0 {
+                        let at = *u;
+                        self.lay_bar(d, at.max(0.0));
+                        let t = &d.music.track;
+                        d.until = Some(at + (60.0 / t.bpm * t.beats * self.rate) as f64);
+                        d.bar += 1;
+                        self.ready_bar(d);
+                    }
+                }
+            }
+        }
+        decks.retain(|d| !(d.leaving && d.gain <= 0.0));
+        self.decks = decks;
+        self.voices.retain(|v| v.part.is_none_or(|(id, _)| self.decks.iter().any(|d| d.id == id)));
+    }
+
+    fn waits_for(&self, d: &Deck) -> bool {
+        d.music.bars.iter().enumerate().any(|(i, bars)| {
+            bars[d.bar % bars.len()].iter().any(|n| {
+                self.bank.sounds.get(&n.sound).is_some_and(|s| {
+                    let key = Self::note_key(d, i, n, s);
+                    self.jobs.iter().any(|j| j.0 == key)
+                })
+            })
+        })
+    }
+
+    /// Renders into an interleaved stereo buffer (overwrites).
+    pub fn render(&mut self, out: &mut [f32]) {
+        for block in out.chunks_mut(BLOCK * 2) {
+            self.block(block);
+        }
+    }
+
+    fn block(&mut self, out: &mut [f32]) {
+        let n = out.len() / 2;
+        // What is needed later, a little now: music first (it is on the clock).
+        let mut budget = (n as f32 * 9.0 * RATE / self.rate) as usize;
+        while budget > 0
+            && let Some(i) = self.jobs.iter().position(|j| j.0.freq > 0).or(if self.jobs.is_empty() { None } else { Some(0) })
+        {
+            let used = self.jobs[i].1.more(budget);
+            budget = budget.saturating_sub(used);
+            if self.jobs[i].1.done() {
+                let (key, r) = self.jobs.remove(i).unwrap();
+                self.keep(key, r);
+            }
+        }
+        self.sequence(n);
+        let mut fx = [[0.0f32; BLOCK]; 2];
+        let mut tune = [[0.0f32; BLOCK]; 2];
+        let mut send = [0.0f32; BLOCK];
+        // The effects' level a moment ago: the music steps back up to a third for it.
+        let duck = 1.0 - 0.35 * (self.level * 3.0).min(1.0);
+        for v in &mut self.voices {
+            let mut from = 0;
+            if v.wait > 0 {
+                let w = v.wait.min(n as u64);
+                v.wait -= w;
+                from = w as usize;
+                if from == n {
+                    continue;
+                }
+            }
+            let (bus, g) = match v.part {
+                Some((id, part)) => {
+                    let g = self.decks.iter().find(|d| d.id == id).map_or(0.0, |d| d.gain * d.parts[part]);
+                    (&mut tune, g * self.volumes.music * duck)
+                }
+                None => (&mut fx, self.volumes.sfx),
+            };
+            let (gl, gr) = (v.gain[0] * g, v.gain[1] * g);
+            let left = &v.take.left;
+            let right = v.take.right.as_ref().unwrap_or(left);
+            for i in from..n {
+                let k = v.at as usize;
+                if k + 1 >= left.len() {
+                    v.at = left.len() as f64;
+                    break;
+                }
+                let f = (v.at - k as f64) as f32;
+                let l = (left[k] + (left[k + 1] - left[k]) * f) * gl;
+                let r = (right[k] + (right[k + 1] - right[k]) * f) * gr;
+                bus[0][i] += l;
+                bus[1][i] += r;
+                send[i] += (l + r) * v.wet;
+                v.at += v.step;
+            }
+        }
+        self.voices.retain(|v| (v.at as usize) + 1 < v.take.left.len());
+        let loud = fx.iter().flat_map(|side| &side[..n]).fold(0.0f32, |m, s| m.max(s.abs()));
+        self.level += (loud - self.level) * if loud > self.level { 0.2 } else { 0.004 };
+        let (rl, rr) = self.reverb.block(&send[..n], &self.space);
+        for (i, frame) in out.chunks_mut(2).enumerate() {
+            for (c, s) in frame.iter_mut().enumerate() {
+                let wet = if c == 0 { rl[i] } else { rr[i] };
+                let v = (fx[c.min(1)][i] + tune[c.min(1)][i] + wet) * self.volumes.master;
+                // Straight through up to half, then bending toward full.
+                let a = v.abs();
+                *s = if a < 0.5 { v } else { v.signum() * (0.5 + 0.5 * ((a - 0.5) * 2.0).tanh()) };
+            }
+        }
+    }
+
+    pub fn active(&self) -> usize {
+        self.voices.len()
+    }
+}
+
+/// A room's echoes (Schroeder's, as Freeverb arranges them): eight combs and four all-passes.
+struct Reverb {
+    combs: [[(Vec<f32>, usize, f32); 8]; 2],
+    passes: [[(Vec<f32>, usize); 4]; 2],
+    left: [f32; BLOCK],
+    right: [f32; BLOCK],
+}
+
+impl Reverb {
+    fn new(rate: f32) -> Self {
+        let k = rate / 44_100.0;
+        let len = |n: usize, side: usize| ((n + side * 23) as f32 * k) as usize;
+        let comb = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+        let pass = [556, 441, 341, 225];
+        Self {
+            combs: std::array::from_fn(|s| std::array::from_fn(|i| (vec![0.0; len(comb[i], s)], 0, 0.0))),
+            passes: std::array::from_fn(|s| std::array::from_fn(|i| (vec![0.0; len(pass[i], s)], 0))),
+            left: [0.0; BLOCK],
+            right: [0.0; BLOCK],
+        }
+    }
+
+    fn block(&mut self, input: &[f32], space: &Space) -> (&[f32; BLOCK], &[f32; BLOCK]) {
+        let keep = 0.7 + 0.28 * space.size.clamp(0.0, 1.0);
+        let soft = space.soft.clamp(0.0, 1.0) * 0.6;
+        for (side, out) in [&mut self.left, &mut self.right].into_iter().enumerate() {
+            for (i, x) in input.iter().enumerate() {
+                // (Never quite silent: numbers too small to count are slow ones.)
+                let x = x * 0.02 + 1e-18;
+                let mut s = 0.0;
+                for (buf, at, low) in &mut self.combs[side] {
+                    let y = buf[*at];
+                    s += y;
+                    *low = y * (1.0 - soft) + *low * soft;
+                    buf[*at] = x + *low * keep;
+                    *at = if *at + 1 == buf.len() { 0 } else { *at + 1 };
+                }
+                for (buf, at) in &mut self.passes[side] {
+                    let y = buf[*at];
+                    buf[*at] = s + y * 0.5;
+                    s = y - s;
+                    *at = if *at + 1 == buf.len() { 0 } else { *at + 1 };
+                }
+                out[i] = s * space.wet;
+            }
+        }
+        (&self.left, &self.right)
+    }
+}

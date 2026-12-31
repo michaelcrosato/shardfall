@@ -4,8 +4,10 @@
 //! use before characters move; `game_post` lands hits, moves projectiles, ticks ailments and
 //! hands out rewards after physics.
 
+pub mod ahead;
 pub mod boss;
 pub mod bot;
+pub mod bounty;
 pub mod brain;
 pub mod cmd;
 pub mod combat;
@@ -18,7 +20,6 @@ pub mod levelgen;
 pub mod lines;
 pub mod loot;
 pub mod mechanics;
-pub mod moments;
 pub mod party;
 pub mod powers;
 pub mod round;
@@ -26,6 +27,7 @@ pub mod scene;
 pub mod skills;
 pub mod stats;
 pub mod tree;
+pub mod trials;
 pub mod world;
 
 pub use cmd::{GameCmd, Place, Spot, SpotKind};
@@ -37,11 +39,11 @@ use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::entity::EntityId;
-use crate::frame::SimEvent;
+use crate::frame::{Ambience, SimEvent};
 use crate::input::{InputFrame, buttons};
 use crate::params::{ParamVisitor, Tunable};
 use crate::sim::Sim;
-use brain::{AGGRO_RANGE, Brain, PACK_RANGE, SkillOption};
+use brain::{AGGRO_RANGE, Brain, PACK_RANGE, SLEEP_RANGE, SkillOption};
 use combat::*;
 use data::{Behavior, data};
 use hero::Hero;
@@ -191,15 +193,21 @@ pub struct Game {
     /// seed and the depth alone, so every player's copy builds the same levels.
     #[serde(default)]
     pub round_seed: Option<u64>,
+    /// The hero is deeper than ever: it counts once they have arrived.
+    #[serde(default)]
+    pub new_depth: bool,
     /// Shared-world co-op: the other players' heroes (`party.rs`), and the seat of the game's
     /// own hero.
     #[serde(default)]
     pub party: Vec<party::PartyMember>,
     #[serde(default)]
     pub seat: u32,
-    /// A moment on the 52in1 hub (`moments.rs`): one goal, cleared or failed in seconds.
+    /// A trial (`trials.rs`): one goal, reached or missed against the clock.
     #[serde(default)]
-    pub moment: Option<moments::MomentState>,
+    pub trial: Option<trials::TrialState>,
+    /// The run of moments it is part of (the plaza's hourglass).
+    #[serde(default)]
+    pub run: Option<trials::TrialRun>,
 }
 
 impl Game {
@@ -244,13 +252,20 @@ impl Game {
             roster: BTreeMap::new(),
             performers: Vec::new(),
             round_seed: None,
+            new_depth: false,
             party: Vec::new(),
             seat: 0,
-            moment: None,
+            trial: None,
+            run: None,
         }
     }
 
     /// Marks the bags (or the sheet) as changed for the inventory view.
+    /// The hero is the player's own, to save and to restore: a trial's and a round's are not.
+    pub fn keeps_hero(&self) -> bool {
+        self.trial.is_none() && self.run.is_none() && self.round_seed.is_none()
+    }
+
     pub fn inv_changed(&mut self) {
         self.inv_rev += 1;
         self.inv_cache = None;
@@ -429,21 +444,9 @@ impl Sim {
         let Some(dest) = self.state.game.as_mut().and_then(|g| g.travel.take()) else { return };
         let Some(place) = Place::from_code(dest) else { return };
         let g = self.state.game.take().unwrap();
-        let tick = self.state.tick;
-        let mut fresh = Sim::empty(self.state.seed);
-        fresh.config = self.config.clone();
-        fresh.state.rng = self.state.rng.clone();
-        // New entity ids and region versions so nothing is mistaken for the old place.
-        fresh.state.entities.next = self.state.entities.next + 1;
+        let mut fresh = self.elsewhere();
         scene::build_place(&mut fresh, place, *g);
-        let bump = (tick + 1) << 20;
-        for c in fresh.state.statics.chunks.values_mut() {
-            std::sync::Arc::make_mut(c).version += bump;
-        }
-        fresh.state.tick = tick;
-        fresh.state.scene = place.scene();
-        self.config = fresh.config.clone();
-        self.restore(fresh.state);
+        self.arrive(fresh, place.scene());
         events.push(SimEvent::Travel { place: dest });
     }
 
@@ -656,6 +659,10 @@ impl Game {
         if let Some(c) = input.cmd {
             self.command(sim, c, events);
         }
+        if input.pressed & (crate::input::buttons::PRIMARY | crate::input::buttons::INTERACT | crate::input::buttons::DODGE) != 0
+        {
+            trials::again(self);
+        }
         if let Some(hid) = self.hero_id {
             self.hero_input(sim, hid, input, &mut out, events);
         }
@@ -708,8 +715,23 @@ impl Game {
             }
         }
         let mut burst = Vec::new();
+        // (Fallen heroes count too: the camera is still on them.)
+        let ids_of = self.hero_id.into_iter().chain(self.party.iter().filter_map(|m| m.id));
+        let watched: Vec<Vec3> = ids_of.filter_map(|id| feet_of(sim, id)).map(|f| f.0).collect();
         for id in ids {
             let Some((feet, _)) = feet_of(sim, id) else { continue };
+            let a = &self.actors[&id];
+            let asleep = !a.dead
+                && a.cast.is_none()
+                && !a.brain.as_ref().is_some_and(|b| b.aggro)
+                && !watched.is_empty()
+                && watched.iter().all(|w| flat(*w - feet).length() > SLEEP_RANGE);
+            if let Some(ch) = sim.state.entities.get_mut(id).and_then(|e| e.character.as_mut()) {
+                ch.dormant = asleep;
+            }
+            if asleep {
+                continue;
+            }
             let target = nearest(feet);
             let hero = target.map(|k| heroes[k]);
             let flow = target.and_then(|k| flows[k].clone());
@@ -771,7 +793,7 @@ impl Game {
         out
     }
 
-    fn hero_input(
+    pub(crate) fn hero_input(
         &mut self,
         sim: &mut Sim,
         hid: EntityId,
@@ -888,8 +910,13 @@ impl Game {
 
     // ------------------------------------------------------------------ after physics
     fn post(&mut self, sim: &mut Sim, dt: f32, raw_dt: f32, events: &mut Vec<SimEvent>) {
-        let d = data();
         self.time += dt;
+        self.first_bounty(sim);
+        if std::mem::take(&mut self.new_depth)
+            && let Some((at, _)) = self.hero_id.and_then(|h| feet_of(sim, h))
+        {
+            self.did(sim, bounty::Deed::Level, at, events);
+        }
         // Casts: land hits, finish, start the buffered one.
         let ids: Vec<EntityId> = self.actors.keys().copied().collect();
         for id in &ids {
@@ -933,95 +960,8 @@ impl Game {
             self.with_member(sim, i, |g, sim| g.respawn_tick(sim, dt));
         }
         // Animation state for every actor.
-        for (id, a) in &self.actors {
-            let Some(ch) = sim.state.entities.get_mut(*id).and_then(|e| e.character.as_mut()) else { continue };
-            match &a.cast {
-                Some(c) => {
-                    let def = d.skill(c.skill);
-                    let t = if def.behavior == Behavior::Channel {
-                        // Spinning: one turn per pulse.
-                        ((c.t - c.hit_at).max(0.0) / def.interval.max(0.05)).fract()
-                    } else {
-                        (c.t / c.dur.max(1e-3)).clamp(0.0, 1.0)
-                    };
-                    // A look may swing its own move for the skill (one per combo swing).
-                    let (anim, side) = ch
-                        .puppet
-                        .as_deref()
-                        .and_then(|p| crate::moves::attack_move(p, &def.key, c.combo, c.side))
-                        .unwrap_or((def.anim, c.side));
-                    ch.anim.set_action(anim, t, def.hit, side);
-                    ch.anim.lift = if def.behavior == Behavior::Leap {
-                        let start = c.dur * 0.15;
-                        let p = ((c.t - start) / (c.hit_at - start).max(1e-3)).clamp(0.0, 1.0);
-                        (p * std::f32::consts::PI).sin() * 1.5
-                    } else {
-                        0.0
-                    };
-                    // A biped with a captured attack for the skill plays it over the move, timed
-                    // so the clip's strike lands on the hit (not channels and leaps: they keep
-                    // their moves).
-                    let attack = ch
-                        .puppet
-                        .as_deref()
-                        .filter(|p| p.body == crate::puppet::BodyPlan::Biped)
-                        .filter(|_| !matches!(def.behavior, Behavior::Channel | Behavior::Leap))
-                        .and_then(|p| crate::clips::attack_clip(p, &def.key, c.combo));
-                    if let Some((clip, strike)) = attack {
-                        // Nearly its own speed: a short clip starts late (the move winds up
-                        // first), a long one part-way in, so the strike still lands on the hit.
-                        let rate = (strike / c.hit_at.max(0.05)).clamp(0.8, 1.6);
-                        let at = (c.t - c.hit_at) * rate + strike;
-                        let left = crate::clips::with(clip, |k| k.dur - crate::clips::FADE / 3.0 - at).unwrap_or(0.0);
-                        if at >= 0.0 && left > 0.0 && (ch.anim.clip != clip || (ch.anim.clip_t - at).abs() > 0.15) {
-                            ch.anim.replay_clip(clip, crate::clips::ONCE | crate::clips::QUICK, rate);
-                            ch.anim.clip_t = at;
-                        }
-                    }
-                }
-                None => {
-                    ch.anim.set_action(crate::moves::MoveId::NONE, 0.0, 0.0, 1.0);
-                    ch.anim.lift = 0.0;
-                    // The cast is over: a captured attack gives way (a walk takes over from it).
-                    if ch.puppet.as_deref().is_some_and(|p| crate::clips::is_attack(p, ch.anim.clip)) {
-                        ch.anim.stop_clip();
-                    }
-                }
-            }
-            ch.anim.down = if a.dead { (a.death_t / 0.9).min(1.0) } else { 0.0 };
-            // A monster with a captured fall dies with it: down as it falls (the clip lays the
-            // body down, no topple), then sinking as a toppled one does before it clears.
-            let fall = (a.team != Team::Hero)
-                .then(|| {
-                    ch.puppet.as_deref().filter(|p| p.body == crate::puppet::BodyPlan::Biped).and_then(crate::clips::death_clip)
-                })
-                .flatten();
-            if let (true, Some((clip, rate, land))) = (a.dead, fall) {
-                if ch.anim.clip != clip {
-                    ch.anim.play_clip(clip, crate::clips::QUICK, rate);
-                }
-                ch.anim.down = if a.death_t < land {
-                    0.5 * a.death_t / land
-                } else {
-                    0.5 + 0.5 * ((a.death_t - land) / CORPSE_SINK).min(1.0)
-                };
-            }
-            // The hero falls with a captured death and lies still until rising again (monsters
-            // topple: their bodies have to clear quickly).
-            if a.team == Team::Hero && ch.puppet.as_ref().is_none_or(|p| p.body == crate::puppet::BodyPlan::Biped) {
-                // Their character's falls, in turn (the count already includes this death).
-                let falls = self.hero_deaths(&d);
-                let death = crate::clips::find_cached(falls[(self.hero.deaths as usize).saturating_sub(1) % falls.len()]);
-                if a.dead && death != 0 && ch.anim.clip != death {
-                    ch.anim.play_clip(death, 0, 1.0);
-                } else if !a.dead && falls.iter().any(|d| crate::clips::find_cached(d) == ch.anim.clip) {
-                    ch.anim.stop_clip();
-                }
-                if a.dead && death != 0 {
-                    // Lying where it fell (the procedural sink is for bodies that clear).
-                    ch.anim.down = ch.anim.down.min(0.5);
-                }
-            }
+        for id in self.actors.keys().copied().collect::<Vec<_>>() {
+            self.pose_actor(sim, id);
         }
         // Floating numbers and banners run on real time.
         for f in &mut self.floaters {
@@ -1041,7 +981,8 @@ impl Game {
         self.shake *= (-9.0 * raw_dt).exp();
         self.level_flash += raw_dt;
         scene::update_arena(self, sim, dt);
-        moments::update(self, sim, dt);
+        // (On the wall clock, not the slowed time of a heavy hit: a round ends by it.)
+        trials::update(self, sim, raw_dt);
         mechanics::update_level(self, sim, dt, events);
         scene::update_npcs(self, sim, dt, events);
         hall::update(self, sim, dt);
@@ -1050,7 +991,97 @@ impl Game {
         }
     }
 
-    fn tick_actor(&mut self, sim: &mut Sim, id: EntityId, dt: f32, events: &mut Vec<SimEvent>) {
+    /// An actor's animation for this tick: the swing of its cast, its fall.
+    pub(crate) fn pose_actor(&self, sim: &mut Sim, id: EntityId) {
+        let d = data();
+        let Some(a) = self.actors.get(&id) else { return };
+        let Some(ch) = sim.state.entities.get_mut(id).and_then(|e| e.character.as_mut()) else { return };
+        match &a.cast {
+            Some(c) => {
+                let def = d.skill(c.skill);
+                let t = if def.behavior == Behavior::Channel {
+                    // Spinning: one turn per pulse.
+                    ((c.t - c.hit_at).max(0.0) / def.interval.max(0.05)).fract()
+                } else {
+                    (c.t / c.dur.max(1e-3)).clamp(0.0, 1.0)
+                };
+                // A look may swing its own move for the skill (one per combo swing).
+                let (anim, side) = ch
+                    .puppet
+                    .as_deref()
+                    .and_then(|p| crate::moves::attack_move(p, &def.key, c.combo, c.side))
+                    .unwrap_or((def.anim, c.side));
+                ch.anim.set_action(anim, t, def.hit, side);
+                ch.anim.lift = if def.behavior == Behavior::Leap {
+                    let start = c.dur * 0.15;
+                    let p = ((c.t - start) / (c.hit_at - start).max(1e-3)).clamp(0.0, 1.0);
+                    (p * std::f32::consts::PI).sin() * 1.5
+                } else {
+                    0.0
+                };
+                // A biped with a captured attack for the skill plays it over the move, timed
+                // so the clip's strike lands on the hit (not channels and leaps: they keep
+                // their moves).
+                let attack = ch
+                    .puppet
+                    .as_deref()
+                    .filter(|p| p.body == crate::puppet::BodyPlan::Biped)
+                    .filter(|_| !matches!(def.behavior, Behavior::Channel | Behavior::Leap))
+                    .and_then(|p| crate::clips::attack_clip(p, &def.key, c.combo));
+                if let Some((clip, strike)) = attack {
+                    // Nearly its own speed: a short clip starts late (the move winds up
+                    // first), a long one part-way in, so the strike still lands on the hit.
+                    let rate = (strike / c.hit_at.max(0.05)).clamp(0.8, 1.6);
+                    let at = (c.t - c.hit_at) * rate + strike;
+                    let left = crate::clips::with(clip, |k| k.dur - crate::clips::FADE / 3.0 - at).unwrap_or(0.0);
+                    if at >= 0.0 && left > 0.0 && (ch.anim.clip != clip || (ch.anim.clip_t - at).abs() > 0.15) {
+                        ch.anim.replay_clip(clip, crate::clips::ONCE | crate::clips::QUICK, rate);
+                        ch.anim.clip_t = at;
+                    }
+                }
+            }
+            None => {
+                ch.anim.set_action(crate::moves::MoveId::NONE, 0.0, 0.0, 1.0);
+                ch.anim.lift = 0.0;
+                // The cast is over: a captured attack gives way (a walk takes over from it).
+                if ch.puppet.as_deref().is_some_and(|p| crate::clips::is_attack(p, ch.anim.clip)) {
+                    ch.anim.stop_clip();
+                }
+            }
+        }
+        ch.anim.down = if a.dead { (a.death_t / 0.9).min(1.0) } else { 0.0 };
+        // A monster with a captured fall dies with it: down as it falls (the clip lays the
+        // body down, no topple), then sinking as a toppled one does before it clears.
+        let fall = (a.team != Team::Hero)
+            .then(|| ch.puppet.as_deref().filter(|p| p.body == crate::puppet::BodyPlan::Biped).and_then(crate::clips::death_clip))
+            .flatten();
+        if let (true, Some((clip, rate, land))) = (a.dead, fall) {
+            if ch.anim.clip != clip {
+                ch.anim.play_clip(clip, crate::clips::QUICK, rate);
+            }
+            ch.anim.down =
+                if a.death_t < land { 0.5 * a.death_t / land } else { 0.5 + 0.5 * ((a.death_t - land) / CORPSE_SINK).min(1.0) };
+        }
+        // The hero falls with a captured death and lies still until rising again (monsters
+        // topple: their bodies have to clear quickly).
+        if a.team == Team::Hero && ch.puppet.as_ref().is_none_or(|p| p.body == crate::puppet::BodyPlan::Biped) {
+            // Their character's falls, in turn (the count already includes this death).
+            let falls = self.hero_deaths(&d);
+            let death = crate::clips::find_cached(falls[(self.hero.deaths as usize).saturating_sub(1) % falls.len()]);
+            if a.dead && death != 0 && ch.anim.clip != death {
+                ch.anim.play_clip(death, 0, 1.0);
+            } else if !a.dead && falls.iter().any(|d| crate::clips::find_cached(d) == ch.anim.clip) {
+                ch.anim.stop_clip();
+            }
+            if a.dead && death != 0 {
+                // Lying where it fell (the procedural sink is for bodies that clear).
+                ch.anim.down = ch.anim.down.min(0.5);
+            }
+        }
+    }
+
+    /// An actor's clocks that run by themselves: flashes, dodges, cooldowns, combos.
+    pub(crate) fn clock_actor(&mut self, id: EntityId, dt: f32) {
         let Some(a) = self.actors.get_mut(&id) else { return };
         a.flash = (a.flash - dt).max(0.0);
         a.iframes = (a.iframes - dt).max(0.0);
@@ -1061,6 +1092,11 @@ impl Game {
         if a.cast.is_none() {
             a.combo_timer = (a.combo_timer - dt).max(0.0);
         }
+    }
+
+    fn tick_actor(&mut self, sim: &mut Sim, id: EntityId, dt: f32, events: &mut Vec<SimEvent>) {
+        self.clock_actor(id, dt);
+        let Some(a) = self.actors.get_mut(&id) else { return };
         let mut buffs_changed = false;
         for b in &mut a.buffs {
             b.time -= dt;
@@ -1348,8 +1384,8 @@ impl Game {
 
     /// A fallen hero gets back up at the place's start after a moment.
     fn respawn_tick(&mut self, sim: &mut Sim, dt: f32) {
-        // A moment is lost when the hero falls: nobody gets back up.
-        if self.moment.is_some() {
+        // Most trials are lost when the hero falls: nobody gets back up.
+        if self.trial.as_ref().is_some_and(|t| t.over || !matches!(t.goal, trials::Goal::Descend | trials::Goal::Most)) {
             return;
         }
         let Some(hid) = self.hero_id else { return };
@@ -1399,7 +1435,6 @@ impl Game {
         if team == Team::Hero {
             self.hero.deaths += 1;
             self.respawn = 3.0;
-            self.say(crate::t!("msg.fell"), 3.0);
             return;
         }
         if team != Team::Monster {
@@ -1421,6 +1456,15 @@ impl Game {
             self.with_member(sim, i, |g, sim| g.reward(sim, feet, xp, level, rarity, false, events));
         }
         self.reward(sim, feet, xp, level, rarity, true, events);
+        use bounty::Deed;
+        for deed in [Deed::Slay, Deed::Crowd] {
+            self.did(sim, deed, feet, events);
+        }
+        if was_boss {
+            self.did(sim, Deed::Boss, feet, events);
+        } else if rarity >= Rarity::Magic {
+            self.did(sim, Deed::Elites, feet, events);
+        }
     }
 
     /// A kill's rewards for the hero: experience, life on kill, a potion, a level gained;
@@ -1524,6 +1568,8 @@ pub struct HeroHud {
     pub dodge_cd: f32,
     pub level_flash: f32,
     pub kills: u64,
+    /// The bounty they are on: what to do, how much of it is done, of how much.
+    pub bounty: Option<(String, u32, u32)>,
 }
 
 /// A monster (or the hero) as the HUD sees it.
@@ -1650,8 +1696,8 @@ pub struct GameFrame {
     pub message: Option<String>,
     pub wave: u32,
     pub monsters: usize,
-    /// A moment on the 52in1 hub: its goal, clock and outcome.
-    pub moment: Option<moments::MomentView>,
+    /// A trial: its goal, clock, score and outcome.
+    pub trial: Option<trials::TrialView>,
 }
 
 impl Game {
@@ -1682,6 +1728,49 @@ impl Game {
             return Some(([0.5, 0.95, 0.3], 0.25));
         }
         None
+    }
+
+    /// What is heard here: the place's music, more of it the thicker the fight.
+    pub fn ambience(&self, sim: &Sim) -> Ambience {
+        let hero = self.hero_id.and_then(|h| feet_of(sim, h)).map(|f| f.0);
+        let (mut foes, mut boss) = (0.0f32, None);
+        for (id, a) in self.actors.iter().filter(|(_, a)| a.team == Team::Monster && !a.dead) {
+            if !a.brain.as_ref().is_some_and(|b| b.aggro) {
+                continue;
+            }
+            let near = hero.zip(feet_of(sim, *id)).is_some_and(|(h, f)| h.distance_squared(f.0) < 18.0 * 18.0);
+            if a.boss.is_some() {
+                boss = Some(a.life / a.sheet.life_max.max(1.0));
+            } else if near {
+                foes += match a.rarity {
+                    Rarity::Normal => 1.0,
+                    Rarity::Magic => 2.0,
+                    _ => 4.0,
+                };
+            }
+        }
+        // One stray is a matter of a blow; three begin a fight, eight are one.
+        let fight = ((foes - 1.0) / 7.0).clamp(0.0, 1.0);
+        let fight = if foes >= 2.0 { 0.25 + 0.75 * fight } else { 0.0 };
+        let moment = self.trial.as_ref().is_some_and(|t| t.seconds <= 30.0);
+        let (music, echo, wet) = match self.place {
+            _ if moment => ("trials", 0.45, 0.45),
+            Place::Town => ("town", 0.3, 0.35),
+            Place::Trials => ("trials", 0.45, 0.45),
+            Place::Arena => ("forge", 0.5, 0.5),
+            Place::Lab => ("depths", 0.6, 0.5),
+            Place::Level(_) => {
+                let (track, echo) = self.level.as_ref().map_or(("depths", 0.5), |l| (l.mood.music.as_str(), l.mood.echo));
+                // A boss brings its own, all of it once it is hurt.
+                return match boss {
+                    Some(life) => {
+                        Ambience { music: Some("boss".into()), intensity: if life < 0.6 { 1.0 } else { 0.4 }, echo, wet: 0.45 }
+                    }
+                    None => Ambience { music: Some(track.into()), intensity: fight, echo, wet: 0.6 },
+                };
+            }
+        };
+        Ambience { music: Some(music.into()), intensity: fight, echo, wet }
     }
 
     pub fn frame(&self, sim: &Sim) -> GameFrame {
@@ -1729,10 +1818,15 @@ impl Game {
             dodge_cd: a.dodge_cd,
             level_flash: self.level_flash,
             kills: self.hero.kills,
+            bounty: self.hero.bounty.map(|b| (b.what(), b.done, b.need)),
         });
         let mut actors = Vec::new();
         let mut telegraphs = Vec::new();
         for (id, a) in &self.actors {
+            // (A sleeping monster is out of every picture: `brain::SLEEP_RANGE`.)
+            if sim.state.entities.get(*id).and_then(|e| e.character.as_ref()).is_some_and(|c| c.dormant) {
+                continue;
+            }
             let Some((feet, height)) = feet_of(sim, *id) else { continue };
             actors.push(ActorView {
                 id: *id,
@@ -1820,7 +1914,7 @@ impl Game {
             message: self.message.as_ref().map(|m| m.0.clone()),
             wave: self.arena.as_ref().map(|a| a.wave).unwrap_or(0),
             monsters: self.monsters_alive(),
-            moment: self.moment.as_ref().map(|m| m.view(self)),
+            trial: self.trial.as_ref().map(|m| m.view(self)),
         }
     }
 }

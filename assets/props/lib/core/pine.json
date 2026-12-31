@@ -1,0 +1,19 @@
+{"format":2,"name":"pine","unit":"cm","mat":"bark",
+"description":"A pine: four skirts of needles stacked up a straight trunk, swaying a little.",
+"tags":["tree","pine","fir","conifer","forest","winter"],
+"category":"vegetation",
+"materials":{
+"bark":{"color":"#5a4433"},
+"needle":{"color":"#3a6a50"},
+"needle_hi":{"color":"#4f8766"}},
+"parts":{
+"needles":{"pos":[0,62,0],"mat":"needle","solid":false,"parts":{
+  "high":{"type":"cone","radius":56,"radius_end":8,"height":86,"segments":11,"pos":[0,176,0],"yaw":5,"mat":"needle_hi","sway":"leaves"},
+  "low":{"type":"cone","radius":78,"radius_end":14,"height":92,"segments":11,"pos":[0,112,0],"yaw":14,"sway":"leaves"},
+  "skirt":{"type":"cone","radius":98,"radius_end":22,"height":96,"segments":11,"pos":[0,44,0],"sway":"leaves"},
+  "tip":{"type":"cone","radius":34,"height":84,"segments":11,"pos":[0,238,0],"mat":"needle_hi","sway":"leaves"}}},
+"trunk":{"type":"cylinder","radius":15,"radius_end":9,"height":120,"segments":8,"pos":[0,60,0]}},
+"params":{
+"cover":{"choices":["green","snow"],"set":{"materials.needle.color":["#3a6a50","#7fa39c"],"materials.needle_hi.color":["#4f8766","#e8f0f4"]}}},
+"presets":{
+"snowy":{"cover":"snow"}}}

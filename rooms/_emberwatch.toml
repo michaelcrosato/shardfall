@@ -1,0 +1,502 @@
+# EMBERWATCH, the town of Shardfall (files starting with "_" are not rooms): the ground, the green
+# and the furniture of the square. `arpg::scene::build_town` lays it down and adds what the game
+# works with: the houses, the smithy, the stash, the stations, the townsfolk and the hall.
+#
+# x = column (east), z = row (south); the middle, column 30 row 30, is the square's well. The town
+# wall stands 22 m out; beyond it is only for looking at.
+name = "Emberwatch"
+entrance = { at = [30, 59], facing = "south" }
+
+# Dusk, a little later than on the Pavilion's plaza.
+[view]
+sky = "#4a3650"
+sky_top = "#12102a"
+stars = 0.9
+"light.sun_elevation" = 24.0
+"light.sun_azimuth" = 246.0
+"light.sun_intensity" = 0.85
+"light.sun_color" = "#ffa66b"
+"light.ambient" = 0.82
+"light.sky_color" = "#8088c4"
+"light.ground_color" = "#7a5a55"
+bloom = 0.55
+bloom_threshold = 1.0
+saturation = 1.12
+haze = 0.3
+haze_height = 4.0
+shafts = 1.5
+halos = 0.7
+
+[layout]
+origin = [-30.0, 0.0, -30.0]
+
+[[layout.layer]]
+y = 0
+map = '''
+............................................................
+............................................................
+............................................................
+............................................................
+............................................................
+............................................................
+............................................................
+............................................................
+............................................................
+............................ssss............................
+..........................ssssssss..........................
+.........................ssssssssss.........................
+.........................ssssssssss.........................
+.........................ssssssssss.........................
+........................ssssssssssss........................
+......................ss.ssssssssss.........................
+.....................ssssssssssssss.........................
+....................sssssssssssssss.........................
+.............eee....sssssssccccccs..........eee.............
+.............eee....ssssss.cccccc...........eee.............
+.............eee.....ssss.cccccccc...ssss...eee.............
+......................ssccccccccccccssssss..................
+.........g.............cccccccccccccssssss........g.........
+.........g............ccccccccccccccssssss........g.........
+.........g...........cccccccccccccccssssss........g.........
+.........g.......eee.ccccccccccccccccssss.........g.........
+.........g.....eeeeeeeccccccccccccccccccss........g.........
+.........g....eeeeeeeeecccccccccccccccssssss......g.........
+.........geeeeeeeeeeeeecccccccccccccccsssssseeeeeeg.........
+.........geeeeeeeeeeeeeccccccccccccccsssssssseeeeeg.........
+.........geeeeeeeeeeeeeccccccccccccccsssssssseeeeeg.........
+.........geeeeeeeeeeeeecccccccccccccccsssssseeeeeeg.........
+.........g....eeeeeeeeecccccccccccccccssssss......g.........
+.........g.....eeeeeeeccccccccccccccccccss........g.........
+.........g.......eee.cccccccccccccccccc...........g.........
+.........g..........ssccccccccccccccccc...........g.........
+.........g........sssssscccccccccccccc............g.........
+.........g........ssssssccccccccccccc.............g.........
+..................sssssscccccccccccc........................
+..................ssssss..cccccccc..........................
+..............ee..ssssss...cccccc...........ee..............
+..............ee....sssssssccccccssssss.....ee..............
+.....................ssssssssssssssssss.....................
+.....................ssssssssssssssssss.....................
+.....................ssssssssssssssssss.....................
+.....................ssssssssssssssssss.....................
+.....................ssssssssssssssssss.....................
+............................eeee............................
+............................eeee............................
+............................eeee............................
+......................gggg........gggg......................
+............................................................
+............................................................
+............................................................
+............................................................
+............................................................
+............................................................
+............................................................
+............................................................
+............................................................
+'''
+
+[layout.legend.'.']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#6d8748" }]
+grass = { density = 0.9, height = 0.24, color = "#86a356" }
+
+[layout.legend.'g']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#587240" }]
+grass = { density = 5, height = 0.5, color = "#7ba04e" }
+
+[layout.legend.'e']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#8a6d50", material = "MAT/packed_earth" }]
+
+[layout.legend.'c']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#a08f80", material = "MAT/cobblestone" }]
+
+[layout.legend.'s']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#ab9a86", material = "MAT/flagstones" }]
+
+# ---- The well, the lamps ----------------------------------------------------------------------
+
+[[object]]
+name = "well"
+asset = "LIB/core/well"
+pos = [30.00, 0.00, 30.00]
+body = "fixed"
+
+[[object]]
+name = "lamp 1"
+asset = "LIB/core/lamp_post"
+pos = [23.60, 0.00, 36.40]
+body = "fixed"
+roles = { "$light" = "#ffbf70" }
+
+[[object]]
+name = "lamp 2"
+asset = "LIB/core/lamp_post"
+pos = [36.40, 0.00, 36.40]
+body = "fixed"
+roles = { "$light" = "#ffbf70" }
+
+[[object]]
+name = "lamp 3"
+asset = "LIB/core/lamp_post"
+pos = [23.60, 0.00, 22.60]
+body = "fixed"
+roles = { "$light" = "#ffbf70" }
+
+[[object]]
+name = "lamp 4"
+asset = "LIB/core/lamp_post"
+pos = [36.20, 0.00, 22.40]
+body = "fixed"
+roles = { "$light" = "#ffbf70" }
+
+[[object]]
+name = "lamp 5"
+asset = "LIB/core/lamp_post"
+pos = [42.60, 0.00, 28.60]
+body = "fixed"
+roles = { "$light" = "#ffbf70" }
+
+[[object]]
+name = "lamp 6"
+asset = "LIB/core/lamp_post"
+pos = [25.40, 0.00, 47.60]
+body = "fixed"
+roles = { "$light" = "#ffbf70" }
+
+[[object]]
+name = "lamp 7"
+asset = "LIB/core/lamp_post"
+pos = [34.60, 0.00, 47.60]
+body = "fixed"
+roles = { "$light" = "#ffbf70" }
+
+[[object]]
+name = "lamp 8"
+asset = "LIB/core/lamp_post"
+pos = [26.40, 0.00, 19.60]
+body = "fixed"
+roles = { "$light" = "#ffbf70" }
+
+# ---- Green ----------------------------------------------------------------------------------------
+
+[[object]]
+name = "tree 1"
+asset = "LIB/core/tree:autumn"
+pos = [12.40, 0.00, 36.60]
+yaw = 30
+body = "fixed"
+
+[[object]]
+name = "tree 2"
+asset = "LIB/core/tree"
+pos = [47.80, 0.00, 36.20]
+yaw = 80
+body = "fixed"
+
+[[object]]
+name = "tree 3"
+asset = "LIB/core/tree"
+pos = [12.60, 0.00, 23.20]
+yaw = 140
+body = "fixed"
+
+[[object]]
+name = "tree 4"
+asset = "LIB/core/tree:autumn"
+pos = [47.60, 0.00, 23.40]
+yaw = 200
+body = "fixed"
+
+[[object]]
+name = "tree 5"
+asset = "LIB/core/tree:autumn"
+pos = [20.40, 0.00, 11.40]
+yaw = 10
+body = "fixed"
+
+[[object]]
+name = "tree 6"
+asset = "LIB/core/tree"
+pos = [39.80, 0.00, 11.60]
+yaw = 60
+body = "fixed"
+
+[[object]]
+name = "bush 1"
+asset = "LIB/core/bush"
+pos = [10.40, 0.00, 33.60]
+yaw = 20
+body = "fixed"
+
+[[object]]
+name = "bush 2"
+asset = "LIB/core/bush"
+pos = [49.70, 0.00, 33.40]
+yaw = 50
+body = "fixed"
+
+[[object]]
+name = "bush 3"
+asset = "LIB/core/bush"
+pos = [10.50, 0.00, 26.20]
+yaw = 70
+body = "fixed"
+
+[[object]]
+name = "bush 4"
+asset = "LIB/core/bush"
+pos = [49.60, 0.00, 26.10]
+yaw = 10
+body = "fixed"
+
+[[object]]
+name = "bush 5"
+asset = "LIB/core/bush"
+pos = [19.60, 0.00, 49.60]
+yaw = 35
+body = "fixed"
+
+[[object]]
+name = "bush 6"
+asset = "LIB/core/bush"
+pos = [40.50, 0.00, 49.40]
+yaw = 80
+body = "fixed"
+
+[[object]]
+name = "bush 7"
+asset = "LIB/core/bush"
+pos = [17.40, 0.00, 12.10]
+yaw = 25
+body = "fixed"
+
+[[object]]
+name = "bush 8"
+asset = "LIB/core/bush"
+pos = [42.40, 0.00, 20.40]
+yaw = 60
+body = "fixed"
+
+[[object]]
+name = "planter 1"
+asset = "LIB/core/planter"
+pos = [19.10, 0.00, 41.20]
+body = "fixed"
+
+[[object]]
+name = "planter 2"
+asset = "LIB/core/planter"
+pos = [40.90, 0.00, 41.20]
+body = "fixed"
+
+[[object]]
+name = "pine 1"
+asset = "LIB/core/pine"
+pos = [4.00, 0.00, 6.00]
+yaw = 47
+body = "none"
+
+[[object]]
+name = "pine 2"
+asset = "LIB/core/pine"
+pos = [9.00, 0.00, 3.00]
+yaw = 94
+body = "none"
+
+[[object]]
+name = "pine 3"
+asset = "LIB/core/tree:tall"
+pos = [17.00, 0.00, 4.00]
+yaw = 141
+body = "none"
+
+[[object]]
+name = "pine 4"
+asset = "LIB/core/pine"
+pos = [25.00, 0.00, 2.60]
+yaw = 188
+body = "none"
+
+[[object]]
+name = "pine 5"
+asset = "LIB/core/pine"
+pos = [34.00, 0.00, 3.60]
+yaw = 235
+body = "none"
+
+[[object]]
+name = "pine 6"
+asset = "LIB/core/tree:tall"
+pos = [42.00, 0.00, 3.00]
+yaw = 282
+body = "none"
+
+[[object]]
+name = "pine 7"
+asset = "LIB/core/pine"
+pos = [50.00, 0.00, 4.40]
+yaw = 329
+body = "none"
+
+[[object]]
+name = "pine 8"
+asset = "LIB/core/pine"
+pos = [56.00, 0.00, 8.00]
+yaw = 16
+body = "none"
+
+[[object]]
+name = "pine 9"
+asset = "LIB/core/tree:tall"
+pos = [3.40, 0.00, 16.00]
+yaw = 63
+body = "none"
+
+[[object]]
+name = "pine 10"
+asset = "LIB/core/pine"
+pos = [4.60, 0.00, 26.00]
+yaw = 110
+body = "none"
+
+[[object]]
+name = "pine 11"
+asset = "LIB/core/pine"
+pos = [3.20, 0.00, 35.00]
+yaw = 157
+body = "none"
+
+[[object]]
+name = "pine 12"
+asset = "LIB/core/tree:tall"
+pos = [4.40, 0.00, 44.00]
+yaw = 204
+body = "none"
+
+[[object]]
+name = "pine 13"
+asset = "LIB/core/pine"
+pos = [56.40, 0.00, 18.00]
+yaw = 251
+body = "none"
+
+[[object]]
+name = "pine 14"
+asset = "LIB/core/pine"
+pos = [55.60, 0.00, 27.00]
+yaw = 298
+body = "none"
+
+[[object]]
+name = "pine 15"
+asset = "LIB/core/tree:tall"
+pos = [56.80, 0.00, 37.00]
+yaw = 345
+body = "none"
+
+[[object]]
+name = "pine 16"
+asset = "LIB/core/pine"
+pos = [55.40, 0.00, 45.00]
+yaw = 32
+body = "none"
+
+[[object]]
+name = "pine 17"
+asset = "LIB/core/pine"
+pos = [4.00, 0.00, 53.00]
+yaw = 79
+body = "none"
+
+[[object]]
+name = "pine 18"
+asset = "LIB/core/tree:tall"
+pos = [56.00, 0.00, 53.00]
+yaw = 126
+body = "none"
+
+# ---- The square: stalls, seats, goods ----------------------------------------------------------
+
+[[object]]
+name = "fruit stall"
+asset = "LIB/core/market_stall:apples"
+pos = [40.60, 0.00, 35.60]
+yaw = -62
+body = "fixed"
+
+[[object]]
+name = "cloth stall"
+asset = "LIB/core/canopy_stall"
+pos = [17.40, 0.00, 23.40]
+yaw = 58
+body = "fixed"
+
+[[object]]
+name = "bench 1"
+asset = "LIB/core/park_bench"
+pos = [26.60, 0.00, 34.60]
+yaw = 205
+body = "fixed"
+
+[[object]]
+name = "bench 2"
+asset = "LIB/core/park_bench"
+pos = [33.60, 0.00, 34.40]
+yaw = 155
+body = "fixed"
+
+[[object]]
+name = "barrel 1"
+asset = "LIB/core/barrel"
+pos = [15.40, 0.00, 33.80]
+body = "fixed"
+
+[[object]]
+name = "barrel 2"
+asset = "LIB/core/cask"
+pos = [16.30, 0.00, 34.30]
+body = "fixed"
+
+[[object]]
+name = "crates"
+asset = "LIB/core/crate_stack"
+pos = [43.30, 0.00, 31.90]
+yaw = 14
+body = "fixed"
+
+[[object]]
+name = "hay"
+asset = "LIB/core/hay_bale:stack"
+pos = [46.00, 0.00, 39.40]
+yaw = 20
+body = "fixed"
+
+[[object]]
+name = "trough"
+asset = "LIB/core/trough"
+pos = [43.60, 0.00, 39.60]
+yaw = 90
+body = "fixed"
+
+[[object]]
+name = "signpost"
+asset = "LIB/core/signpost"
+pos = [32.90, 0.00, 22.80]
+body = "fixed"
+
+[[object]]
+name = "sacks"
+asset = "LIB/core/sack"
+pos = [41.90, 0.00, 37.60]
+body = "fixed"
+
+[[object]]
+name = "urn"
+asset = "LIB/core/urn"
+pos = [18.60, 0.00, 40.40]
+body = "fixed"
+
+[[object]]
+name = "smithy bucket"
+asset = "LIB/core/bucket"
+pos = [19.40, 0.00, 31.30]
+body = "fixed"

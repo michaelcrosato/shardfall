@@ -67,6 +67,10 @@ pub struct Piece {
     pub y1: f32,
     #[serde(default = "default_color")]
     pub color: String,
+    /// A library material (`MAT/flagstones`) over the colour, laid in world space so
+    /// neighbouring tiles join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
     #[serde(default)]
     pub look: Look,
     /// Explosions remove it.
@@ -101,6 +105,7 @@ impl Piece {
             y0,
             y1,
             color: color.into(),
+            material: None,
             look: Look::Cel,
             destructible: false,
             rounded: false,
@@ -509,6 +514,7 @@ impl Layout {
                 if p.ghost {
                     b = b.with_flags(block_flags::GHOST);
                 }
+                b.material = p.material.clone();
                 b.crumble = p.crumble;
                 b.regrow = p.regrow;
                 b.strength = p.strength;

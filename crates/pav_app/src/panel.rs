@@ -123,7 +123,7 @@ impl Panel {
     fn time_section(&mut self, ui: &mut egui::Ui, ctl: &mut TimeControl, stats: &SimStats, actions: &mut Vec<PanelAction>) {
         egui::CollapsingHeader::new("Time").default_open(true).show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.button(if ctl.paused { "▶ Play (F6)" } else { "⏸ Pause (F6)" }).clicked() {
+                if ui.button(if ctl.paused { "Play (F6)" } else { "Pause (F6)" }).clicked() {
                     ctl.paused = !ctl.paused;
                 }
                 if ui.button("Step (F7)").clicked() {
@@ -307,6 +307,20 @@ pub(crate) fn param_widget(ui: &mut egui::Ui, p: &ParamInfo, changes: &mut Vec<(
                 let r = ui.checkbox(&mut b, &name);
                 if r.changed() {
                     changes.push((p.path.clone(), ParamValue::Bool(b)));
+                }
+                r
+            }
+            (ParamKind::Color, v) => {
+                let hex = match v {
+                    ParamValue::Text(t) => t.as_str(),
+                    _ => "",
+                };
+                // Empty: the parameter's own colour (it starts from white here).
+                let mut c = egui::Color32::from_hex(hex).unwrap_or(egui::Color32::WHITE);
+                let r = ui.color_edit_button_srgba(&mut c);
+                ui.label(&name);
+                if r.changed() {
+                    changes.push((p.path.clone(), ParamValue::Text(format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()))));
                 }
                 r
             }

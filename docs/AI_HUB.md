@@ -14,18 +14,20 @@ own name).
 the online mode each round from its `hub:multiplayer`. `scripts/pack_single_html.py --hub
 web/hub.json` writes the hub's head:
 
-- the session client (`web/hub/session.js`, the hub's own file, unmodified: client 1.4.0) as the
+- the session client (`web/hub/session.js`, the hub's own file, unmodified: client 1.6.0) as the
   first script, right after `<meta charset>`;
 - the catalogue's tags from `web/hub.json` (name, tagline, description, theme colour, type, genre,
   tags, controls, harness, `hub:webgpu`), `hub:model` and `hub:effort` from the command line
   (the model that wrote the build, as its maker names it: never written into the repository),
   the emblem as the icon (an SVG, made in the packer);
-- `hub:players` 1-4, `hub:multiplayer` (`parallel 1-4, ghost 1-4, shared-world co-op 1-4,
-  shared-world versus 2-4, moments 1-4, same-screen co-op 2-4`) and `hub:dualsense` (the
-  DualSense's extras the game uses);
-- the session tags (`hub:session` 1, shared world as the mode when nothing says which, 1-4
-  players, goal, how-to, 8 minutes), each online mode's own goal (`hub:session-goal-parallel`,
-  `-ghost`, `-co-op`, `-versus`, `-moments`) and one `hub:moment` tag per moment;
+- `hub:players`, `hub:multiplayer` (`parallel 1-4, ghost 1-4, shared-world co-op 1-4, shared-world
+  versus 2-4, moments 1-4, same-screen co-op 2-4`), `hub:saves`, `hub:play-start` and
+  `hub:dualsense`;
+- the session tags (shared world as the mode when nothing says which, 1-4 players, goal, how-to, 8
+  minutes), each online mode's own goal, and one tag per challenge: `hub:moment`, `hub:short`,
+  `hub:medium`, `hub:long` (`challenges` in `web/hub.json`; a test keeps them equal to
+  `game/trials.toml`). What each tag may say is the hub's checker's business: the packer writes them
+  as they are, and `scripts/hub-package.sh` runs the checker;
 - the `game-lines` block (`pav lines`), then the fonts as `font-NAME` blocks before `</body>`.
 
 `web/index.html` holds the page's bridge to the client (`window.shardfallHub`): it connects as
@@ -48,8 +50,7 @@ session the hub's own modes play instead.
 In 52in1 the game finds the player's settings at `window.AIHubSettings` (the hub's companion
 script puts it there on every game page, in a session or not); the bridge hands them to the
 game as JSON (`hub::settings`), and again whenever the player changes them over the game.
-Shardfall has no music, so `effects` multiplies the game's own effects volume and `music` has
-nothing to scale; the hub applies the master volume and scales every rumble by `vibration`
+`effects` and `music` multiply the game's own two volumes; the hub applies the master volume and scales every rumble by `vibration`
 itself. Outside 52in1 there are no settings and the game plays as it is.
 
 ## The DualSense
@@ -214,38 +215,33 @@ twice).
   still takes 0.5-1 s a frame (4-5 s for the first, while it compiles), whatever is switched off:
   the logic above is what keeps a round right there.
 
-### Moments: "Clear each moment's goal before its time runs out"
-A round of moments is three short moments, each loaded afresh: `info.moment` names one of
-`pav_core::arpg::moments::MOMENTS` (the scene `moment/<id>` in the tools). Each is the Proving
-Grounds with one goal and a fixed hero, the same on every copy (built from the round's seed and
-the moment's name): no portal, no waves of its own, no loot.
-
-| Moment | Verb | Seconds | Goal |
-|---|---|---|---|
-| `pack` | defeat | 25 | Defeat every monster in the pack |
-| `champion` | defeat | 30 | Slay the champion and its guards |
-| `swarm` | survive | 20 | Stay alive while the swarm closes in |
-| `gold` | collect | 20 | Grab every pile of gold before time runs out |
-
-The game decides the outcome in the simulation (`moments::update`): every monster down or every
-pile picked up clears it, a fallen hero fails it (no respawn), and the clock running out clears
-`swarm` and fails the rest. The copy reports `result({ won, time })` once, the moment it is
-decided, then holds the world still; at `time-up` a moment still going is reported as it stands
-(the page reports it itself if the frame is too slow). The HUD shows the goal, the time left as a
-bar, how many are left, and the outcome as a banner; in `gold` each pile has a ring, and an arrow
-on the screen's edge points to piles out of view. Measured with `autoplay` (seeds 1-5), the bot
-clears pack 5 of 5 and champion 3 of 5 and survives the swarm 5 of 5 at 40-100% life;
-`pav_core/tests/moments.rs` walks the gold in under 80% of its time on seeds 1-5.
+### Challenges: "Clear each moment's goal before its time runs out"
+A round deals three moments (3-15 s each), or one short, medium or long challenge, each loaded
+afresh: `info.moment` names one of `game/trials.toml` (`pav_core::arpg::trials`, the scene
+`trial/<id>`): a stage of its own or a designed level, a fixed hero, one goal (defeat, survive,
+collect, reach, break, slay, descend, or as many as you can), the same on every copy (built from
+the round's seed and the trial's name). The game decides inside the simulation; the copy reports
+`result({ won, time, score, target, label })` once, the moment it is decided, or as it stands at
+time-up (the page reports it itself if the frame is too slow), then holds the world still. Outside
+the hub the plaza's hourglass plays them one after another until three are missed (the scene
+`trials`), a little faster each time, and keeps the best run. `pav_core/tests/trials.rs`: the bot
+clears every moment on most seeds, and standing still clears none.
 
 ### Parallel and ghost: "Descend as deep as you can"
 Each copy plays its own round from the same start. Progress about once a second: the score is
 depth x 1000 + kills (`round::score`), the label `session.progress` ("Depth 3, 41 kills") in the
 player's language. At time-up the result (`score`, and the depth and kills as stats).
 
-Ghost: each copy sends its hero's look once (the puppet definition, weapon included) and ten
-times a second where it is and its pose (`PuppetState`, unreliable). The others' heroes are drawn
-where they are, on the same depth, with the seat's colour and the player's name over them. They
-are view objects added to the frame (`Round::ghost_objects`): this copy's world never sees them.
+Ghost (`pav_app::ghost`): each copy sends its hero's look once (the puppet definition, weapon
+included) and thirty times a second where it is and its pose (`PuppetState`, zeros left out: under
+900 bytes, unreliable). The others are shown between two reports, as far behind as the latest of
+the late ones came, so lost and late packets don't show; past the last report they keep going for
+0.16 s. They are drawn on the same depth with the seat's colour and the player's name over them,
+as view objects (`ViewBuilder::extra`): this copy's world never sees them.
+
+A game of the hook (`pav_core::games`) plays both modes the same way with nothing written for it:
+its page's own scene from the round's seed, `Game::score` as progress and result, its own end (a
+win or a loss) as the round's.
 
 ### Shared world: co-op "Clear the depths together", versus "Slay more monsters than the others"
 All players' heroes in one world, run by the host (`pav_app::coop`, `pav_core::arpg::party`):
@@ -256,13 +252,22 @@ All players' heroes in one world, run by the host (`pav_app::coop`, `pav_core::a
   rule written for one hero holds for all. Monsters go for the nearest living hero, with a flow
   field per hero; the kill counts for whoever made it; every hero gains the experience; drops
   fall once and go to whoever picks them up. Travel takes the whole party down.
-- **The network.** Players send the host what they do (`in`: their inputs, a few ticks a
-  message). The host runs the world: each tick it takes every seat's input (one that hasn't come
-  repeats the last, with no new presses; it never waits), applies it, and sends the tick's
-  inputs to everyone in bundles (`b`, four ticks each, 15 a second). Every copy runs the same
-  world from the bundles: one browser build, no clock, every random number from the seed, so the
-  worlds stay the same; the host adds a hash of its world every two seconds (`h`) and a copy that
-  differs logs it. Inputs travel quantized and the host applies its own the same way.
+- **The network** (`pav_app::net`, bytes in `wire.rs`). Every copy steps the same world with the
+  same inputs, so what travels is inputs: the host's ticks (each seat's input, how many of the
+  player's own it used, who leaves) and a guest's inputs, each said again until the other side has
+  them, 32 times a second, unreliably, under 1,100 bytes. Nothing waits for a lost packet; a guest
+  far behind gets the stretch it lacks once, reliably. The host steps on time whatever has come: a
+  player whose input is late keeps doing what they did, one whose inputs bunched up catches up two
+  at a time. A guest shows the world 4-16 ticks behind the newest it has, a hair faster or slower to
+  stay there. The host's world hash goes along every two seconds, and a copy that differs logs it.
+- **A player's own hero answers at once.** On a guest's copy it is played ahead of the world by the
+  same code (`pav_core::arpg::ahead`), against the world as it stands, touching nothing in it; when
+  the world, having used the same inputs, has it elsewhere, it is taken from there again and slides
+  over the difference. Its steps, swings and rolls sound when they happen, not when the world has
+  them.
+- **How it looks**, by the hub's own test (`lib/hub/smooth.js`, 150 ± 50 ms, 5% lost): others stand
+  still in 0-1% of the frames (15% passes), no jumps, 54-90 ms behind what the network took (250).
+  Every copy says where it draws each player (`AIHub.drawn`).
 - **Seats.** The first player plays the game's own hero, the others are party members; each copy
   shows its own hero (`Sim::viewer`, outside the shared state). A host with no player of its own
   (the hub's server) runs the world and draws little.
@@ -272,23 +277,21 @@ All players' heroes in one world, run by the host (`pav_app::coop`, `pav_core::a
   player shares one place in the standings and `won` says whether the party got deep enough; in
   versus the standings go by kills, most first. The kills are the scores either way.
 
+## Saves
+AI Hub Saves v1 (`pav_app::save`): `shardfall_save` holds the hero and the others in the hall,
+`shardfall_best` the best run in the trials; `hub:saves` names both, and settings are under
+`shardfall_prefs`, which stays on the device. The hero is written within a second of a step forward
+(a level, a find, a purchase, a skill, a place), every ten seconds while anything else changes, and
+as the page is hidden; never before play, and never a trial's or a round's hero. A save of a newer
+build, or a damaged one, is left as it is: the rift asks before a new hero takes its place, as the
+menu does. A game of the hook keeps what `Game::keep` returns under `<key>_save`.
+
 ## Testing
-`pav_core/tests/coop.rs` checks the party (each hero by its own input, a member's casts and
-respawn, the same inputs giving the same world). The hub's harness plays the hub around the page:
-
-```bash
-mkdir -p .cache/harness && cd .cache/harness
-for f in harness.html bridge.js round.js; do curl -fsSO https://52in1.com/lib/hub/$f; done
-cp ../../target/hub/pages/shardfall.html . && python3 -m http.server 8765
-```
-
-then open `http://localhost:8765/harness.html?game=shardfall.html&players=2&auto=1` with
-`&mode=parallel`, `&mode=ghost`, `&mode=shared-world&how=co-op`, `&mode=shared-world&how=versus`
-or `&mode=moments` (`&moment=pack,gold,swarm` picks the moments), and the hub's own cases
-(`players=4&latency=150&jitter=50&loss=5`, `scenario=host-leave`, `players=2&scenario=server`)
-in Chromium with WebGPU; it passes when `window.__hubCheck.pass` is true. Headless, Chromium
-needs `--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader
---use-angle=swiftshader`.
+`scripts/hub-check.sh` plays the hub's own check (its `scripts/hub-check.mjs`) around the page: every
+online mode at 1 to 4 players on a poor network, the host leaving, a host with no player, every
+challenge, and the game on its own. `--runs standard --players 2 --no-solo` is a quick one, `--soft`
+draws without a GPU. The smoothness test needs 20 frames a second. The network itself is tested
+without a browser: `cargo test -p pav_app net:: ghost:: -- --nocapture`.
 
 In 52in1's own hub (its Wall, Settings, frame host and companion, as its settings test serves
 them) with a stand-in DualSense for WebHID, `scripts/hub_live.mjs` plays Shardfall as a player
@@ -342,11 +345,10 @@ carries no `multiplayer` or `moments` fields, so the live hub deals only shared-
 it scans a new page's `hub:*` tags (the script serves the entry as a scan would write it).
 
 ## The package
-`scripts/hub-package.sh --model NAME --effort LEVEL` builds the page, puts it in
-`target/hub/package/games/shardfall.html`, takes the three screenshots with
-`scripts/hub_covers.py` (`covers/shardfall/0.jpg` the opening view on the plaza, `1.jpg` the Proving Grounds,
-`2.jpg` a descent level: 640 x 480 baseline JPEG at quality 58, from a 960 x 720 window at scale
-2/3) and runs the hub's checker on the folder. The package is handed over, not committed (it
+`scripts/hub-package.sh --model NAME --effort LEVEL --build vN` builds the page (`target/hub/package/
+games/shardfall-vN.html`), takes the three screenshots with `scripts/hub_covers.py` (the opening
+view on the plaza, a fight, a level: 1920 x 1440 baseline JPEG at quality 90) and runs the hub's
+checker on the folder. The package is handed over, not committed (it
 holds the build and its images); importing it into the hub is the hub's step (`pnpm ingest`).
 The wall holds Shardfall since the first package (2026-11-13 the checker found it there), so a
 new package is a new build: `--build v2` (then v3...) names the page `shardfall-v2.html`, which

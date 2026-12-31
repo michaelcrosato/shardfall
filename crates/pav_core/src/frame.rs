@@ -208,6 +208,39 @@ pub enum SimEvent {
     Travel {
         place: u32,
     },
+    /// A sound by its name (sound/sounds.toml, or a game's own), at `pos` or everywhere alike.
+    Sound {
+        name: std::borrow::Cow<'static, str>,
+        pos: Option<Vec3>,
+        gain: f32,
+        pitch: f32,
+    },
+}
+
+impl SimEvent {
+    /// Plays the sound `name` at `pos`.
+    pub fn sound(name: &'static str, pos: Vec3) -> Self {
+        Self::Sound { name: name.into(), pos: Some(pos), gain: 1.0, pitch: 1.0 }
+    }
+}
+
+/// What is heard all the time: the music and the room around it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Ambience {
+    /// A track of sound/music.toml, or of the game's own.
+    pub music: Option<String>,
+    /// 0 calm .. 1 the thick of it: parts of the track come and go by it.
+    pub intensity: f32,
+    /// The room: how long it echoes (0 a closet .. 1 a cathedral) and how loud (0..1).
+    pub echo: f32,
+    pub wet: f32,
+}
+
+impl Default for Ambience {
+    fn default() -> Self {
+        Self { music: None, intensity: 0.0, echo: 0.4, wet: 0.5 }
+    }
 }
 
 /// The room the player is in, for the HUD (info card, control guide, camera defaults).
@@ -258,6 +291,12 @@ pub struct HudFrame {
     /// A `games` game's prompts (`Game::prompts`): an action (`pav_ui::controls`) and what it
     /// does; the window draws the device's own glyphs for each.
     pub prompts: Vec<(String, String)>,
+    /// A `games` game's own HUD, menu, camera and mouse (`Game::screen`), and how well it goes
+    /// (`Game::score`).
+    pub screen: Option<std::sync::Arc<crate::games::Screen>>,
+    pub score: Option<(f64, String)>,
+    /// That game is won or lost.
+    pub over: bool,
     /// The pavilion's plaza (`crate::plaza`), while the player is on it.
     pub plaza: Option<PlazaHud>,
     /// The car the player drives (`crate::vehicle`): its gear for the HUD.
@@ -281,6 +320,8 @@ pub struct PlazaHud {
     pub near: Option<usize>,
     /// The player's feet.
     pub feet: Vec3,
+    /// The player has walked into the rift: through it to Shardfall.
+    pub through: bool,
 }
 
 /// Physics counters for the stats overlay.
@@ -312,11 +353,16 @@ pub struct RenderFrame {
     pub focus_is_player: bool,
     pub player: Option<EntityId>,
     pub puppet_def: PuppetDef,
+    /// The room the player is in.
     pub room: Option<RoomInfo>,
+    /// The room file whose camera and view hold here: `room`, else the plaza's
+    /// (`World::scenery`).
+    pub scenery: Option<RoomInfo>,
     /// The simulation's configuration (shared; changes when rooms override parameters).
     pub config: std::sync::Arc<crate::sim::SimConfig>,
     pub events: Vec<SimEvent>,
     pub projectiles: Vec<ProjectileView>,
+    pub ambience: Ambience,
     pub hud: HudFrame,
     /// Shardfall state for the view and HUD (None outside the game).
     pub game: Option<std::sync::Arc<crate::arpg::GameFrame>>,

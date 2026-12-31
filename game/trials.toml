@@ -1,0 +1,339 @@
+# Trials: short challenges, each a goal reached or missed in seconds or minutes. The plaza's
+# hourglass runs the moments one after another, faster and faster, until three are missed;
+# 52in1 deals them in its rounds (docs/AI_HUB.md): every copy builds the same one from the
+# round's seed. Each is a scene, `trial/<id>`; the whole run is `trials`.
+#
+#   id        its name in the game and in 52in1's tags (lowercase, digits, hyphens)
+#   kind      moment (3-15 s) | short (up to 150 s) | medium (300) | long (600)
+#   verb      what the player does, one of 52in1's verbs
+#   seconds   how long it lasts
+#   goal      what decides it:
+#               defeat   every monster down            score: how many of them
+#               collect  every pile of gold            score: piles
+#               survive  still standing at the end     score: seconds lasted
+#               reach    stand on the mark             score: metres of the way
+#               break    every keg blown, every totem down   score: how many
+#               slay     the boss                      score: percent of its life
+#               descend  `target` levels down          score: levels
+#               most     as many monsters, or piles (`most = "gold"`), as they can; `target` is
+#                        what a good first try makes
+#   level     the hero's level (a fresh hero of that level, the same on every copy)
+#   fragile   true: the first wound ends it
+#   text      the goal in English, as 52in1's tag says it (at most 60 letters); the line the
+#             player reads is `trial.<id>` in lines.toml (an id's hyphens as underscores)
+#
+# Where it happens: a level of the descent (`depth = 1`), or a stage of its own. A stage's
+# places are metres, x east and z south, mirrored left to right by half the seeds:
+#   theme     themes.toml
+#   rooms     [[x0, z0, x1, z1], ...]; halls = [[x0, z0, x1, z1, a, b]] join rooms a and b
+#   crumble, ice   rooms whose floor falls away behind the hero, or slides
+#   hero      where the hero starts; way = the points of the way to the mark (the last one),
+#             which `reach` measures and the tests' player walks
+#   foes      { family = one of these at random, at, n, level, rarity, awake, spread }, or
+#             { boss = "hollow_king", at }; waves = { every, n, level, from, family } keep coming
+#   kegs, totems, gold   [[x, z], ...]
+#   spikes [[x, z, phase]]   lava [[x, z, radius]]   gates [[x, z, x2, z2]]
+#   wind [[x0, z0, x1, z1, dx, dz]]   walls [[x0, z0, x1, z1, height]]
+
+# ------------------------------------------------------------------------------------ Moments
+[[trial]]
+id = "pack"
+kind = "moment"
+verb = "defeat"
+seconds = 15
+goal = "defeat"
+level = 10
+text = "Defeat every monster in the pack"
+theme = "overgrown_ruins"
+rooms = [[-11, -11, 11, 11]]
+hero = [0, 6]
+foes = [{ family = ["ghoul", "skitterer", "spitter"], at = [0, -4], n = 6, level = 8, awake = true }]
+
+[[trial]]
+id = "champion"
+kind = "moment"
+verb = "defeat"
+seconds = 15
+goal = "defeat"
+level = 16
+text = "Slay the champion and its guards"
+theme = "ashen_halls"
+rooms = [[-11, -11, 11, 11]]
+hero = [0, 6]
+foes = [
+  { family = ["bonecrusher", "ashdrake", "ghoul"], at = [0, -4], n = 1, level = 7, rarity = "rare", awake = true },
+  { family = ["ghoul", "spitter"], at = [0, -7], n = 2, level = 7, awake = true },
+]
+
+[[trial]]
+id = "swarm"
+kind = "moment"
+verb = "survive"
+seconds = 12
+goal = "survive"
+level = 6
+text = "Stay alive while the swarm closes in"
+theme = "obsidian_rift"
+rooms = [[-13, -13, 13, 13]]
+hero = [0, 0]
+waves = { every = 1.8, n = 6, level = 10, from = 11.0, family = ["ghoul", "skitterer"] }
+
+[[trial]]
+id = "gold"
+kind = "moment"
+verb = "collect"
+seconds = 12
+goal = "collect"
+level = 8
+text = "Grab every pile of gold"
+theme = "sunken_temple"
+rooms = [[-13, -11, 13, 11]]
+hero = [0, 8]
+gold = [[-9, 5], [-10, -5], [-2.5, -8], [5, -6], [10, -1], [8, 7]]
+foes = [{ family = ["ghoul"], at = [0, -1], n = 4, level = 5, awake = true }]
+
+[[trial]]
+id = "keg-chain"
+kind = "moment"
+verb = "destroy"
+seconds = 10
+goal = "break"
+level = 8
+text = "Blow up every powder keg"
+theme = "bone_crypts"
+rooms = [[-12, -10, 12, 10]]
+hero = [0, 7]
+kegs = [[-9, -6], [-7, -4.5], [-8.6, -2.6], [-6.4, -6.6], [9, -6], [7, -4.5], [8.6, -2.6], [6.4, -6.6]]
+
+[[trial]]
+id = "powder-nap"
+kind = "moment"
+verb = "destroy"
+seconds = 10
+goal = "defeat"
+level = 9
+text = "Hit the keg to wipe out the sleeping pack"
+theme = "bone_crypts"
+rooms = [[-11, -11, 11, 11]]
+hero = [0, 8]
+kegs = [[0, -4], [-2.4, -5.6], [2.4, -5.6]]
+foes = [{ family = ["ghoul"], at = [0, -4.6], n = 10, level = 6, awake = false, spread = 0.7 }]
+
+[[trial]]
+id = "spike-run"
+kind = "moment"
+verb = "reach"
+seconds = 12
+goal = "reach"
+level = 8
+fragile = true
+text = "Cross the spikes to the light, unhurt"
+theme = "ashen_halls"
+rooms = [[-4, -16, 4, 14]]
+hero = [0, 12]
+way = [[0, 12], [0, 8.4], [0, 2.4], [0, -3.6], [0, -9.6], [0, -13.5]]
+spikes = [[-2, 6, 0.0], [2, 6, 0.0], [-2, 0, 1.0], [2, 0, 1.0], [-2, -6, 2.0], [2, -6, 2.0]]
+
+[[trial]]
+id = "crumble-run"
+kind = "moment"
+verb = "escape"
+seconds = 9
+goal = "reach"
+level = 8
+fragile = true
+text = "Run! The floor is falling away"
+theme = "frost_caverns"
+rooms = [[-4, 12, 4, 18], [-4, -14, 4, 12], [-4, -20, 4, -14]]
+halls = [[-4, 12, 4, 12, 0, 1], [-4, -14, 4, -14, 1, 2]]
+crumble = [1]
+hero = [0, 15]
+way = [[0, 15], [2.5, 6], [2.5, 1.5], [-2.5, -2.5], [-2.5, -6.5], [0, -17]]
+walls = [[-4, 3, 1, 4, 1.4], [-1, -5, 4, -4, 1.4]]
+foes = [{ family = ["skitterer"], at = [0, 17.3], n = 5, level = 12, awake = true, spread = 0.5 }]
+
+[[trial]]
+id = "lava-path"
+kind = "moment"
+verb = "reach"
+seconds = 12
+goal = "reach"
+level = 8
+fragile = true
+text = "Pick a way through the lava to the light"
+theme = "ashen_halls"
+rooms = [[-9, -14, 9, 14]]
+hero = [0, 12]
+way = [[0, 12], [-3.4, 9], [-4.4, 5.6], [0.3, 1.2], [4.6, -2.8], [3.8, -7], [0, -11.5]]
+lava = [[1.6, 8, 2.6], [-7.8, 3, 2.4], [-4.6, 0.4, 2.6], [5, 2.6, 2.8], [0.2, -4.2, 2.6], [-5, -6.4, 3.0], [8, -7.4, 2.6], [-1, -8.4, 1.6]]
+
+[[trial]]
+id = "wind-ride"
+kind = "moment"
+verb = "reach"
+seconds = 11
+goal = "reach"
+level = 8
+fragile = true
+text = "Ride the winds past the lava to the light"
+theme = "storm_spire"
+rooms = [[-10, -14, 10, 14]]
+hero = [-7, 12]
+way = [[-7, 12], [-7, 5.5], [7, 5.5], [7, -3], [-7, -3], [-7, -11.5]]
+wind = [[-9.5, 3.5, 9, 7.5, 1, 0], [-9, -5, 9.5, -1, -1, 0]]
+lava = [[-1.5, 10.6, 2.9], [3.8, 11, 2.7], [-2.6, 1.3, 1.9], [2, 1.2, 1.9], [-0.4, -9, 3.2], [5.4, -9.4, 3.0]]
+
+[[trial]]
+id = "last-breath"
+kind = "moment"
+verb = "dodge"
+seconds = 10
+goal = "survive"
+level = 8
+fragile = true
+text = "One wound ends it: dodge every blow"
+theme = "bone_crypts"
+rooms = [[-10, -10, 10, 10]]
+hero = [0, 5]
+foes = [{ family = ["bonecrusher"], at = [0, -4], n = 2, level = 10, awake = true, spread = 3.0 }]
+
+[[trial]]
+id = "crossfire"
+kind = "moment"
+verb = "dodge"
+seconds = 10
+goal = "survive"
+level = 8
+fragile = true
+text = "Don't get hit by the spitters"
+theme = "fungal_hollows"
+rooms = [[-10, -10, 10, 10]]
+hero = [0, 0]
+walls = [[-3.4, -2.6, -2.2, 2.6, 1.6], [2.2, -2.6, 3.4, 2.6, 1.6]]
+foes = [
+  { family = ["spitter"], at = [-8.4, -8.2], n = 1, level = 8, awake = true },
+  { family = ["spitter"], at = [8.4, -8.2], n = 1, level = 8, awake = true },
+  { family = ["spitter"], at = [-8.4, 8.2], n = 1, level = 8, awake = true },
+  { family = ["spitter"], at = [8.4, 8.2], n = 1, level = 8, awake = true },
+]
+
+[[trial]]
+id = "wards"
+kind = "moment"
+verb = "destroy"
+seconds = 14
+goal = "break"
+level = 14
+text = "Smash the two ward totems"
+theme = "overgrown_ruins"
+rooms = [[-12, -10, 12, 10]]
+hero = [0, 7]
+totems = [[-8, -5], [8, -5]]
+foes = [{ family = ["ghoul"], at = [0, -4], n = 5, level = 8, awake = true }]
+
+[[trial]]
+id = "rift-pick"
+kind = "moment"
+verb = "find"
+seconds = 12
+goal = "reach"
+level = 8
+text = "One rift leads to the light: find it"
+theme = "obsidian_rift"
+rooms = [[-10, 2, 10, 14], [-10, -14, -2, -4], [2, -14, 10, -4]]
+hero = [0, 11]
+way = [[0, 11], [5.5, 6.2], [6, -11.2]]
+gates = [[-6, 6, -6, -7.5], [0, 5, -4, -12], [6, 6, 6, -7.5]]
+mark_glow = true
+
+# ------------------------------------------------------------------------------------- Shorts
+[[trial]]
+id = "way-down"
+kind = "short"
+verb = "find"
+seconds = 150
+goal = "descend"
+target = 1
+level = 5
+text = "Find the way down before time runs out"
+depth = 1
+
+[[trial]]
+id = "slaughter"
+kind = "short"
+verb = "defeat"
+seconds = 120
+goal = "most"
+target = 60
+level = 10
+text = "Fell as many as you can in two minutes"
+theme = "ashen_halls"
+rooms = [[-15, -15, 15, 15]]
+hero = [0, 0]
+waves = { every = 4.0, n = 7, level = 8, from = 13.0, family = ["ghoul", "skitterer", "spitter", "bile_ooze"] }
+
+[[trial]]
+id = "treasure"
+kind = "short"
+verb = "collect"
+seconds = 90
+goal = "most"
+most = "gold"
+target = 28
+level = 9
+text = "Carry off as much gold as you can"
+theme = "sunken_temple"
+rooms = [[-15, -13, 15, 13]]
+hero = [0, 0]
+waves = { every = 6.0, n = 4, level = 7, from = 12.0, family = ["ghoul", "skitterer"] }
+
+[[trial]]
+id = "hollow-king"
+kind = "short"
+verb = "defeat"
+seconds = 150
+goal = "slay"
+level = 9
+text = "Bring down the Hollow King"
+theme = "bone_crypts"
+rooms = [[-15, -15, 15, 15]]
+hero = [0, 9]
+foes = [{ boss = "hollow_king", at = [0, -7], level = 5 }]
+
+# ------------------------------------------------------------------------------------ Mediums
+[[trial]]
+id = "three-down"
+kind = "medium"
+verb = "reach"
+seconds = 300
+goal = "descend"
+target = 3
+level = 7
+text = "Go three levels down in five minutes"
+depth = 1
+
+[[trial]]
+id = "cinder-wyrm"
+kind = "medium"
+verb = "defeat"
+seconds = 300
+goal = "slay"
+level = 14
+text = "Bring down the Cinder Wyrm"
+theme = "ashen_halls"
+rooms = [[-16, -16, 16, 16]]
+hero = [0, 10]
+lava = [[-11, -4, 2.4], [11, -4, 2.4], [0, 14, 1.6]]
+foes = [{ boss = "cinder_wyrm", at = [0, -7], level = 9 }]
+
+# -------------------------------------------------------------------------------------- Longs
+[[trial]]
+id = "deep-dive"
+kind = "long"
+verb = "reach"
+seconds = 600
+goal = "descend"
+target = 6
+level = 9
+text = "Six levels down in ten minutes"
+depth = 1

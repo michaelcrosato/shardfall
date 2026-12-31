@@ -1,0 +1,22 @@
+{"format":2,"name":"hourglass","unit":"cm","mat":"wood",
+"description":"A great hourglass in a turned wooden frame bound in gold, its sand aglow ($light).",
+"tags":["hourglass","time","timer","trial","magic","sand"],
+"category":"furniture",
+"materials":{
+"glass":{"color":"#cfe6ee"},
+"gold":{"base":"MAT/gold_trim"},
+"sand":{"color":"$light","look":"unlit","emissive":0.5},
+"wood":{"base":"MAT/oak_planks"}},
+"parts":{
+"foot":{"type":"cylinder","radius":46,"height":12,"segments":20,"pos":[0,6,0]},
+"foot_rim":{"type":"cylinder","radius":49,"height":4,"segments":20,"pos":[0,13,0],"mat":"gold"},
+"head":{"type":"cylinder","radius":46,"height":12,"segments":20,"pos":[0,160,0]},
+"head_rim":{"type":"cylinder","radius":49,"height":4,"segments":20,"pos":[0,153,0],"mat":"gold"},
+"knob":{"type":"sphere","radius":7.5,"pos":[0,84,0],"mat":"gold","radial":{"count":4,"radius":40,"start":45}},
+"post":{"type":"cylinder","radius":4.5,"height":138,"segments":8,"pos":[0,84,0],"radial":{"count":4,"radius":40,"start":45}},
+"rim_dn":{"type":"torus","radius":33,"minor_radius":1.6,"pos":[0,40,0],"mat":"glass"},
+"rim_up":{"type":"torus","radius":33,"minor_radius":1.6,"pos":[0,128,0],"mat":"glass"},
+"sand_low":{"type":"cone","radius":32,"height":34,"segments":18,"pos":[0,33,0],"mat":"sand","light":{"color":"$light","radius":420,"intensity":1,"pulse":0.3}},
+"sand_top":{"type":"cone","radius":25,"height":34,"segments":18,"pos":[0,108,0],"pitch":180,"mat":"sand"},
+"thread":{"type":"cylinder","radius":1.6,"height":60,"segments":6,"pos":[0,66,0],"mat":"sand","solid":false},
+"waist":{"type":"torus","radius":7,"minor_radius":2.6,"pos":[0,84,0],"mat":"gold"}}}

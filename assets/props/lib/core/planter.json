@@ -1,0 +1,27 @@
+{"format":2,"name":"planter","unit":"cm","mat":"stone",
+"description":"A stone planter box of earth with leafy flowers in it.",
+"tags":["planter","flowers","garden","pot","town","street"],
+"category":"vegetation",
+"materials":{
+"earth":{"color":"#4b3a2b"},
+"leaf":{"color":"#5d9450"},
+"pale":{"color":"#fff0c2"},
+"pink":{"color":"#f58fb0"},
+"stone":{"base":"MAT/pillar_stone"},
+"warm":{"color":"#ff9d5c"}},
+"parts":{
+"front":{"type":"box","size":[160,38,12],"pos":[0,19,29],"mirror":"z"},
+"lip":{"type":"rounded_box","size":[168,7,16],"radius":2,"pos":[0,41,29],"mirror":"z"},
+"lip_side":{"type":"rounded_box","size":[16,7,44],"radius":2,"pos":[74,41,0],"mirror":"x"},
+"row":{"pos":[0,33,0],"solid":false,"array":{"count":4,"step":[32,0,0]},"jitter":{"pos":[4,0,1.5],"rot":[0,14,0],"scale":[0.88,1.08]},"parts":{
+  "leaf":{"type":"ellipsoid","size":[34,30,32],"pos":[0,12,0],"mat":"leaf","sway":"leaves"},
+  "one":{"type":"sphere","radius":6,"pos":[-8,30,6],"mat":"warm","sway":"leaves"},
+  "three":{"type":"sphere","radius":5,"pos":[2,24,11],"mat":"pale","sway":"leaves"},
+  "two":{"type":"sphere","radius":5.5,"pos":[9,27,-4],"mat":"pink","sway":"leaves"}}},
+"side":{"type":"box","size":[12,38,46],"pos":[74,19,0],"mirror":"x"},
+"soil":{"type":"box","size":[138,32,48],"pos":[0,17,0],"mat":"earth"}},
+"params":{
+"length":{"range":[80,320],"set":{"front.size.0":1,"lip.size.0":1.05,"lip_side.pos.0":0.4625,"row.array.step.0":0.2,"side.pos.0":0.4625,"soil.size.0":0.8625}}},
+"presets":{
+"long":{"length":260},
+"short":{"length":90}}}

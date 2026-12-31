@@ -61,7 +61,7 @@ fn errors_name_the_path_and_a_fix() {
         got,
         [
             r#"color: unknown role "$wal" (expected $floor, $floor2, $wall, $pillar, $accent, $light) — did you mean "$wall"?"#,
-            r#"look: unknown look "toon" (expected flat, cel, lit, unlit) — cel is the toon look"#,
+            r#"look: unknown look "toon" (expected flat, cel, lit, unlit, rift) — cel is the toon look"#,
             "scale: 20 is outside 0.1 to 10",
             "layers[0].size[0]: 0.05 is outside 0.1 to 100000 cm — lengths are in cm: 0.05 m is 5",
             "layers[0].cells: 5 cell colours; cells takes 2-4 — keep at most 4",

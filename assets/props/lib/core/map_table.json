@@ -1,0 +1,30 @@
+{"format":2,"name":"map_table","unit":"cm","mat":"wood",
+"description":"A broad oak table with a great map across it: coloured lands, glowing pins, a rolled chart.",
+"tags":["map","table","chart","planning","war","study"],
+"category":"furniture",
+"materials":{
+"blue":{"color":"#5b9ad0"},
+"gold":{"color":"#e6b450"},
+"green":{"color":"#78b56a"},
+"paper":{"color":"#ead9b4"},
+"pin":{"color":"$light","look":"unlit","emissive":0.5},
+"red":{"color":"#d9694c"},
+"wood":{"base":"MAT/oak_planks"}},
+"parts":{
+"apron":{"type":"box","size":[150,12,82],"pos":[0,70,0]},
+"leg":{"type":"box","size":[13,66,13],"pos":[68,33,35],"mirror":["x","z"]},
+"map":{"pos":[0,84.6,2],"mat":"paper","parts":{
+  "land_a":{"type":"box","size":[46,1.6,28],"pos":[-40,1,-18],"yaw":8,"mat":"red"},
+  "land_b":{"type":"box","size":[50,1.6,26],"pos":[36,1,-17],"yaw":-6,"mat":"blue"},
+  "land_c":{"type":"box","size":[42,1.6,28],"pos":[-38,1,19],"yaw":-9,"mat":"green"},
+  "land_d":{"type":"box","size":[48,1.6,26],"pos":[38,1,19],"yaw":5,"mat":"gold"},
+  "sheet":{"type":"box","size":[146,1.4,82]},
+  "square":{"type":"cylinder","radius":9,"height":2,"segments":16,"pos":[0,1.2,0],"mat":"wood"}}},
+"pin":{"pos":[0,85,2],"mat":"pin","parts":{
+  "a":{"type":"sphere","radius":3.4,"pos":[0,4,0],"light":{"color":"$light","radius":260,"intensity":0.6}},
+  "b":{"type":"sphere","radius":2.8,"pos":[-40,3.4,-18]},
+  "c":{"type":"sphere","radius":2.8,"pos":[38,3.4,-16]},
+  "d":{"type":"sphere","radius":2.8,"pos":[-36,3.4,20]},
+  "e":{"type":"sphere","radius":2.8,"pos":[42,3.4,18]}}},
+"roll":{"type":"cylinder","radius":4,"height":64,"segments":10,"pos":[-20,88,-44],"axis":"x","yaw":6,"mat":"paper"},
+"top":{"type":"rounded_box","size":[170,8,100],"radius":2,"pos":[0,80,0]}}}

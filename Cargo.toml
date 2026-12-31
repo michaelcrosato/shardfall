@@ -9,7 +9,6 @@ publish = false
 
 [workspace.dependencies]
 ab_glyph = "0.2"
-epaint_default_fonts = "0.36"
 pav_core = { path = "crates/pav_core" }
 pav_render = { path = "crates/pav_render" }
 pav_view = { path = "crates/pav_view" }
@@ -20,7 +19,8 @@ glam = { version = "0.33", features = ["serde", "bytemuck"] }
 # Vulkan + DX12 only (no OpenGL); "webgpu" is for the later browser build.
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "wgsl", "webgpu"] }
 winit = "0.30.13"
-egui = "0.36.2"
+# Our own fonts only (pav_ui::fonts): egui's add a megabyte to the page.
+egui = { version = "0.36.2", default-features = false }
 egui-wgpu = { version = "0.36.2", default-features = false }
 egui-winit = { version = "0.36.2", default-features = false, features = ["links"] }
 gilrs = "0.11"
@@ -74,3 +74,11 @@ debug = "line-tables-only"
 inherits = "release"
 debug = false
 strip = "debuginfo"
+
+# The browser page that goes out: optimised as one program and without names, a fifth less to
+# load for minutes more of building (`--quick` in the web build scripts takes `dist`).
+[profile.web]
+inherits = "dist"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

@@ -5,6 +5,39 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## The audit: a first minute, music, a game's own screen, rounds that never wait — 2026-12-31
+A full audit of the engine, the game and the 52in1 page, and what came of it. 52in1's numbers said
+where to start: 33 plays of v10 came to 31 minutes in all, so most players left in the first one.
+- **Speed.** Far monsters sleep, still characters skip their move, frames draw only what they show,
+  quality adapts on every device. In a browser, CPU a frame went from 21-44 ms to 3-5 (levels).
+  `bench profile=true` shows where a tick and a frame go.
+- **The first minute.** The title stands over the live plaza (`rooms/_plaza.toml`, evening light, the
+  rift in view); a new hero goes from the rift straight into level 1, with an arrow to the next room;
+  the town and every theme have light of their own; the camera stands at 54 degrees; the wall in
+  front of the hero is cut away; menus, prompts and HUD fit any window.
+- **Trials** (`game/trials.toml`): 21 short challenges, one after another at the plaza's hourglass and
+  52in1's challenges. **Bounties** (`game/bounties.toml`): one thing to do at a time, paid at once.
+  Four monster families, five uniques, thirteen props.
+- **Sound** (`pav_audio` rebuilt): sounds and music are text, seven tracks whose parts come in with the
+  fight, a reverb by place, volumes for each. `audio_capture` shows an agent what it made.
+- **A game on the hook owns its screen** (`games/screen.rs`), camera, input, sounds, saves and rounds as
+  data; the 28 games agents built here had each patched `App::frame` for these.
+- **Rounds** (`docs/AI_HUB.md`): a shared world from inputs alone that waits for nobody, a player's own
+  hero played ahead of it, ghosts between two reports; saves by the hub's standard. The hub's own check
+  passes all 30 runs.
+- **For agents:** the MCP server lists a core of tools and reaches the rest through one (`pav help` by
+  family); warnings come with the answers; pathfinding knows steps and narrow doors; data errors name
+  the nearest key.
+
+Decisions:
+- A shared world stays lockstep on inputs (its traffic is tiny and its worlds are exactly one); what
+  changed is that nobody waits. Sending state instead would cost more and drift.
+- Music is notes in a text file, not samples (doctrine 4), rendered once per note at 24 kHz and kept.
+- A trial's and a round's hero is never saved (`Game::keeps_hero`); a save this build can't read is
+  never written over without asking.
+- The web page that goes out is built with the `web` profile (minutes, a tenth smaller); SIMD and
+  wasm-opt gave nothing measurable and were left out.
+
 ## The map only where there is one (v10); v9 under a stand-in DualSense, a voice, WebKit — 2026-11-19
 
 After v9 went on the wall, the checks that stand in for hardware ran again on it. In 52in1's own hub

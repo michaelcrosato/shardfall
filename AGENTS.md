@@ -33,7 +33,8 @@ fix a mismatch when it gets in the way.
   internals, fix the API or the error message.
 - **Versions (9):** current pins stay (Rust 1.98.1, wgpu 30, rapier 0.36, egui 0.36, glam 0.33,
   cpal 0.18). The rule applies to new dependencies and to upgrades.
-- **Assets (4):** no image, model, texture or audio files; fonts are allowed. Animation and
+- **Assets (4):** no image, model, texture or audio files; fonts are allowed. Sounds and music
+  are text (`sound/*.toml`: layers of a synth, bars of notes). Animation and
   objects are readable text: key poses (`anim/*.json`, the format `clips.rs` documents, made with
   `clip_import`) and props made of named primitive parts (`assets/props`, `docs/ASSET_STUDIO.md`).
   Raw downloads (.glb, .gltf, .obj, .fbx, .bvh, .amc) go to `.cache/` (git-ignored); never commit
@@ -102,7 +103,8 @@ Crates (the full map, module by module: `docs/REFERENCE.md`, "Code map"):
 - `pav_render`: the wgpu renderer: shadows, bloom and post effects, the filter stack, procedural
   meshes and materials, offscreen capture to PNG.
 - `pav_view`: sim frame -> render scene: the camera rig, looks and filters, water, `emit_asset`.
-- `pav_audio`: synthesized sound: cpal output, offline .wav rendering.
+- `pav_audio`: sound from text: the synth, the music's notation, the mixer (reverb, volumes),
+  offline rendering and an agent's ears (`listen.rs`); cpal output.
 - `pav_tools`: the agent layer: the tool registry, the `pav` CLI and REPL, the MCP server, the
   live bridge client, and the motion and asset importers.
 - `pav_ui`: Shardfall's egui UI (HUD, inventory, passive tree, touch controls), drawn by the
@@ -111,8 +113,9 @@ Crates (the full map, module by module: `docs/REFERENCE.md`, "Code map"):
   pavilion's egui UI; native and wasm32.
 
 Data: `anim/` (moves and motion clips), `rooms/` (room files, embedded in the exe and hot-reloaded;
-`_template.toml` documents every field), `game/` (Shardfall's data), `assets/` (props, materials,
-model catalogs), `store/` (the asset store's tables).
+`_template.toml` documents every field; `_*.toml` are places the game is built from), `game/`
+(Shardfall's data), `sound/` (sounds and music), `assets/` (props, materials, model catalogs),
+`store/` (the asset store's tables).
 Data flow: `Sim::step(InputFrame)` (fixed tick, own thread) -> `Sim::frame()` -> `RenderFrame`
 -> `pav_view::ViewBuilder::build` (interpolates prev/curr) -> `pav_render::Scene` -> `Renderer`.
 
@@ -140,7 +143,9 @@ scripts/build-windows.sh           # -> target/x86_64-pc-windows-gnu/dist/shardf
 scripts/smoke-windows.sh 25        # run the .exe under Wine+lavapipe, screenshot + log in out/smoke/
 scripts/smoke-linux.sh 10          # same for the native Linux build
 scripts/build-web.sh               # browser build -> target/web/ (serve over HTTP; Chrome/Edge)
-scripts/build-web.sh --single-file # -> target/web/shardfall.html: one ~10 MB page, runs from file://
+scripts/build-web.sh --single-file # -> target/web/shardfall.html: one ~14 MB page, runs from file://
+                                   #    (--quick: a minute's build instead of several, for testing)
+scripts/hub-check.sh               # 52in1's own check of its page (scripts/build-hub.sh)
 scripts/check-wgsl.sh              # after any WGSL change: Chromium's Tint compiles every module
 ```
 `--single-file` packs web/index.html, the JS glue and the gzipped wasm into one page with no
@@ -171,6 +176,10 @@ printf 'input move=[1,0] ticks=30\ninput press=jump move=[0,1] ticks=40\nplayer\
   `{"tool":"name","args":{...}}`; `#` = comment).
 - `input` drives the player: `move=[x,z]` world direction (x = east, z = south), `hold=`/`press=`
   buttons (jump, crouch, crawl, use, focus, interact, primary), `aim=[x,y,z]`, `ticks=N`.
+- Hear what you made: `audio_capture sound=NAME` or `music=NAME intensity=0..1 picture=x.png`
+  (loudness and tone in numbers, a spectrogram; `sound=list` names them all).
+- `camera eye=[x,y,z] at=[x,y,z]` captures from anywhere. An answer's `warnings` are what the
+  engine only logged: a missing asset, a mistake in a data file. Read them.
 - Look at captures with your image-reading tool; prefer small sizes (e.g. `width=640 height=360`).
   `filmstrip` tiles N frames into one PNG: the cheapest way to check motion and animation.
 - `record_save` + `replay` reproduce a session exactly (same machine/build) and check the hash:
@@ -235,9 +244,12 @@ fields); keep rooms as data wherever possible.
 and the engine's tools are stations: `pav_core::plaza`), `world/<room>` (start in a room),
 `<room key>` (that room alone, no terrain), `test`, `empty`, and Shardfall's `town` (Emberwatch,
 through the plaza's rift; the saved hero is loaded into any game scene), `arena`, `lab` (the
-Menagerie of creatures), `level/<n>` (depth n: 1-12 designed, then the endless Depths) and
-`moment/<id>` (52in1's short moments: `docs/AI_HUB.md`).
-Games built on the hook (`pav_core::games::GAMES`) are scenes by their key: `starter` today.
+Menagerie of creatures), `level/<n>` (depth n: 1-12 designed, then the endless Depths),
+`trials` (short challenges one after another) and `trial/<id>` (one of them: `game/trials.toml`,
+52in1's challenges: `docs/AI_HUB.md`).
+Games built on the hook (`pav_core::games::GAMES`) are scenes by their key: `starter` today. A
+game owns its HUD, menus, camera, input, sounds, saves and 52in1 rounds as data
+(`Game::screen`, `SOUNDS`, `keep`, `score`): never patch `pav_app` for one.
 Code scenes live in `scenes.rs` (Shardfall places in `arpg/scene.rs`).
 
 ## Tests

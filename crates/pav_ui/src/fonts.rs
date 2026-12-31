@@ -1,18 +1,26 @@
 //! The fonts lines are drawn with, per language (AI Hub Languages v1, docs/LANGUAGES.md).
 //!
-//! egui's own font (Ubuntu Light) has the Latin alphabet; the AI Hub's languages also need
-//! Arabic, Devanagari, Bengali, Ethiopic and Chinese, Japanese and Korean characters. The fonts
-//! in `assets/fonts` (made by `scripts/fonts.py`) cover them. For a language, its own script's
+//! The fonts in `assets/fonts` (made by `scripts/fonts.py`) are semi-bold cuts: the game is read
+//! from across a room, where egui's own light face breaks up. For a language, its own script's
 //! font goes first, so a whole line, numbers and Latin names included, shapes as one run (egui
 //! shapes with harfrust, which joins Arabic letters and builds Devanagari and Bengali ones);
-//! the rest stay behind it for any character it lacks.
+//! the rest stay behind it for any character it lacks. Titles (`title`) have a face of their
+//! own for Latin letters, and take the language's font for others.
 //!
 //! Native builds carry the fonts (`embedded`); the browser build carries them in the page and
-//! decodes only those the language needs (pav_app's `platform::font`).
+//! decodes only those the language needs (pav_app's `platform::font`). Every build has `BASE`.
 
-/// Every font, by name (the file is `assets/fonts/<name>.ttf`).
-pub const FONTS: [&str; 9] = [
+use egui::{FontFamily, FontId};
+
+/// The display face for titles: Latin capitals and small capitals.
+pub const TITLE: &str = "Cinzel";
+/// Always at hand (ASCII, built in): the last resort for a page that carries no fonts.
+const BASE: (&str, &[u8]) = ("Signs", include_bytes!("../../../assets/fonts/Signs.ttf"));
+
+/// Every font a build or a page carries, by name (the file is `assets/fonts/<name>.ttf`).
+pub const FONTS: [&str; 10] = [
     "NotoSans",
+    TITLE,
     "NotoSansArabic",
     "NotoSansDevanagari",
     "NotoSansBengali",
@@ -23,12 +31,15 @@ pub const FONTS: [&str; 9] = [
     "NotoSansKR",
 ];
 
-/// The font a language's lines are drawn with first, if not egui's own (English).
-pub fn primary(lang: &str) -> Option<&'static str> {
+/// Text in the display face: places, bosses, banners, the game's name.
+pub fn title(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("title".into()))
+}
+
+/// The font a language's lines are drawn with first.
+pub fn primary(lang: &str) -> &'static str {
     let l = lang.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
-    Some(match (l.as_str(), lang) {
-        ("en", "en-XA") => "NotoSans",
-        ("en", _) => return None,
+    match (l.as_str(), lang) {
         (_, "zh-Hant" | "zh-TW" | "zh-HK" | "zh-MO") => "NotoSansTC",
         ("zh", _) => "NotoSansSC",
         ("ja", _) => "NotoSansJP",
@@ -38,15 +49,17 @@ pub fn primary(lang: &str) -> Option<&'static str> {
         ("bn", _) => "NotoSansBengali",
         ("am", _) => "NotoSansEthiopic",
         _ => "NotoSans",
-    })
+    }
 }
 
 /// The fonts to load for a language: its own first, then the fallbacks. `names` are other
 /// text that will show (players' names from the AI Hub): the fonts their scripts need come too.
 pub fn needed(lang: &str, names: &[String]) -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = primary(lang).into_iter().collect();
-    if !v.contains(&"NotoSans") {
-        v.push("NotoSans");
+    let mut v: Vec<&'static str> = vec![primary(lang)];
+    for f in ["NotoSans", TITLE] {
+        if !v.contains(&f) {
+            v.push(f);
+        }
     }
     for name in names {
         for c in name.chars() {
@@ -78,6 +91,7 @@ pub fn embedded(name: &str) -> Option<&'static [u8]> {
     }
     Some(match name {
         "NotoSans" => font!("NotoSans"),
+        "Cinzel" => font!("Cinzel"),
         "NotoSansArabic" => font!("NotoSansArabic"),
         "NotoSansDevanagari" => font!("NotoSansDevanagari"),
         "NotoSansBengali" => font!("NotoSansBengali"),
@@ -90,12 +104,12 @@ pub fn embedded(name: &str) -> Option<&'static [u8]> {
     })
 }
 
-/// Sets egui's fonts for a language: its own script's font first, the others behind egui's.
-/// `get` gives a font's bytes by name (None: not available, skipped). Returns the fonts set.
+/// Sets egui's fonts for a language: its own script's font first, the others behind it. `get`
+/// gives a font's bytes by name (None: not available, skipped). Returns the fonts set.
 pub fn install(ctx: &egui::Context, lang: &str, names: &[String], get: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<&'static str> {
-    use egui::{FontData, FontDefinitions, FontFamily};
-    let mut defs = FontDefinitions::default();
-    let first = primary(lang);
+    use egui::{FontData, FontDefinitions};
+    let mut defs = FontDefinitions::empty();
+    let mut text: Vec<String> = Vec::new();
     let mut set = Vec::new();
     for name in needed(lang, names) {
         let Some(bytes) = get(name) else {
@@ -103,16 +117,23 @@ pub fn install(ctx: &egui::Context, lang: &str, names: &[String], get: &dyn Fn(&
             continue;
         };
         defs.font_data.insert(name.to_string(), std::sync::Arc::new(FontData::from_owned(bytes)));
-        for family in [FontFamily::Proportional, FontFamily::Monospace] {
-            let list = defs.families.entry(family.clone()).or_default();
-            if Some(name) == first && family == FontFamily::Proportional {
-                list.insert(0, name.to_string());
-            } else {
-                list.push(name.to_string());
-            }
+        if name != TITLE {
+            text.push(name.to_string());
         }
         set.push(name);
     }
+    defs.font_data.insert(BASE.0.to_string(), std::sync::Arc::new(FontData::from_static(BASE.1)));
+    text.push(BASE.0.to_string());
+    // Titles: a language in Latin letters takes the display face; the others' titles are in
+    // their own script's.
+    let mut titles = text.clone();
+    if set.contains(&TITLE) {
+        let latin = primary(lang) == "NotoSans";
+        titles.insert(if latin { 0 } else { titles.len() }, TITLE.to_string());
+    }
+    defs.families.insert(FontFamily::Name("title".into()), titles);
+    defs.families.insert(FontFamily::Proportional, text.clone());
+    defs.families.insert(FontFamily::Monospace, text);
     ctx.set_fonts(defs);
     set
 }

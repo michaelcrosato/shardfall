@@ -20,7 +20,8 @@ fn play_reports_and_drives_a_game() {
     call(&mut s, "load", json!({"scene": "starter"})).unwrap();
     let r = call(&mut s, "play", json!({})).unwrap();
     assert_eq!(r["outcome"], "playing");
-    assert_eq!(r["hud"], json!(["Shards 0/5", "Lives 3"]));
+    assert_eq!(r["screen"], json!(["Shards 0 / 5", "0.0 s"]));
+    assert!(call(&mut s, "play", json!({"choose": 1})).is_err(), "no menu yet");
 
     let sweep = call(&mut s, "play", json!({"bot": true, "seeds": 3})).unwrap();
     assert_eq!(sweep["wins"], "3/3", "{sweep}");
@@ -29,5 +30,8 @@ fn play_reports_and_drives_a_game() {
 
     let r = call(&mut s, "play", json!({"bot": true})).unwrap();
     assert_eq!(r["outcome"], "won", "{r}");
+    assert_eq!(r["screen"][3], "1. Play again", "{r}");
+    let r = call(&mut s, "play", json!({"choose": 1})).unwrap();
+    assert_eq!(r["outcome"], "playing", "its menu starts it anew: {r}");
     assert!(call(&mut s, "play", json!({"seeds": 2})).is_err(), "seeds= needs bot=true");
 }

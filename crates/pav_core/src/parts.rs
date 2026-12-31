@@ -1,5 +1,5 @@
 //! Attachments: horns, antlers, spikes, crests, tusks, mandibles, shell plates, extra eyes,
-//! floating orbs and wings that go on *any* body plan. Each body builder reports a few anchor
+//! floating orbs and wings, and for people hair, beards and scarves, that go on *any* body plan. Each body builder reports a few anchor
 //! points (head, back line, shoulders); the parts are drawn from those, so a spider can grow
 //! antlers and a blob can have wings. This is the "Spore" layer of the monster genome.
 
@@ -23,10 +23,17 @@ crate::choice_enum! {
         Eyes => "eyes",
         Orbs => "orbs",
         Wings => "wings",
+        /// A head of hair: `size` is its length (0.5 cropped, 1 to the nape, 2 to the
+        /// shoulders), `count` its locks.
+        Hair => "hair",
+        Beard => "beard",
+        /// A scarf round the neck, its tail streaming behind.
+        Scarf => "scarf",
     }
 }
 
 impl AttachKind {
+    /// The creatures' kinds (people wear the others).
     pub const ALL: [AttachKind; 10] = [
         AttachKind::Horns,
         AttachKind::Antlers,
@@ -197,6 +204,61 @@ pub fn attach(parts: &[Attach], accent: Color, a: &Anchors, time: f32, push: &mu
                         + (r * ang.cos() + f * ang.sin()) * ring;
                     let or = 0.09 * a.k * s;
                     push(at, at, or, or, c, g.max(2.0));
+                }
+            }
+            AttachKind::Hair => {
+                // A cap over the top and back of the head, a swept fringe, and locks behind.
+                let cap = a.head + u * hr * 0.17 - f * hr * 0.17;
+                push(cap, cap, hr * 1.0, hr * 1.0, c, g);
+                for i in 0..4 {
+                    let x = -0.62 + 0.38 * i as f32;
+                    let root = a.head + u * hr * 0.92 + r * hr * x * 0.7 + f * hr * 0.25;
+                    let tip = a.head + u * hr * (0.56 + 0.08 * (i % 2) as f32) + f * hr * 0.84 + r * hr * (x + 0.24);
+                    push(root, tip, hr * 0.28, hr * 0.09, c, g);
+                }
+                let n = if p.count > 0 { p.count } else { 7 };
+                let blow = (time * 2.3).sin() * 0.05;
+                for i in 0..n {
+                    let t = i as f32 / (n - 1).max(1) as f32 * 2.0 - 1.0;
+                    let around = t * 1.75;
+                    let out = (-f * around.cos() + r * around.sin()).normalize();
+                    let root = a.head + out * hr * 0.78 + u * hr * 0.1;
+                    let hang = hr * (0.75 + 0.95 * (s - 0.5)) * (1.0 - 0.25 * t * t);
+                    let tip = root - u * hang + out * hr * (0.2 + 0.1 * (i % 2) as f32) + r * hr * blow;
+                    push(root, tip, hr * 0.34, hr * 0.12, c, g);
+                }
+            }
+            AttachKind::Beard => {
+                for x in [-0.42f32, 0.0, 0.42] {
+                    let jaw = a.head - u * hr * 0.52 + f * hr * (0.72 - 0.35 * x.abs()) + r * hr * x;
+                    let tip = jaw - u * hr * (0.55 - 0.4 * x.abs()) * s + f * hr * 0.12 - r * hr * x * 0.5;
+                    push(jaw, tip, hr * 0.3, hr * 0.13, c, g);
+                }
+            }
+            AttachKind::Scarf => {
+                let neck = a.head - u * hr * 1.06 - f * hr * 0.06;
+                let ring = hr * 0.72;
+                const N: usize = 9;
+                let at = |i: usize| {
+                    let w = i as f32 / N as f32 * std::f32::consts::TAU;
+                    neck + (r * w.cos() + f * w.sin()) * ring + u * hr * 0.1 * (w * 2.0).sin()
+                };
+                for i in 0..N {
+                    push(at(i), at((i + 1) % N), hr * 0.3, hr * 0.3, c, g);
+                }
+                let mut from = neck - f * ring + r * hr * 0.4;
+                for i in 0..4 {
+                    let wave = (time * 5.0 - i as f32 * 0.9).sin() * 0.16;
+                    let to = from + (-f * 0.42 - u * 0.62 + r * wave).normalize() * hr * 0.62 * s;
+                    push(
+                        from,
+                        to,
+                        hr * (0.24 - 0.02 * i as f32),
+                        hr * (0.22 - 0.03 * i as f32),
+                        c.scale(1.0 - 0.06 * i as f32),
+                        g,
+                    );
+                    from = to;
                 }
             }
             AttachKind::Wings => {

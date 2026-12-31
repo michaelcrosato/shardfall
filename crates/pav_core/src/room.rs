@@ -320,6 +320,10 @@ pub struct RoomDef {
     /// e.g. "light.sun_intensity" = 0.1, bloom = 0.8, sky = "#101830".
     #[serde(default)]
     pub view: BTreeMap<String, ParamValue>,
+    /// What is heard here: `music` (a track of sound/music.toml, or the game's own), its
+    /// `intensity` (0..1), and the room's `echo` and `wet` (0..1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<crate::frame::Ambience>,
     /// Room-specific control guide lines: [action, keys].
     #[serde(default)]
     pub controls: Vec<[String; 2]>,
@@ -462,24 +466,38 @@ impl NpcDef {
 
 impl RoomDef {
     pub fn parse(text: &str) -> Result<RoomDef, String> {
-        let def: RoomDef = toml::from_str(text).map_err(|e| e.to_string())?;
+        let mut def: RoomDef = toml::from_str(text).map_err(|e| e.to_string())?;
+        // A library prop stands still unless the file says otherwise; other objects fall.
+        if def.objects.iter().any(|o| o.asset.is_some() && o.body == BodyKind::Dynamic) {
+            let raw: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+            let raws = raw.get("object").and_then(|o| o.as_array()).into_iter().flatten();
+            for (o, raw) in def.objects.iter_mut().zip(raws) {
+                if o.asset.is_some() && raw.get("body").is_none() {
+                    o.body = if o.behavior == Behavior::None { BodyKind::Fixed } else { BodyKind::None };
+                }
+            }
+        }
         def.validate()?;
         Ok(def)
     }
 
     /// Checks things the parser cannot (unknown legend characters, entrance on the map...).
     pub fn validate(&self) -> Result<(), String> {
-        for object in &self.objects {
+        for (n, object) in self.objects.iter().enumerate() {
             if let Some(asset) = &object.asset {
-                crate::props::canonical_placed(asset).map_err(|e| format!("object '{}': {e}", object.name))?;
-                crate::prop_instance::validate_roles(&object.roles).map_err(|e| format!("object '{}': {e}", object.name))?;
+                let what = format!("object {} ({asset})", n + 1);
+                crate::props::canonical_placed(asset).map_err(|e| format!("{what}: {e}"))?;
+                crate::prop_instance::validate_roles(&object.roles).map_err(|e| format!("{what}: {e}"))?;
                 crate::prop_instance::validate_scale(object.scale)?;
                 crate::prop_instance::validate_pose(object.pos, object.local_rot())?;
                 if !matches!(object.body, BodyKind::Fixed | BodyKind::None) {
-                    return Err(format!("prop '{}': body must be fixed or none", object.name));
+                    return Err(format!("{what}: a library prop's body is \"fixed\" or \"none\""));
                 }
-                if object.soft.is_some() || object.vehicle.is_some() || object.behavior != Behavior::None {
-                    return Err(format!("prop '{}': soft bodies, vehicles and behaviors are not supported", object.name));
+                if object.soft.is_some() || object.vehicle.is_some() {
+                    return Err(format!("{what}: soft bodies and vehicles are not for library props"));
+                }
+                if object.behavior != Behavior::None && object.body != BodyKind::None {
+                    return Err(format!("{what}: a prop that moves needs body = \"none\""));
                 }
             }
         }
@@ -629,6 +647,27 @@ pub fn parse_all(sources: &[RoomSource]) -> (Vec<(String, RoomDef)>, Vec<(String
         }
     }
     (ok, bad)
+}
+
+/// A place the engine or the game itself is built from (`_plaza`, `_emberwatch`): from the rooms
+/// folder when there is one, else as built in. A file that does not read keeps the built-in one,
+/// with the error.
+pub fn builtin(key: &str) -> (std::sync::Arc<RoomDef>, Option<String>) {
+    let built_in = || {
+        let text = embedded(key).unwrap_or_else(|| panic!("rooms/{key}.toml is not embedded"));
+        std::sync::Arc::new(RoomDef::parse(text).unwrap_or_else(|e| panic!("rooms/{key}.toml: {e}")))
+    };
+    let disk = rooms_dir().and_then(|d| std::fs::read_to_string(d.join(format!("{key}.toml"))).ok());
+    match disk.map(|text| RoomDef::parse(&text)) {
+        Some(Ok(def)) => (std::sync::Arc::new(def), None),
+        Some(Err(e)) => (built_in(), Some(format!("{key}: {e}"))),
+        None => (built_in(), None),
+    }
+}
+
+/// A room file as built in, by its key (`_plaza` too).
+pub fn embedded(key: &str) -> Option<&'static str> {
+    embedded::EMBEDDED.iter().find(|(k, _)| *k == key).map(|(_, t)| *t)
 }
 
 pub fn embedded_keys() -> Vec<&'static str> {

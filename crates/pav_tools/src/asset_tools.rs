@@ -906,6 +906,14 @@ pub(crate) fn summary(text: &str) -> String {
 /// Create, inspect and alter an asset. Options are parsed before disk mutation; a later
 /// preview failure is reported separately from an accepted, saved definition.
 pub fn t_asset_edit(s: &mut Session, a: &Args) -> Result<Output> {
+    // `inspect name=LIB/core/barrel:old`: a preset is not an asset of its own.
+    if let Some((asset, preset)) = get_str(a, "name").and_then(|n| n.split_once(':')) {
+        let presets = props::get(asset).map(|d| d.doc.presets.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default();
+        let has = if presets.is_empty() { "it has no presets".into() } else { format!("its presets: {presets}") };
+        bail!(
+            "\"{asset}:{preset}\" is a preset: edit and inspect the asset, name=\"{asset}\" ({has}); place or preview the preset"
+        );
+    }
     let Edited { mut report, def, dependents, mutation, preview } = edit_at(&root(), a)?;
     if mutation {
         let name = report["name"].as_str().expect("report has canonical name").to_owned();

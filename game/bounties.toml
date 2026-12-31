@@ -1,0 +1,80 @@
+# Bounties: one at a time, each a small thing to do on the way down, with gold and a find at the
+# end; the next one follows at once (arpg/bounty.rs). They come in turn from those whose `from`
+# the hero's level has reached, never the same twice in a row.
+#
+# deed     slay (any monster) | elites (rares and champions) | boss | shrine | chest | level (a new
+#          one reached) | crowd (monsters felled within a few seconds of one another)
+# count    how many, [least, most]
+# gold     times what the hero's level is worth
+# find     the rarity of the item at the end: magic, rare or unique
+# from     the hero's level it comes from
+
+[[bounty]]
+deed = "slay"
+count = [20, 35]
+gold = 6
+find = "magic"
+from = 1
+
+[[bounty]]
+deed = "elites"
+count = [2, 4]
+gold = 8
+find = "rare"
+from = 1
+
+[[bounty]]
+deed = "level"
+count = [1, 1]
+gold = 6
+find = "magic"
+from = 1
+
+[[bounty]]
+deed = "shrine"
+count = [2, 3]
+gold = 5
+find = "magic"
+from = 1
+
+[[bounty]]
+deed = "crowd"
+count = [6, 9]
+gold = 8
+find = "rare"
+from = 2
+
+[[bounty]]
+deed = "level"
+count = [2, 2]
+gold = 10
+find = "rare"
+from = 3
+
+[[bounty]]
+deed = "chest"
+count = [1, 2]
+gold = 7
+find = "rare"
+from = 4
+
+[[bounty]]
+deed = "boss"
+count = [1, 1]
+gold = 16
+find = "rare"
+from = 4
+
+[[bounty]]
+deed = "slay"
+count = [60, 90]
+gold = 14
+find = "rare"
+from = 6
+
+[[bounty]]
+deed = "elites"
+count = [6, 9]
+gold = 18
+find = "unique"
+from = 12

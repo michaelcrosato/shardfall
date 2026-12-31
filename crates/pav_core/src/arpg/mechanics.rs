@@ -184,6 +184,8 @@ pub struct LevelState {
     pub safe: Vec3,
     pub lantern: Option<EntityId>,
     pub time: f32,
+    /// When a room was last found.
+    pub seen_at: f32,
     pub pulse: f32,
     /// Where one can walk (built on first use from the level's blocks), and the way to the
     /// hero from everywhere near them (rebuilt when the hero moves to another cell).
@@ -223,6 +225,7 @@ impl LevelState {
             safe: Vec3::ZERO,
             lantern: None,
             time: 0.0,
+            seen_at: 0.0,
             pulse: 0.0,
             nav: None,
             flow: None,
@@ -361,7 +364,9 @@ pub(crate) fn update_level(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Ve
     });
     if let Some((_, hf)) = hero {
         if let Some(r) = lv.room_at(hf) {
-            lv.seen[r] = true;
+            if !std::mem::replace(&mut lv.seen[r], true) {
+                lv.seen_at = lv.time;
+            }
         }
     }
     falls(g, sim, &mut lv, events);
@@ -498,6 +503,7 @@ fn feature(
             }
             let Some((h, _)) = near(1.7) else { return };
             lv.features[i].kind = FeatureKind::Shrine { boon, used: true };
+            g.did(sim, super::bounty::Deed::Shrine, lv.features[i].pos, events);
             give_buff(g, sim, h, boon.name(), BuffKind::Custom, 15.0, boon.mods(), 30.0);
             g.float_text(pos + Vec3::Y * 2.4, crate::t!(&format!("shrine.{}", boon.name().to_lowercase())));
             events.push(SimEvent::Spell { pos, element: 3 });
@@ -580,6 +586,7 @@ fn feature(
             events.push(SimEvent::Spell { pos: dest, element: 3 });
             g.effects.push(ring(dest, 2.5, [0.7, 0.45, 1.0], 0.5));
             lv.seen[lv.features[to].room] = true;
+            lv.seen_at = lv.time;
         }
         FeatureKind::Wind { min, max, dir, chevrons } => {
             // Chevrons stream down the strip with the wind.
@@ -857,6 +864,7 @@ fn chest(
         } else {
             state = ChestState::Open;
             open_chest_loot(g, sim, lv, i, events);
+            g.did(sim, super::bounty::Deed::Chest, pos, events);
             if let Some(s) = g.spots.get_mut(spot) {
                 s.name = "spot.chest_open".into();
                 s.reach = 0.0;
@@ -933,6 +941,7 @@ pub(crate) fn use_exit(g: &mut Game) -> Result<(), String> {
         g.hero.bonus_points += 1;
         g.say(crate::t!("msg.boss_point"), 3.0);
     }
+    g.new_depth |= next > g.hero.max_depth;
     g.hero.max_depth = g.hero.max_depth.max(next);
     g.inv_changed();
     g.travel = Some(Place::Level(next).code());
@@ -984,10 +993,30 @@ pub struct LevelView {
     pub exit_open: bool,
     pub boss_name: String,
     pub time: f32,
+    /// Where to go on, for a player who seems not to know.
+    pub way: Option<Vec3>,
 }
 
 impl LevelState {
+    /// The way on: into the next room toward the way down that the hero has not seen, or to the
+    /// way down itself.
+    fn way(&self, g: &Game) -> Option<Vec3> {
+        let at = |p: Vec2| Vec3::new(p.x, 0.0, p.y);
+        let l = &self.layout;
+        match l.path.iter().position(|r| !self.seen[*r]) {
+            Some(0) | None => g.spots.get(self.exit_spot).filter(|_| self.exit_open).map(|s| s.pos),
+            Some(k) => {
+                let (from, to) = (l.path[k - 1], l.path[k]);
+                let hall = l.corridors.iter().find(|c| c.rooms == (from, to) || c.rooms == (to, from));
+                Some(at(hall.map_or(l.rooms[to].rect, |c| c.rect).center()))
+            }
+        }
+    }
+
     pub fn view(&self, g: &Game) -> LevelView {
+        // Shown in the first rooms there are, and whenever nothing new has been found for a while.
+        let new_here = self.depth == 1 && self.seen.iter().filter(|s| **s).count() < 3;
+        let way = if new_here || self.time - self.seen_at > 15.0 { self.way(g) } else { None };
         let mut marks = Vec::new();
         let p2 = |p: Vec3| Vec2::new(p.x, p.z);
         for s in &g.spots {
@@ -1044,6 +1073,7 @@ impl LevelState {
             exit_open: self.exit_open,
             boss_name: self.boss_name.clone(),
             time: self.time,
+            way,
         }
     }
 

@@ -1,0 +1,37 @@
+{"format":2,"name":"rift_gate","unit":"cm","mat":"stone",
+"description":"A great stone portal: gold-bound piers, a broken lintel under floating shards, a rift whirling between.",
+"tags":["portal","rift","gate","teleporter","magic","arch"],
+"category":"dungeon",
+"materials":{
+"dark":{"color":"#454257"},
+"glow":{"color":"$light","look":"unlit","emissive":0.5},
+"gold":{"base":"MAT/gold_trim"},
+"pane":{"color":"$light","look":"rift","emissive":0.5},
+"stone":{"base":"MAT/pillar_stone","color":"#6d6a80"}},
+"parts":{
+"crown":{"pos":[0,520,0],"mat":"glow","solid":false,"parts":{
+  "mid":{"type":"cone","radius":15,"height":60,"segments":4,"pos":[0,34,0]},
+  "mid_low":{"type":"cone","radius":15,"height":40,"segments":4,"pos":[0,-16,0],"pitch":180},
+  "side":{"type":"cone","radius":9,"height":36,"segments":4,"pos":[58,0,0],"roll":-16,"mirror":"x"},
+  "side_low":{"type":"cone","radius":9,"height":24,"segments":4,"pos":[50,-30,0],"pitch":180,"roll":16,"mirror":"x"}}},
+"lintel":{"pos":[104,430,0],"roll":-9,"solid":false,"mirror":"x","parts":{
+  "beam":{"type":"box","size":[134,44,64],"pos":[0,0,0]},
+  "break":{"type":"wedge","size":[30,40,58],"pos":[-76,2,0],"roll":90},
+  "under":{"type":"box","size":[128,8,68],"pos":[0,-24,0],"mat":"gold"}}},
+"pier":{"pos":[188,0,0],"mirror":"x","parts":{
+  "band_high":{"type":"box","size":[84,10,84],"pos":[0,362,0],"mat":"gold"},
+  "band_low":{"type":"box","size":[82,9,82],"pos":[0,54,0],"mat":"gold"},
+  "cap":{"type":"rounded_box","size":[100,30,100],"radius":4,"pos":[0,382,0]},
+  "horn":{"type":"wedge","size":[60,64,60],"peak":0,"pos":[16,428,0]},
+  "inner":{"type":"box","size":[6,280,26],"pos":[-37,206,0],"mat":"glow","solid":false},
+  "plinth":{"type":"rounded_box","size":[112,34,112],"radius":4,"pos":[0,17,0],"mat":"dark"},
+  "rib":{"type":"box","size":[20,286,8],"pos":[0,206,37],"mat":"dark"},
+  "rune":{"type":"box","size":[9,20,5],"pos":[0,120,41],"mat":"glow","solid":false,"array":{"count":5,"step":[0,44,0]}},
+  "shaft":{"type":"box","size":[70,300,70],"pos":[0,208,0]},
+  "step":{"type":"rounded_box","size":[94,16,94],"radius":3,"pos":[0,42,0]}}},
+"rift":{"type":"box","size":[300,392,6],"pos":[0,208,0],"mat":"pane","solid":false,"light":{"color":"$light","radius":1100,"intensity":1.8,"pulse":0.25}},
+"sill":{"type":"rounded_box","size":[268,14,96],"radius":3,"pos":[0,7,0],"mat":"dark"}},
+"params":{
+"rift":{"choices":["open","shut"],"set":{"rift.chance":[1,0]}}},
+"presets":{
+"shut":{"rift":"shut"}}}

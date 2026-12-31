@@ -1,11 +1,19 @@
-//! Shardfall saves: the hero (level, gear, bags, stash, passives, potions, waypoints) and the
-//! heroes of the other playable characters waiting in the Hall of Heroes, as JSON, next to the
-//! executable (`shardfall_save.json`) or in the browser's local storage. Written on every
-//! travel, every minute and on quit; read whenever a game scene starts.
+//! What is kept of a player: the hero (level, gear, bags, stash, passives, potions, waypoints)
+//! with the heroes of the other playable characters waiting in the Hall of Heroes, and the best
+//! runs in the trials, each a JSON value of its own: files next to the executable, or the
+//! browser's local storage, where 52in1 carries them from device to device (AI Hub Saves v1,
+//! docs/AI_HUB.md). The hero is written after every step forward and as the page is hidden, never
+//! before play begins (`Keeper`), and read whenever a game scene starts. A save this build can't
+//! read stays as it is until the player agrees to replace it.
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
+use pav_core::arpg::GameFrame;
 use pav_core::arpg::hero::Hero;
+
+/// One more each time what a save holds changes; an older one is still read.
+const VERSION: u32 = 1;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SaveFile {
@@ -16,80 +24,260 @@ struct SaveFile {
     roster: BTreeMap<String, Hero>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn path() -> std::path::PathBuf {
-    crate::boot::exe_dir().join("shardfall_save.json")
+/// The best results.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Best {
+    pub version: u32,
+    /// The most trials cleared in one run.
+    pub run: u32,
 }
 
-#[cfg(target_arch = "wasm32")]
-fn storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.local_storage().ok()?
+/// Text kept under a name: a file beside the executable, or an item of the browser's storage.
+struct Slot(std::borrow::Cow<'static, str>);
+
+const fn slot(name: &'static str) -> Slot {
+    Slot(std::borrow::Cow::Borrowed(name))
 }
 
-#[cfg(target_arch = "wasm32")]
-const KEY: &str = "shardfall_save";
+const HERO: Slot = slot("shardfall_save");
+const BEST: Slot = slot("shardfall_best");
+const PREFS: Slot = slot("shardfall_prefs");
 
-fn read_text() -> Option<String> {
+impl Slot {
     #[cfg(not(target_arch = "wasm32"))]
-    return std::fs::read_to_string(path()).ok();
-    #[cfg(target_arch = "wasm32")]
-    return storage()?.get_item(KEY).ok()?;
-}
-
-/// The saved hero and the others waiting in the hall, if there is a save (and it reads).
-pub fn load() -> Option<(Hero, BTreeMap<String, Hero>)> {
-    let text = read_text()?;
-    match serde_json::from_str::<SaveFile>(&text) {
-        Ok(f) => Some((f.hero, f.roster)),
-        Err(e) => {
-            log::warn!("save unreadable ({e}); starting a new hero");
-            None
-        }
+    fn path(&self) -> std::path::PathBuf {
+        crate::boot::exe_dir().join(format!("{}.json", self.0))
     }
-}
 
-/// Writes the hero and the others waiting in the hall (on disk atomically: a temp file renamed
-/// over the old save).
-pub fn write(hero: &Hero, roster: &BTreeMap<String, Hero>) {
-    let f = SaveFile { version: 1, hero: hero.clone(), roster: roster.clone() };
-    let Ok(text) = serde_json::to_string(&f) else { return };
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let p = path();
+    fn read(&self) -> Option<String> {
+        std::fs::read_to_string(self.path()).ok()
+    }
+
+    /// Whole or not at all: a temporary file renamed over the old one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write(&self, text: &str) -> bool {
+        let p = self.path();
         let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &p)).is_err() {
-            log::warn!("could not write {}", p.display());
+        std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &p)).is_ok()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn storage() -> Option<web_sys::Storage> {
+        web_sys::window()?.local_storage().ok()?
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn read(&self) -> Option<String> {
+        Self::storage()?.get_item(&self.0).ok()?
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn write(&self, text: &str) -> bool {
+        Self::storage().and_then(|s| s.set_item(&self.0, text).ok()).is_some()
+    }
+}
+
+/// The hero as it was last read or written here.
+#[derive(Default)]
+struct Stored {
+    text: Option<String>,
+    /// Something is there that this build can't read: nothing is written over it.
+    unreadable: bool,
+    /// The last write failed (and was logged).
+    full: bool,
+}
+
+static STORED: Mutex<Stored> = Mutex::new(Stored { text: None, unreadable: false, full: false });
+
+/// What there is to go on with.
+pub enum Saved {
+    Nothing,
+    Hero(Box<Hero>, BTreeMap<String, Hero>),
+    /// A newer build's, or damaged.
+    Unreadable,
+}
+
+fn parse(text: &str) -> Result<(Hero, BTreeMap<String, Hero>), String> {
+    let version = serde_json::from_str::<serde_json::Value>(text).ok().and_then(|v| v["version"].as_u64());
+    if version.is_some_and(|v| v > VERSION as u64) {
+        return Err(format!("version {} (this build reads up to {VERSION})", version.unwrap()));
+    }
+    serde_json::from_str::<SaveFile>(text).map(|f| (f.hero, f.roster)).map_err(|e| e.to_string())
+}
+
+/// The saved hero and the others waiting in the hall.
+pub fn load() -> Saved {
+    let text = HERO.read();
+    let mut stored = STORED.lock().unwrap();
+    stored.unreadable = false;
+    stored.text = text;
+    match stored.text.as_deref().map(parse) {
+        None => Saved::Nothing,
+        Some(Ok((hero, roster))) => Saved::Hero(Box::new(hero), roster),
+        Some(Err(e)) => {
+            log::warn!("the save was left as it is: {e}");
+            stored.unreadable = true;
+            Saved::Unreadable
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    if storage().and_then(|s| s.set_item(KEY, &text).ok()).is_none() {
-        log::warn!("could not save to local storage");
-    }
 }
 
-/// Forgets the hero (a new one starts).
-pub fn erase() {
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = std::fs::remove_file(path());
-    #[cfg(target_arch = "wasm32")]
-    if let Some(s) = storage() {
-        let _ = s.remove_item(KEY);
-    }
+/// A save is there that this build can't read (as `load` found).
+pub fn unreadable() -> bool {
+    STORED.lock().unwrap().unreadable
 }
 
-/// Saves the running game's hero from the simulation thread.
+/// Writes the hero and the others waiting in the hall; true when they are kept.
+pub fn write(hero: &Hero, roster: &BTreeMap<String, Hero>) -> bool {
+    let f = SaveFile { version: VERSION, hero: hero.clone(), roster: roster.clone() };
+    let Ok(text) = serde_json::to_string(&f) else { return false };
+    let mut stored = STORED.lock().unwrap();
+    if stored.unreadable {
+        return false;
+    }
+    if stored.text.as_ref() == Some(&text) {
+        return true;
+    }
+    if !HERO.write(&text) {
+        if !std::mem::replace(&mut stored.full, true) {
+            log::warn!("the hero could not be saved");
+        }
+        return false;
+    }
+    stored.full = false;
+    stored.text = Some(text);
+    true
+}
+
+/// The player starts anew, over whatever is there: the next save takes its place.
+pub fn replace() {
+    let mut stored = STORED.lock().unwrap();
+    stored.unreadable = false;
+    stored.text = None;
+}
+
+/// Where a game of `pav_core::games` keeps its own (`Game::keep`): `<key>_save`.
+fn kept(key: &str) -> Slot {
+    Slot(format!("{key}_save").into())
+}
+
+/// Saves the running game's hero, where it is the player's own, or what a `games` game keeps.
 pub fn save_from(sim: &pav_core::Sim) {
-    if let Some(g) = sim.state.game.as_ref() {
+    if let Some((key, Some(v))) = sim.play().map(|g| (g.key(), g.keep())) {
+        static LAST: Mutex<String> = Mutex::new(String::new());
+        let (text, mut last) = (v.to_string(), LAST.lock().unwrap());
+        if *last != text && kept(key).write(&text) {
+            *last = text;
+        }
+    }
+    if let Some(g) = sim.state.game.as_ref().filter(|g| g.keeps_hero()) {
         write(&g.hero, &g.roster);
     }
 }
 
-/// Puts the saved hero into a freshly built game scene.
+/// Puts what was saved into a freshly built game scene: the player's hero, a run's best.
 pub fn restore_into(sim: &mut pav_core::Sim) -> Option<u32> {
-    sim.state.game.as_ref()?;
-    let (hero, roster) = load()?;
+    if let Some(g) = &mut sim.state.play
+        && let Some(v) = kept(g.key()).read().and_then(|t| serde_json::from_str(&t).ok())
+    {
+        g.restore(&v);
+    }
+    let g = sim.state.game.as_mut()?;
+    if let Some(run) = &mut g.run {
+        run.best = best().run;
+    }
+    if !g.keeps_hero() {
+        return None;
+    }
+    let Saved::Hero(hero, roster) = load() else { return None };
     let level = hero.level;
-    sim.load_hero(hero).then(|| sim.load_roster(roster)).map(|_| level)
+    sim.load_hero(*hero).then(|| sim.load_roster(roster)).map(|_| level)
+}
+
+pub fn best() -> Best {
+    BEST.read().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Keeps a run's best (never a lower one over it, nor anything over a newer build's).
+fn keep_best(run: u32) {
+    let old = best();
+    if run > old.run && old.version <= VERSION {
+        let b = Best { version: VERSION, run };
+        BEST.write(&serde_json::to_string(&b).unwrap_or_default());
+    }
+}
+
+/// Decides when the hero is written while playing: within a second of a step forward (a level,
+/// a find, a purchase, a skill or passive, another place), and every ten seconds while anything
+/// else changes (gold, kills, experience).
+#[derive(Default)]
+pub struct Keeper {
+    seen: Option<Seen>,
+    waiting: bool,
+    last: f64,
+    run: u32,
+}
+
+#[derive(PartialEq)]
+struct Seen {
+    step: (u32, u64, u32),
+    rest: (u64, u64, u64, u32),
+}
+
+impl Keeper {
+    /// Called every frame of a game, `now` in seconds: whether to save.
+    pub fn due(&mut self, g: &GameFrame, now: f64) -> bool {
+        if let Some(run) = g.trial.as_ref().and_then(|t| t.run) {
+            if run.beaten && run.best > self.run {
+                self.run = run.best;
+                keep_best(run.best);
+            }
+            return false;
+        }
+        let Some(h) = &g.hero else { return false };
+        let new = Seen {
+            step: (h.level, g.inv.as_ref().map_or(0, |i| i.rev), g.place.code()),
+            rest: (h.gold, h.kills, h.xp.to_bits(), h.potions),
+        };
+        let Some(seen) = &mut self.seen else {
+            // The first look at a hero: nothing was played yet.
+            (self.seen, self.last) = (Some(new), now);
+            return false;
+        };
+        if seen.step != new.step {
+            (seen.step, self.waiting) = (new.step, true);
+        }
+        let since = now - self.last;
+        let due = (self.waiting && since >= 1.0) || (seen.rest != new.rest && since >= 10.0);
+        if due {
+            (seen.rest, self.waiting, self.last) = (new.rest, false, now);
+        }
+        due
+    }
+}
+
+/// The browser takes a page away without a word to the game: what happened since the last save
+/// is written in the event itself.
+#[cfg(target_arch = "wasm32")]
+pub fn save_as_hidden(sim: std::rc::Rc<std::cell::RefCell<pav_core::Sim>>) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::prelude::Closure;
+    let Some(window) = web_sys::window() else { return };
+    let Some(document) = window.document() else { return };
+    let page = document.clone();
+    let hidden = Closure::<dyn Fn(web_sys::Event)>::new(move |e: web_sys::Event| {
+        if (e.type_() == "pagehide" || page.hidden())
+            && let Ok(sim) = sim.try_borrow()
+        {
+            save_from(&sim);
+        }
+    });
+    let f = hidden.as_ref().unchecked_ref();
+    let _ = document.add_event_listener_with_callback("visibilitychange", f);
+    let _ = window.add_event_listener_with_callback("pagehide", f);
+    hidden.forget();
 }
 
 /// Preferences that outlive a session: the touch controls and the graphics quality.
@@ -108,8 +296,9 @@ pub struct Prefs {
     pub pad_style: pav_ui::glyph::PadStyle,
     /// The controller rumbles (52in1 scales it by the player's own vibration setting too).
     pub vibration: bool,
-    /// The game's own sound effects volume, 0 to 1 (52in1's effects volume multiplies it).
+    /// The game's own volumes, 0 to 1 (52in1's multiply them): effects and music.
     pub effects: f32,
+    pub music: f32,
     /// How big menus and the HUD are, on top of the screen's own scale: 0.85, 1 or 1.2.
     pub ui_size: f32,
     /// A DualSense in 52in1: the game's own Motion aim (turning the controller turns the aim).
@@ -133,6 +322,7 @@ impl Default for Prefs {
             pad_style: Default::default(),
             vibration: true,
             effects: 1.0,
+            music: 1.0,
             ui_size: 1.0,
             motion_aim: None,
             motion_sensitivity: Default::default(),
@@ -142,30 +332,56 @@ impl Default for Prefs {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn prefs_path() -> std::path::PathBuf {
-    crate::boot::exe_dir().join("shardfall_prefs.json")
-}
-
-#[cfg(target_arch = "wasm32")]
-const PREFS_KEY: &str = "shardfall_prefs";
-
 pub fn load_prefs() -> Prefs {
-    #[cfg(not(target_arch = "wasm32"))]
-    let text = std::fs::read_to_string(prefs_path()).ok();
-    #[cfg(target_arch = "wasm32")]
-    let text = storage().and_then(|s| s.get_item(PREFS_KEY).ok().flatten());
-    text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    PREFS.read().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 pub fn save_prefs(p: &Prefs) {
-    let Ok(text) = serde_json::to_string(p) else { return };
-    #[cfg(not(target_arch = "wasm32"))]
-    if std::fs::write(prefs_path(), text).is_err() {
-        log::warn!("could not write {}", prefs_path().display());
+    if !serde_json::to_string(p).is_ok_and(|text| PREFS.write(&text)) {
+        log::warn!("could not save the preferences");
     }
-    #[cfg(target_arch = "wasm32")]
-    if storage().and_then(|s| s.set_item(PREFS_KEY, &text).ok()).is_none() {
-        log::warn!("could not save preferences");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_of_any_older_build_is_read_and_a_newer_one_left_alone() {
+        let hero = Hero { level: 7, ..Default::default() };
+        let f = SaveFile { version: VERSION, hero, roster: BTreeMap::new() };
+        let mut v = serde_json::to_value(&f).unwrap();
+        assert_eq!(parse(&v.to_string()).unwrap().0.level, 7);
+        // The first builds had no roster, and heroes no character, tree or stash.
+        v.as_object_mut().unwrap().remove("roster");
+        for k in ["character", "tree", "stash", "masteries", "max_depth"] {
+            v["hero"].as_object_mut().unwrap().remove(k);
+        }
+        assert_eq!(parse(&v.to_string()).unwrap().0.level, 7);
+        v["version"] = serde_json::json!(VERSION + 1);
+        assert!(parse(&v.to_string()).is_err());
+        assert!(parse("x").is_err());
+    }
+
+    #[test]
+    fn steps_are_saved_within_a_second_and_the_rest_now_and_then() {
+        use pav_core::arpg::HeroHud;
+        let frame = |level, kills| GameFrame { hero: Some(HeroHud { level, kills, ..Default::default() }), ..Default::default() };
+        let mut k = Keeper::default();
+        assert!(!k.due(&frame(1, 0), 20.0), "arriving is no step");
+        assert!(!k.due(&frame(2, 3), 20.5));
+        assert!(k.due(&frame(2, 3), 21.0), "a level is");
+        assert!(!k.due(&frame(2, 9), 24.0), "kills wait");
+        assert!(k.due(&frame(2, 9), 31.0));
+        assert!(!k.due(&frame(2, 9), 90.0), "nothing changed");
+    }
+
+    #[test]
+    fn a_trials_hero_is_not_the_players() {
+        let sim = pav_core::arpg::trials::trial_sim("pack", 3).unwrap();
+        assert!(!sim.state.game.as_ref().unwrap().keeps_hero());
+        assert!(!pav_core::Sim::new("trials", 1).unwrap().state.game.unwrap().keeps_hero());
+        assert!(!pav_core::arpg::round::round_sim(3, 1, "wanderer").state.game.unwrap().keeps_hero());
+        assert!(pav_core::Sim::new("town", 1).unwrap().state.game.unwrap().keeps_hero());
     }
 }
