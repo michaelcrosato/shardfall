@@ -7,6 +7,7 @@
 pub mod ahead;
 pub mod boss;
 pub mod bot;
+pub mod bounty;
 pub mod brain;
 pub mod cmd;
 pub mod combat;
@@ -192,6 +193,9 @@ pub struct Game {
     /// seed and the depth alone, so every player's copy builds the same levels.
     #[serde(default)]
     pub round_seed: Option<u64>,
+    /// The hero is deeper than ever: it counts once they have arrived.
+    #[serde(default)]
+    pub new_depth: bool,
     /// Shared-world co-op: the other players' heroes (`party.rs`), and the seat of the game's
     /// own hero.
     #[serde(default)]
@@ -248,6 +252,7 @@ impl Game {
             roster: BTreeMap::new(),
             performers: Vec::new(),
             round_seed: None,
+            new_depth: false,
             party: Vec::new(),
             seat: 0,
             trial: None,
@@ -906,6 +911,12 @@ impl Game {
     // ------------------------------------------------------------------ after physics
     fn post(&mut self, sim: &mut Sim, dt: f32, raw_dt: f32, events: &mut Vec<SimEvent>) {
         self.time += dt;
+        self.first_bounty(sim);
+        if std::mem::take(&mut self.new_depth)
+            && let Some((at, _)) = self.hero_id.and_then(|h| feet_of(sim, h))
+        {
+            self.did(sim, bounty::Deed::Level, at, events);
+        }
         // Casts: land hits, finish, start the buffered one.
         let ids: Vec<EntityId> = self.actors.keys().copied().collect();
         for id in &ids {
@@ -1424,7 +1435,6 @@ impl Game {
         if team == Team::Hero {
             self.hero.deaths += 1;
             self.respawn = 3.0;
-            self.say(crate::t!("msg.fell"), 3.0);
             return;
         }
         if team != Team::Monster {
@@ -1446,6 +1456,15 @@ impl Game {
             self.with_member(sim, i, |g, sim| g.reward(sim, feet, xp, level, rarity, false, events));
         }
         self.reward(sim, feet, xp, level, rarity, true, events);
+        use bounty::Deed;
+        for deed in [Deed::Slay, Deed::Crowd] {
+            self.did(sim, deed, feet, events);
+        }
+        if was_boss {
+            self.did(sim, Deed::Boss, feet, events);
+        } else if rarity >= Rarity::Magic {
+            self.did(sim, Deed::Elites, feet, events);
+        }
     }
 
     /// A kill's rewards for the hero: experience, life on kill, a potion, a level gained;
@@ -1549,6 +1568,8 @@ pub struct HeroHud {
     pub dodge_cd: f32,
     pub level_flash: f32,
     pub kills: u64,
+    /// The bounty they are on: what to do, how much of it is done, of how much.
+    pub bounty: Option<(String, u32, u32)>,
 }
 
 /// A monster (or the hero) as the HUD sees it.
@@ -1797,6 +1818,7 @@ impl Game {
             dodge_cd: a.dodge_cd,
             level_flash: self.level_flash,
             kills: self.hero.kills,
+            bounty: self.hero.bounty.map(|b| (b.what(), b.done, b.need)),
         });
         let mut actors = Vec::new();
         let mut telegraphs = Vec::new();

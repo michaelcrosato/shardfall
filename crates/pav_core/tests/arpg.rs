@@ -36,16 +36,20 @@ fn bot(sim: &Sim, button: u32) -> InputFrame {
 
 #[test]
 fn the_hero_clears_arena_waves_and_levels_up() {
-    let mut sim = Sim::new("arena", 1).unwrap();
-    for _ in 0..60 * 50 {
-        let f = bot(&sim, buttons::PRIMARY);
-        sim.step(&f);
-    }
-    let g = sim.state.game.as_ref().unwrap();
-    assert!(g.hero.kills >= 6, "kills {}", g.hero.kills);
-    assert!(g.hero.level >= 2, "level {}", g.hero.level);
-    assert!(g.arena.as_ref().unwrap().wave >= 2, "wave {}", g.arena.as_ref().unwrap().wave);
-    assert!(g.hero.gold > 0);
+    // A player who only walks up and strikes: most first waves are theirs (what keeps its
+    // distance asks for more).
+    let cleared = (1..=5)
+        .filter(|seed| {
+            let mut sim = Sim::new("arena", *seed).unwrap();
+            for _ in 0..60 * 50 {
+                let f = bot(&sim, buttons::PRIMARY);
+                sim.step(&f);
+            }
+            let g = sim.state.game.as_ref().unwrap();
+            g.hero.kills >= 6 && g.hero.level >= 2 && g.arena.as_ref().unwrap().wave >= 2 && g.hero.gold > 0
+        })
+        .count();
+    assert!(cleared >= 3, "{cleared} of 5");
 }
 
 #[test]

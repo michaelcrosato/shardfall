@@ -387,6 +387,8 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
             }
             place_marks(&p, t.mark.as_slice(), proj, screen, time);
         }
+    } else if let Some(l) = g.level.as_ref().filter(|_| g.boss.is_none()) {
+        place_marks(&p, l.way.as_slice(), proj, screen, l.time);
     }
     // The boss bar.
     if let Some(b) = &g.boss {
@@ -783,6 +785,19 @@ fn level_hud(
         };
         let y = 66.0;
         self::goal(p, Pos2::new(19.0, y), goal, 15.0, color);
+        // The bounty, and how far along it is.
+        if let Some((what, done, need)) = g.hero.as_ref().and_then(|h| h.bounty.as_ref()) {
+            let line = t!("bounty.goal", what = what.as_str(), done = *done, need = *need);
+            text(
+                p,
+                Pos2::new(37.0, y + 23.0),
+                Align2::LEFT_TOP,
+                line,
+                FontId::proportional(13.5),
+                Color32::from_rgb(255, 214, 140),
+            );
+        }
+        let y = y + 20.0;
         // What is special here, while the level is new (and on the big map).
         let a = if big { 1.0 } else { ((40.0 - l.time) / 3.0).clamp(0.0, 1.0) };
         if a > 0.0 {

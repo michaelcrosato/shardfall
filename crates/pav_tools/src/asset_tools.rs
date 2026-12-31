@@ -910,7 +910,9 @@ pub fn t_asset_edit(s: &mut Session, a: &Args) -> Result<Output> {
     if let Some((asset, preset)) = get_str(a, "name").and_then(|n| n.split_once(':')) {
         let presets = props::get(asset).map(|d| d.doc.presets.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default();
         let has = if presets.is_empty() { "it has no presets".into() } else { format!("its presets: {presets}") };
-        bail!("\"{asset}:{preset}\" is a preset: edit and inspect the asset, name=\"{asset}\" ({has}); place or preview the preset");
+        bail!(
+            "\"{asset}:{preset}\" is a preset: edit and inspect the asset, name=\"{asset}\" ({has}); place or preview the preset"
+        );
     }
     let Edited { mut report, def, dependents, mutation, preview } = edit_at(&root(), a)?;
     if mutation {

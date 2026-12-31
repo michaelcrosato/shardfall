@@ -192,7 +192,7 @@ fn polar(r: f32, deg: f32) -> Vec2 {
 fn stats_of(owner: &str, m: &BTreeMap<String, f32>, k: f32) -> Result<Vec<(Stat, f32)>, String> {
     m.iter()
         .map(|(s, v)| {
-            let st = Stat::from_key(s).ok_or_else(|| format!("tree {owner}: unknown stat '{s}'"))?;
+            let st = Stat::read(s).map_err(|e| format!("tree {owner}: {e}"))?;
             let v = v * k;
             Ok((st, if v.abs() >= 5.0 { v.round() } else { (v * 10.0).round() / 10.0 }))
         })

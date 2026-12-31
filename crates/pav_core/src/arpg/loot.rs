@@ -38,7 +38,7 @@ pub const LOOT_REACH: f32 = 1.4;
 /// Clicking an item label picks it up from this far.
 pub const CLICK_REACH: f32 = 5.0;
 
-fn pop(sim: &mut Sim, at: Vec3) -> (Vec3, Vec3) {
+pub(super) fn pop(sim: &mut Sim, at: Vec3) -> (Vec3, Vec3) {
     let rng = &mut sim.state.rng;
     let a = rng.range(0.0, std::f32::consts::TAU);
     let s = rng.range(1.2, 3.2);

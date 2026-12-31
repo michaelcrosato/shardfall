@@ -74,6 +74,9 @@ pub struct Hero {
     pub bonus_points: u32,
     /// Deepest level reached (waypoints go back to any of them).
     pub max_depth: u32,
+    /// The bounty they are on, and how many they have done.
+    pub bounty: Option<super::bounty::Bounty>,
+    pub bounties: u32,
 }
 
 impl Default for Hero {
@@ -126,6 +129,8 @@ impl Default for Hero {
             masteries: Default::default(),
             bonus_points: 0,
             max_depth: 0,
+            bounty: None,
+            bounties: 0,
         }
     }
 }

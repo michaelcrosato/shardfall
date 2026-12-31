@@ -174,3 +174,43 @@ base = "wraps"
 level = 1
 mods = { life_regen = [2, 4], move_speed = [5, 8], xp_gain = [5, 8] }
 lore = "For the long road."
+
+[grave_tide]
+name = "Grave Tide"
+base = "sledge"
+level = 14
+mods = { phys_inc = [90, 130], life_on_kill = [8, 14], attack_speed = [4, 8] }
+power = { kind = "corpse_burst", a = 45, b = 20 }
+lore = "It swings back on its own."
+
+[gravewalkers]
+name = "Gravewalkers"
+base = "leather_boots"
+level = 6
+mods = { move_speed = [12, 18], life = [15, 25] }
+power = { kind = "dodge_reset", a = 40 }
+lore = "Nobody hears them leave."
+
+[winters_answer]
+name = "Winter's Answer"
+base = "runic_wand"
+level = 9
+mods = { added_cold = [5, 10], cast_speed = [10, 16], crit_chance = [15, 25] }
+power = { kind = "frost_crits", a = 25 }
+lore = "Ask it once."
+
+[ashen_mantle]
+name = "Ashen Mantle"
+base = "scale_hauberk"
+level = 20
+mods = { fire_res = [25, 35], mana_inc = [15, 25], life_inc = [8, 12] }
+power = { kind = "ignite_aura", a = 4, b = 5 }
+lore = "Stand closer. It is warm here."
+
+[last_word]
+name = "Last Word"
+base = "stiletto"
+level = 16
+mods = { crit_chance = [40, 60], crit_multi = [20, 30], attack_speed = [8, 12] }
+power = { kind = "execute", a = 22 }
+lore = "Everyone gets one."

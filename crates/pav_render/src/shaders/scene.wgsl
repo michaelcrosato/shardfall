@@ -128,7 +128,11 @@ fn cut_away(p: vec3<f32>, frag: vec2<f32>, flags: u32, height: bool) -> bool {
         }
         let t_f = dot(f - ro, rd);
         let t_p = dot(p - ro, rd);
-        if (t_p < t_f - 0.75) {
+        // What is nearer than the player's own width along the view, or on this side of them on
+        // the ground: all of the wall they lean on, down to its foot.
+        let flat = vec2<f32>(rd.x, rd.z);
+        let side = dot(p.xz - f.xz, flat) / max(length(flat), 1e-3);
+        if (t_p < t_f - 0.38 || (length(flat) > 0.2 && side < -0.28)) {
             let d = length((p - ro) - rd * t_p);
             let r = g.cut2.z;
             if (d < r) {

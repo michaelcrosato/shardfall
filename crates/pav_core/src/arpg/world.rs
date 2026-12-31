@@ -278,7 +278,8 @@ impl LevelPlan {
         let t = &self.theme;
         let dark = self.weight(Mechanic::LightlessDeep);
         Mood {
-            sky: t.sky.clone(),
+            // (What lies around the rooms is the dark they float in, not a coloured board.)
+            sky: crate::color::to_hex(Color::hex(&t.sky).scale(0.35)),
             sun: t.sun * (1.0 - dark * 0.9),
             sun_angle: t.sun_angle,
             sun_color: t.sun_color.clone(),
@@ -575,6 +576,7 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
     }
     let mut g = sim.state.game.take().unwrap();
     g.place = Place::Level(depth);
+    g.new_depth |= depth > g.hero.max_depth;
     g.hero.max_depth = g.hero.max_depth.max(depth);
     g.inv_changed();
     g.spots.push(Spot { kind: SpotKind::Portal, name: "spot.portal_town".into(), pos: portal_at, reach: 2.8, info: Vec::new() });

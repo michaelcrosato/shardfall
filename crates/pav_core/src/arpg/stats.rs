@@ -18,6 +18,11 @@ macro_rules! stats {
             /// How the stat reads: `{}` is the value.
             pub fn template(self) -> &'static str { match self { $(Stat::$v => $fmt),* } }
             pub fn from_key(k: &str) -> Option<Stat> { Self::ALL.iter().copied().find(|s| s.key() == k) }
+            /// The stat, or an error that names the nearest one there is.
+            pub fn read(k: &str) -> Result<Stat, String> {
+                let near = || crate::issue::suggestion(k, Self::ALL.iter().map(|s| s.key())).map(|n| format!(" — {n}")).unwrap_or_default();
+                Self::from_key(k).ok_or_else(|| format!("unknown stat '{k}'{}", near()))
+            }
         }
     };
 }

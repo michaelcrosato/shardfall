@@ -818,7 +818,7 @@ impl App {
         });
         self.scene_name = name.to_string();
         self.rig.params = CameraParams { yaw: self.rig.params.yaw, ..self.rig.params.clone() };
-        self.toast(format!("loaded {}", self.scene_name));
+        log::info!("loaded {}", self.scene_name);
     }
 
     /// Resets the whole scene (menu).
