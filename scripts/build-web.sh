@@ -12,10 +12,12 @@ set -euo pipefail
 caller=$PWD
 cd "$(dirname "$0")/.."
 single=false
+profile=web
 pack=()
 while (($#)); do
 	case $1 in
 	--single-file) single=true ;;
+	--quick) profile=dist ;;
 	--title | --description | --theme-color | --scene | --out | --hub | --session-mode | --model | --effort)
 		(($# > 1)) || { echo "build-web.sh: $1 needs a value" >&2; exit 2; }
 		value=$2
@@ -31,8 +33,8 @@ if ((${#pack[@]})) && ! $single; then
 	echo "build-web.sh: ${pack[0]} needs --single-file" >&2
 	exit 2
 fi
-cargo build --locked --profile dist --target wasm32-unknown-unknown -p pav_app
-wasm=${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/dist/shardfall.wasm
+cargo build --locked --profile $profile --target wasm32-unknown-unknown -p pav_app
+wasm=${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/shardfall.wasm
 out=target/web
 if $single; then
 	bindgen=$(mktemp -d)

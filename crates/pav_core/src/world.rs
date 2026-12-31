@@ -107,10 +107,10 @@ pub struct World {
     pub footprint: Vec<(Vec2, Vec2)>,
     /// Corridor ends (feet positions) leading out into the wilderness.
     pub exits: Vec<Vec3>,
-    /// The plaza's file (`crate::plaza`): what the hub is built from, and the view and camera
-    /// that hold wherever no room's do.
+    /// The scene's own place file, whose view and camera hold wherever no room's do: the
+    /// pavilion's plaza (`crate::plaza`, what the hub is built from), a trial's stage.
     #[serde(default)]
-    pub plaza: Option<Arc<RoomDef>>,
+    pub open: Option<Arc<RoomDef>>,
     pub current_room: Option<u16>,
     /// Values replaced by the current room's overrides (restored on exit).
     pub saved_params: BTreeMap<String, ParamValue>,
@@ -128,19 +128,13 @@ impl World {
         self.rooms.iter().find(|r| r.key == key)
     }
     /// The room file whose `[camera]` and `[view]` hold where the player is: their room's, else
-    /// the plaza's (the open air of the whole pavilion, wilderness included). None in scenes
-    /// without a pavilion.
+    /// the scene's own (the plaza's, in the open air of the whole pavilion, wilderness included).
     pub fn scenery(&self) -> Option<crate::frame::RoomInfo> {
         match self.current_room.and_then(|i| self.rooms.get(i as usize)) {
             Some(r) => {
                 Some(crate::frame::RoomInfo { id: r.id, key: r.key.clone(), def: r.def.clone(), quarters: r.place.quarters })
             }
-            None => self.plaza.clone().map(|def| crate::frame::RoomInfo {
-                id: u16::MAX,
-                key: crate::plaza::FILE.into(),
-                def,
-                quarters: 0,
-            }),
+            None => self.open.clone().map(|def| crate::frame::RoomInfo { id: u16::MAX, key: "open".into(), def, quarters: 0 }),
         }
     }
     pub fn footprint(&self) -> Footprint {
@@ -427,7 +421,7 @@ impl Sim {
     /// Reads the plaza's file for the hub to be built from.
     fn load_plaza(&mut self) {
         let (def, error) = crate::room::builtin(crate::plaza::FILE);
-        self.state.world.plaza = Some(def);
+        self.state.world.open = Some(def);
         if let Some(error) = error {
             log::warn!("{error}");
             self.state.world.errors.push(error);
@@ -903,7 +897,7 @@ impl Sim {
                     );
                 }
                 // The plaza itself, from its file.
-                if let Some(def) = self.state.world.plaza.clone() {
+                if let Some(def) = self.state.world.open.clone() {
                     self.furnish(crate::plaza::FILE, &def, &Placement::new(def.layout.origin, 0), RegionKey::Hub);
                 }
             }

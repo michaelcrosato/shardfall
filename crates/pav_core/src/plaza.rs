@@ -130,7 +130,7 @@ mod tests {
     /// The files the pavilion and the game are built from place only what every build carries.
     #[test]
     fn built_in_places_read_and_place_what_every_build_carries() {
-        for key in [FILE, "_emberwatch"] {
+        for key in [FILE, "_emberwatch", "_trials"] {
             let def = RoomDef::parse(crate::room::embedded(key).unwrap()).unwrap_or_else(|e| panic!("{key}: {e}"));
             for o in def.objects.iter().filter(|o| o.asset.is_some()) {
                 let asset = o.asset.as_deref().unwrap();

@@ -4,6 +4,7 @@
 //! use before characters move; `game_post` lands hits, moves projectiles, ticks ailments and
 //! hands out rewards after physics.
 
+pub mod ahead;
 pub mod boss;
 pub mod bot;
 pub mod brain;
@@ -255,6 +256,11 @@ impl Game {
     }
 
     /// Marks the bags (or the sheet) as changed for the inventory view.
+    /// The hero is the player's own, to save and to restore: a trial's and a round's are not.
+    pub fn keeps_hero(&self) -> bool {
+        self.trial.is_none() && self.run.is_none() && self.round_seed.is_none()
+    }
+
     pub fn inv_changed(&mut self) {
         self.inv_rev += 1;
         self.inv_cache = None;
@@ -794,7 +800,7 @@ impl Game {
         out
     }
 
-    fn hero_input(
+    pub(crate) fn hero_input(
         &mut self,
         sim: &mut Sim,
         hid: EntityId,
@@ -911,7 +917,6 @@ impl Game {
 
     // ------------------------------------------------------------------ after physics
     fn post(&mut self, sim: &mut Sim, dt: f32, raw_dt: f32, events: &mut Vec<SimEvent>) {
-        let d = data();
         self.time += dt;
         // Casts: land hits, finish, start the buffered one.
         let ids: Vec<EntityId> = self.actors.keys().copied().collect();
@@ -956,95 +961,8 @@ impl Game {
             self.with_member(sim, i, |g, sim| g.respawn_tick(sim, dt));
         }
         // Animation state for every actor.
-        for (id, a) in &self.actors {
-            let Some(ch) = sim.state.entities.get_mut(*id).and_then(|e| e.character.as_mut()) else { continue };
-            match &a.cast {
-                Some(c) => {
-                    let def = d.skill(c.skill);
-                    let t = if def.behavior == Behavior::Channel {
-                        // Spinning: one turn per pulse.
-                        ((c.t - c.hit_at).max(0.0) / def.interval.max(0.05)).fract()
-                    } else {
-                        (c.t / c.dur.max(1e-3)).clamp(0.0, 1.0)
-                    };
-                    // A look may swing its own move for the skill (one per combo swing).
-                    let (anim, side) = ch
-                        .puppet
-                        .as_deref()
-                        .and_then(|p| crate::moves::attack_move(p, &def.key, c.combo, c.side))
-                        .unwrap_or((def.anim, c.side));
-                    ch.anim.set_action(anim, t, def.hit, side);
-                    ch.anim.lift = if def.behavior == Behavior::Leap {
-                        let start = c.dur * 0.15;
-                        let p = ((c.t - start) / (c.hit_at - start).max(1e-3)).clamp(0.0, 1.0);
-                        (p * std::f32::consts::PI).sin() * 1.5
-                    } else {
-                        0.0
-                    };
-                    // A biped with a captured attack for the skill plays it over the move, timed
-                    // so the clip's strike lands on the hit (not channels and leaps: they keep
-                    // their moves).
-                    let attack = ch
-                        .puppet
-                        .as_deref()
-                        .filter(|p| p.body == crate::puppet::BodyPlan::Biped)
-                        .filter(|_| !matches!(def.behavior, Behavior::Channel | Behavior::Leap))
-                        .and_then(|p| crate::clips::attack_clip(p, &def.key, c.combo));
-                    if let Some((clip, strike)) = attack {
-                        // Nearly its own speed: a short clip starts late (the move winds up
-                        // first), a long one part-way in, so the strike still lands on the hit.
-                        let rate = (strike / c.hit_at.max(0.05)).clamp(0.8, 1.6);
-                        let at = (c.t - c.hit_at) * rate + strike;
-                        let left = crate::clips::with(clip, |k| k.dur - crate::clips::FADE / 3.0 - at).unwrap_or(0.0);
-                        if at >= 0.0 && left > 0.0 && (ch.anim.clip != clip || (ch.anim.clip_t - at).abs() > 0.15) {
-                            ch.anim.replay_clip(clip, crate::clips::ONCE | crate::clips::QUICK, rate);
-                            ch.anim.clip_t = at;
-                        }
-                    }
-                }
-                None => {
-                    ch.anim.set_action(crate::moves::MoveId::NONE, 0.0, 0.0, 1.0);
-                    ch.anim.lift = 0.0;
-                    // The cast is over: a captured attack gives way (a walk takes over from it).
-                    if ch.puppet.as_deref().is_some_and(|p| crate::clips::is_attack(p, ch.anim.clip)) {
-                        ch.anim.stop_clip();
-                    }
-                }
-            }
-            ch.anim.down = if a.dead { (a.death_t / 0.9).min(1.0) } else { 0.0 };
-            // A monster with a captured fall dies with it: down as it falls (the clip lays the
-            // body down, no topple), then sinking as a toppled one does before it clears.
-            let fall = (a.team != Team::Hero)
-                .then(|| {
-                    ch.puppet.as_deref().filter(|p| p.body == crate::puppet::BodyPlan::Biped).and_then(crate::clips::death_clip)
-                })
-                .flatten();
-            if let (true, Some((clip, rate, land))) = (a.dead, fall) {
-                if ch.anim.clip != clip {
-                    ch.anim.play_clip(clip, crate::clips::QUICK, rate);
-                }
-                ch.anim.down = if a.death_t < land {
-                    0.5 * a.death_t / land
-                } else {
-                    0.5 + 0.5 * ((a.death_t - land) / CORPSE_SINK).min(1.0)
-                };
-            }
-            // The hero falls with a captured death and lies still until rising again (monsters
-            // topple: their bodies have to clear quickly).
-            if a.team == Team::Hero && ch.puppet.as_ref().is_none_or(|p| p.body == crate::puppet::BodyPlan::Biped) {
-                // Their character's falls, in turn (the count already includes this death).
-                let falls = self.hero_deaths(&d);
-                let death = crate::clips::find_cached(falls[(self.hero.deaths as usize).saturating_sub(1) % falls.len()]);
-                if a.dead && death != 0 && ch.anim.clip != death {
-                    ch.anim.play_clip(death, 0, 1.0);
-                } else if !a.dead && falls.iter().any(|d| crate::clips::find_cached(d) == ch.anim.clip) {
-                    ch.anim.stop_clip();
-                }
-                if a.dead && death != 0 {
-                    // Lying where it fell (the procedural sink is for bodies that clear).
-                    ch.anim.down = ch.anim.down.min(0.5);
-                }
-            }
+        for id in self.actors.keys().copied().collect::<Vec<_>>() {
+            self.pose_actor(sim, id);
         }
         // Floating numbers and banners run on real time.
         for f in &mut self.floaters {
@@ -1074,7 +992,97 @@ impl Game {
         }
     }
 
-    fn tick_actor(&mut self, sim: &mut Sim, id: EntityId, dt: f32, events: &mut Vec<SimEvent>) {
+    /// An actor's animation for this tick: the swing of its cast, its fall.
+    pub(crate) fn pose_actor(&self, sim: &mut Sim, id: EntityId) {
+        let d = data();
+        let Some(a) = self.actors.get(&id) else { return };
+        let Some(ch) = sim.state.entities.get_mut(id).and_then(|e| e.character.as_mut()) else { return };
+        match &a.cast {
+            Some(c) => {
+                let def = d.skill(c.skill);
+                let t = if def.behavior == Behavior::Channel {
+                    // Spinning: one turn per pulse.
+                    ((c.t - c.hit_at).max(0.0) / def.interval.max(0.05)).fract()
+                } else {
+                    (c.t / c.dur.max(1e-3)).clamp(0.0, 1.0)
+                };
+                // A look may swing its own move for the skill (one per combo swing).
+                let (anim, side) = ch
+                    .puppet
+                    .as_deref()
+                    .and_then(|p| crate::moves::attack_move(p, &def.key, c.combo, c.side))
+                    .unwrap_or((def.anim, c.side));
+                ch.anim.set_action(anim, t, def.hit, side);
+                ch.anim.lift = if def.behavior == Behavior::Leap {
+                    let start = c.dur * 0.15;
+                    let p = ((c.t - start) / (c.hit_at - start).max(1e-3)).clamp(0.0, 1.0);
+                    (p * std::f32::consts::PI).sin() * 1.5
+                } else {
+                    0.0
+                };
+                // A biped with a captured attack for the skill plays it over the move, timed
+                // so the clip's strike lands on the hit (not channels and leaps: they keep
+                // their moves).
+                let attack = ch
+                    .puppet
+                    .as_deref()
+                    .filter(|p| p.body == crate::puppet::BodyPlan::Biped)
+                    .filter(|_| !matches!(def.behavior, Behavior::Channel | Behavior::Leap))
+                    .and_then(|p| crate::clips::attack_clip(p, &def.key, c.combo));
+                if let Some((clip, strike)) = attack {
+                    // Nearly its own speed: a short clip starts late (the move winds up
+                    // first), a long one part-way in, so the strike still lands on the hit.
+                    let rate = (strike / c.hit_at.max(0.05)).clamp(0.8, 1.6);
+                    let at = (c.t - c.hit_at) * rate + strike;
+                    let left = crate::clips::with(clip, |k| k.dur - crate::clips::FADE / 3.0 - at).unwrap_or(0.0);
+                    if at >= 0.0 && left > 0.0 && (ch.anim.clip != clip || (ch.anim.clip_t - at).abs() > 0.15) {
+                        ch.anim.replay_clip(clip, crate::clips::ONCE | crate::clips::QUICK, rate);
+                        ch.anim.clip_t = at;
+                    }
+                }
+            }
+            None => {
+                ch.anim.set_action(crate::moves::MoveId::NONE, 0.0, 0.0, 1.0);
+                ch.anim.lift = 0.0;
+                // The cast is over: a captured attack gives way (a walk takes over from it).
+                if ch.puppet.as_deref().is_some_and(|p| crate::clips::is_attack(p, ch.anim.clip)) {
+                    ch.anim.stop_clip();
+                }
+            }
+        }
+        ch.anim.down = if a.dead { (a.death_t / 0.9).min(1.0) } else { 0.0 };
+        // A monster with a captured fall dies with it: down as it falls (the clip lays the
+        // body down, no topple), then sinking as a toppled one does before it clears.
+        let fall = (a.team != Team::Hero)
+            .then(|| ch.puppet.as_deref().filter(|p| p.body == crate::puppet::BodyPlan::Biped).and_then(crate::clips::death_clip))
+            .flatten();
+        if let (true, Some((clip, rate, land))) = (a.dead, fall) {
+            if ch.anim.clip != clip {
+                ch.anim.play_clip(clip, crate::clips::QUICK, rate);
+            }
+            ch.anim.down =
+                if a.death_t < land { 0.5 * a.death_t / land } else { 0.5 + 0.5 * ((a.death_t - land) / CORPSE_SINK).min(1.0) };
+        }
+        // The hero falls with a captured death and lies still until rising again (monsters
+        // topple: their bodies have to clear quickly).
+        if a.team == Team::Hero && ch.puppet.as_ref().is_none_or(|p| p.body == crate::puppet::BodyPlan::Biped) {
+            // Their character's falls, in turn (the count already includes this death).
+            let falls = self.hero_deaths(&d);
+            let death = crate::clips::find_cached(falls[(self.hero.deaths as usize).saturating_sub(1) % falls.len()]);
+            if a.dead && death != 0 && ch.anim.clip != death {
+                ch.anim.play_clip(death, 0, 1.0);
+            } else if !a.dead && falls.iter().any(|d| crate::clips::find_cached(d) == ch.anim.clip) {
+                ch.anim.stop_clip();
+            }
+            if a.dead && death != 0 {
+                // Lying where it fell (the procedural sink is for bodies that clear).
+                ch.anim.down = ch.anim.down.min(0.5);
+            }
+        }
+    }
+
+    /// An actor's clocks that run by themselves: flashes, dodges, cooldowns, combos.
+    pub(crate) fn clock_actor(&mut self, id: EntityId, dt: f32) {
         let Some(a) = self.actors.get_mut(&id) else { return };
         a.flash = (a.flash - dt).max(0.0);
         a.iframes = (a.iframes - dt).max(0.0);
@@ -1085,6 +1093,11 @@ impl Game {
         if a.cast.is_none() {
             a.combo_timer = (a.combo_timer - dt).max(0.0);
         }
+    }
+
+    fn tick_actor(&mut self, sim: &mut Sim, id: EntityId, dt: f32, events: &mut Vec<SimEvent>) {
+        self.clock_actor(id, dt);
+        let Some(a) = self.actors.get_mut(&id) else { return };
         let mut buffs_changed = false;
         for b in &mut a.buffs {
             b.time -= dt;

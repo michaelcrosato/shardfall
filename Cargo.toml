@@ -74,3 +74,11 @@ debug = "line-tables-only"
 inherits = "release"
 debug = false
 strip = "debuginfo"
+
+# The browser page that goes out: optimised as one program and without names, a fifth less to
+# load for minutes more of building (`--quick` in the web build scripts takes `dist`).
+[profile.web]
+inherits = "dist"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

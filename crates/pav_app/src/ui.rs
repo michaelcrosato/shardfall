@@ -29,7 +29,7 @@ pub enum MenuAction {
     Rooms,
     RoomCard,
     LoadScene(String),
-    /// Shardfall: erase the save, start over in town.
+    /// Shardfall: a new hero in place of the saved one (the player has agreed).
     NewHero,
     Tuning,
     /// The Look & Filters window.

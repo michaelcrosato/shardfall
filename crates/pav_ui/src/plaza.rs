@@ -25,6 +25,8 @@ pub struct View {
     pub device: Device,
     /// The saved Shardfall hero: name and level.
     pub hero: Option<(String, u32)>,
+    /// The most trials cleared in one run.
+    pub best_run: u32,
     /// A window covers the plaza (the pause menu, a studio): only the names show.
     pub covered: bool,
     /// The title is up (`crate::splash`): it says the game's name, and nothing else shows.
@@ -178,6 +180,10 @@ fn card(ctx: &egui::Context, s: &'static Station, view: &View) -> Option<&'stati
                     crate::directed(ui, |ui| {
                         ui.label(RichText::new(name(s)).size(20.0).color(GOLD).strong());
                         ui.label(RichText::new(about(s)).size(14.0).color(DIM));
+                        if s.key == "trials" && view.best_run > 0 {
+                            let best = t!("plaza.trials.best", count = view.best_run as i64);
+                            ui.label(RichText::new(best).size(14.0).color(GOLD));
+                        }
                         ui.add_space(8.0);
                         let what = action(s, view.hero.as_ref());
                         let button =

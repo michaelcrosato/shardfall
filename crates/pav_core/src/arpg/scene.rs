@@ -705,7 +705,6 @@ pub fn build_town(sim: &mut Sim, game: Option<Game>) {
     // The Hall of Heroes (south): every playable character on a pedestal.
     super::hall::build(sim, &mut g);
     g.restock(sim);
-    g.say(Place::Town.name(), 2.5);
     sim.state.game = Some(g);
 }
 

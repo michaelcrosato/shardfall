@@ -20,6 +20,8 @@ pub enum Page {
     Settings,
     Controls,
     Difficulty,
+    /// Asks before a new hero takes the saved one's place.
+    NewHero,
     Tools,
     Developer,
 }
@@ -37,6 +39,8 @@ pub struct Menu<'a> {
     pub scale: f32,
     pub device: Device,
     pub scene: &'a str,
+    /// The hero a new one would replace: name and level, or one this build can't read.
+    pub hero: Option<Option<(String, u32)>>,
     /// The page runs inside 52in1 (its own settings apply on top of these).
     pub in_hub: bool,
     /// The player's 52in1 settings (a DualSense's extras: motion aim, its speaker; the
@@ -48,7 +52,7 @@ const GOLD: Color32 = Color32::from_rgb(240, 198, 112);
 
 /// Draws the menu; returns what the player chose.
 pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
-    let Menu { page, prefs, show_fps, difficulty, portal, scale, device, scene, in_hub, hub } = m;
+    let Menu { page, prefs, show_fps, difficulty, portal, scale, device, scene, hero, in_hub, hub } = m;
     let mut action = None;
     let screen = ctx.content_rect();
     let w = (screen.width() - 32.0).min(460.0);
@@ -58,6 +62,7 @@ pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
         Page::Settings => t!("menu.settings"),
         Page::Controls => t!("menu.controls"),
         Page::Difficulty => t!("menu.difficulty"),
+        Page::NewHero => t!("menu.new_hero"),
         Page::Tools => t!("menu.tools"),
         Page::Developer => t!("menu.developer"),
     };
@@ -82,10 +87,22 @@ pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
                         if let Some(d) = difficulty {
                             crate::arpg_ui::difficulty_ui(ui, d);
                             ui.add_space(8.0);
-                            if big(ui, w, &t!("menu.new_hero")).on_hover_text(t!("menu.new_hero.about")).clicked() {
-                                action = Some(MenuAction::NewHero);
+                            if big(ui, w, &t!("menu.new_hero")).clicked() {
+                                action = Some(MenuAction::Page(Page::NewHero));
                             }
                             ui.label(RichText::new(t!("menu.saved")).weak());
+                        }
+                    }
+                    Page::NewHero => {
+                        let asks = match &hero {
+                            Some(Some((name, level))) => t!("menu.new_hero.asks", name = name.as_str(), level = *level),
+                            Some(None) => t!("menu.new_hero.unreadable"),
+                            None => String::new(),
+                        };
+                        ui.label(RichText::new(asks).size(18.0));
+                        ui.add_space(10.0);
+                        if big(ui, w, &t!("menu.new_hero.start")).clicked() {
+                            action = Some(MenuAction::NewHero);
                         }
                     }
                     Page::Tools => {
@@ -403,6 +420,7 @@ mod tests {
                     scale: 1.0,
                     device: Device::Gamepad,
                     scene: "arena",
+                    hero: None,
                     in_hub: hub.is_some(),
                     hub,
                 };

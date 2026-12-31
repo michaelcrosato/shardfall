@@ -464,6 +464,7 @@ impl Tunable for PuppetDef {
 /// Animation state advanced by the simulation each tick. All fields interpolate linearly
 /// (except `phase`/`climb_phase`, which wrap).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PuppetState {
     /// Walk cycle 0..1.
     pub phase: f32,
@@ -487,83 +488,52 @@ pub struct PuppetState {
     pub time: f32,
     /// Recoil kick (decays).
     pub recoil: f32,
-    #[serde(default)]
     pub swim: f32,
     /// Dodge roll blend and tumble angle (radians).
-    #[serde(default)]
     pub roll: f32,
-    #[serde(default)]
     pub roll_angle: f32,
     /// Hit recoil: flinch lean (sideways, forward; radians-ish) and its spring velocity.
-    #[serde(default)]
     pub hit_side: f32,
-    #[serde(default)]
     pub hit_fwd: f32,
-    #[serde(default)]
     pub hit_vs: f32,
-    #[serde(default)]
     pub hit_vf: f32,
     /// Foot IK: ground height under each foot relative to the feet (left, right).
-    #[serde(default)]
     pub foot_l: f32,
-    #[serde(default)]
     pub foot_r: f32,
     /// Action animation: kind (`crate::moves` index), progress 0..1, side (alternating swings, ±1)
     /// and where the strike lands within the action (0..1).
-    #[serde(default)]
     pub act_kind: u8,
-    #[serde(default)]
     pub act: f32,
-    #[serde(default)]
     pub act_side: f32,
-    #[serde(default)]
     pub act_hit: f32,
     /// Extra height (leaps, m), spin about the vertical (whirlwind, radians) and dying (0..1:
     /// topples over and sinks).
-    #[serde(default)]
     pub lift: f32,
-    #[serde(default)]
     pub spin: f32,
-    #[serde(default)]
     pub down: f32,
     /// Where the hands were when this action began (relative to the centre of the shoulders,
     /// in arm lengths, character space) and how firmly: a chained attack winds up from there
     /// instead of snapping back to the walk first.
-    #[serde(default)]
     pub chain_l: [f32; 3],
-    #[serde(default)]
     pub chain_r: [f32; 3],
-    #[serde(default)]
     pub chain_w: f32,
     /// Direction of travel relative to facing (radians): the legs stride along it.
-    #[serde(default)]
     pub travel: f32,
     /// This character's own beat (0..1), so idle breathing and blinks don't march in step.
-    #[serde(default)]
     pub seed: f32,
     /// Motion clip (`crate::clips`): id (0 = none), time (seconds, not wrapped), how much of the
     /// body it holds (fades in and out), play flags (`clips::UPPER`...) and speed (0 = 1).
-    #[serde(default)]
     pub clip: u32,
-    #[serde(default)]
     pub clip_t: f32,
-    #[serde(default)]
     pub clip_w: f32,
-    #[serde(default)]
     pub clip_flags: u8,
-    #[serde(default)]
     pub clip_speed: f32,
     /// The clip before, held under the new one while it fades in.
-    #[serde(default)]
     pub clip2: u32,
-    #[serde(default)]
     pub clip2_t: f32,
-    #[serde(default)]
     pub clip2_w: f32,
-    #[serde(default)]
     pub clip2_flags: u8,
     /// A dodge was under way last tick (a captured dodge starts once per dodge).
-    #[serde(default)]
     pub dodged: bool,
 }
 

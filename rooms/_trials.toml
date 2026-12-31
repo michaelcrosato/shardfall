@@ -1,0 +1,17 @@
+# The stages of Shardfall's trials (files starting with "_" are not rooms): how they are seen. A
+# stage is up to 26 m long and gives a player ten seconds, so the camera stands higher and further
+# back than in a level and shows where to go from the first moment. `arpg::world::build_stage`
+# builds the stages themselves, from game/trials.toml.
+name = "Trials"
+entrance = { at = [0, 0], facing = "south" }
+
+[camera]
+tilt = 58.0
+distance = 23.0
+fov = 42.0
+# (The hero lower on the screen: a stage's goal is up it.)
+height_offset = 3.0
+
+[[layout.layer]]
+y = 0
+map = "."

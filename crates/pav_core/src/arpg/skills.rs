@@ -335,6 +335,21 @@ pub fn advance_cast(g: &mut Game, sim: &mut Sim, id: EntityId, dt: f32, events: 
     }
 }
 
+/// Advances a cast that nobody feels: its clock and its queue, but no hit lands and nothing is
+/// thrown (a hero played ahead of the world: `ahead`).
+pub(crate) fn advance_unfelt(g: &mut Game, sim: &mut Sim, id: EntityId, dt: f32) {
+    let Some(a) = g.actors.get_mut(&id).filter(|a| !a.dead && !a.frozen()) else { return };
+    let Some(c) = &mut a.cast else { return };
+    c.t += dt;
+    c.fired |= c.t >= c.hit_at;
+    if c.t >= c.dur {
+        a.cast = None;
+        if let Some((skill, target)) = a.queued.take() {
+            try_cast(g, sim, id, skill, target);
+        }
+    }
+}
+
 /// Rolls a hit's damage for an attacker using a skill (`mult`: combo and other bonuses).
 pub fn roll_damage(g: &Game, sim: &mut Sim, id: EntityId, def: &SkillDef, mult: f32) -> Damage {
     let d = data();

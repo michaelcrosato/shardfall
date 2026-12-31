@@ -774,6 +774,9 @@ pub struct ViewBuilder {
     travelled: bool,
     /// Build everything, what is out of the picture too (to compare: the picture is the same).
     pub draw_all: bool,
+    /// Objects of the next scene drawn just as given, in place of the frame's own of the same id
+    /// or besides them: a player's hero played ahead of a shared world, the ghosts of a race.
+    pub extra: Vec<RenderObject>,
 }
 
 /// Whether an object, its light, its particles or its shadow can be in the picture.
@@ -1513,12 +1516,18 @@ impl ViewBuilder {
         let mut scenery = Vec::new();
         let smooth = !(prev.live_edit_ticket != curr.live_edit_ticket || prev.studio_mode() != curr.studio_mode());
         let mut before = 0;
-        for now_at in &curr.objects {
+        let extra = std::mem::take(&mut self.extra);
+        let besides = extra.iter().filter(|x| curr.objects.binary_search_by_key(&x.id, |o| o.id).is_err());
+        for now_at in curr.objects.iter().chain(besides) {
             // (Both frames list objects by id.)
             while smooth && prev.objects.get(before).is_some_and(|p| p.id < now_at.id) {
                 before += 1;
             }
             let was = prev.objects.get(before).filter(|p| smooth && p.id == now_at.id);
+            let (was, now_at) = match extra.iter().find(|x| x.id == now_at.id) {
+                Some(x) => (None, x),
+                None => (was, now_at),
+            };
             if !in_sight(&sight, now_at, &curr.puppet_def) && was.is_none_or(|p| !in_sight(&sight, p, &curr.puppet_def)) {
                 continue;
             }

@@ -876,6 +876,11 @@ impl Sim {
         }
     }
 
+    /// Drops the waiting events `keep` says no to.
+    pub fn retain_events(&mut self, keep: impl FnMut(&SimEvent) -> bool) {
+        self.events.retain(keep);
+    }
+
     /// Takes the events produced since the last call.
     pub fn drain_events(&mut self) -> Vec<SimEvent> {
         std::mem::take(&mut self.events)

@@ -14,6 +14,8 @@ type Job = Box<dyn FnOnce(&mut Sim) + Send>;
 #[cfg(not(target_arch = "wasm32"))]
 enum Cmd {
     Run(Job),
+    /// Ticks of someone else's (`SimHost::drive`), who shows them.
+    Drive(Job),
     Quit,
 }
 
@@ -98,7 +100,7 @@ pub struct SimHost {
 /// In the browser the simulation lives on the main thread and `pump` advances it every frame.
 #[cfg(target_arch = "wasm32")]
 pub struct SimHost {
-    sim: std::cell::RefCell<Sim>,
+    sim: std::rc::Rc<std::cell::RefCell<Sim>>,
     clock: std::cell::RefCell<Clock>,
     pub shared: Arc<Shared>,
 }
@@ -156,6 +158,21 @@ impl SimHost {
         rrx.recv_timeout(Duration::from_secs(5)).ok()
     }
 
+    /// Runs `f`'s own ticks in place of the clock's (a shared world keeps its host's time): `f`
+    /// calls `show` after each tick to be shown, the last two at most, and says how far (0..1)
+    /// the picture is from the one before to the last. Its answer, unless the simulation is gone.
+    pub fn drive<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Sim, &mut dyn FnMut(&mut Sim)) -> (R, f32) + Send + 'static,
+    ) -> Option<R> {
+        let (rtx, rrx) = std::sync::mpsc::channel();
+        let sh = self.shared.clone();
+        let _ = self.tx.send(Cmd::Drive(Box::new(move |sim| {
+            let _ = rtx.send(drive(sim, &sh, f));
+        })));
+        rrx.recv_timeout(Duration::from_secs(5)).ok()
+    }
+
     /// Advances the simulation (the thread does this by itself natively).
     pub fn pump(&self) {}
 }
@@ -164,7 +181,9 @@ impl SimHost {
 impl SimHost {
     pub fn start(mut sim: Sim) -> Self {
         let shared = shared_for(&mut sim);
-        Self { sim: std::cell::RefCell::new(sim), clock: std::cell::RefCell::new(Clock::new()), shared }
+        let sim = std::rc::Rc::new(std::cell::RefCell::new(sim));
+        crate::save::save_as_hidden(sim.clone());
+        Self { sim, clock: std::cell::RefCell::new(Clock::new()), shared }
     }
 
     pub fn exec(&self, f: impl FnOnce(&mut Sim) + 'static) {
@@ -180,6 +199,13 @@ impl SimHost {
         let dt = sim.dt();
         publish(&mut sim, &self.shared, dt, Instant::now());
         Some(r)
+    }
+
+    /// Runs `f`'s own ticks in place of the clock's (a shared world keeps its host's time): `f`
+    /// calls `show` after each tick to be shown, the last two at most, and says how far (0..1)
+    /// the picture is from the one before to the last.
+    pub fn drive<R: 'static>(&self, f: impl FnOnce(&mut Sim, &mut dyn FnMut(&mut Sim)) -> (R, f32) + 'static) -> Option<R> {
+        Some(drive(&mut self.sim.borrow_mut(), &self.shared, f))
     }
 
     /// Runs the ticks that are due (called once per frame).
@@ -211,6 +237,15 @@ impl Drop for SimHost {
             let _ = t.join();
         }
     }
+}
+
+fn drive<R>(sim: &mut Sim, sh: &Shared, f: impl FnOnce(&mut Sim, &mut dyn FnMut(&mut Sim)) -> (R, f32)) -> R {
+    let dt = sim.dt();
+    let (r, into) = f(sim, &mut |sim| publish(sim, sh, dt, Instant::now()));
+    publish_events(sim, sh);
+    let now = Instant::now();
+    sh.frames.lock().unwrap().curr_at = now.checked_sub(Duration::from_secs_f32(dt * into.clamp(0.0, 1.0))).unwrap_or(now);
+    r
 }
 
 fn publish(sim: &mut Sim, sh: &Shared, tick_wall: f32, at: Instant) {
@@ -386,6 +421,7 @@ fn run(mut sim: Sim, rx: std::sync::mpsc::Receiver<Cmd>, sh: Arc<Shared>) {
                     let dt = sim.dt();
                     publish(&mut sim, &sh, dt, Instant::now());
                 }
+                Ok(Cmd::Drive(job)) => job(&mut sim),
                 Ok(Cmd::Quit) => return,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
@@ -398,6 +434,7 @@ fn run(mut sim: Sim, rx: std::sync::mpsc::Receiver<Cmd>, sh: Arc<Shared>) {
                 let dt = sim.dt();
                 publish(&mut sim, &sh, dt, Instant::now());
             }
+            Ok(Cmd::Drive(job)) => job(&mut sim),
             Ok(Cmd::Quit) => return,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,

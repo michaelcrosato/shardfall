@@ -596,7 +596,6 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
         st.seal = Some(b.exit_seal(exit_at));
     }
     let mut g = b.game.take().unwrap();
-    g.say(crate::t!("level.card", label = plan.label(), name = super::lines::plan_name(&plan)), 4.0);
     g.level = Some(Box::new(st));
     b.sim.state.game = Some(Box::new(g));
     // Last, so it never moves anything (game/props.toml).
@@ -610,6 +609,8 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
 pub(crate) fn build_stage(sim: &mut Sim, stage: &super::trials::Stage, side: f32, level: u32, game: Game) {
     let d = data();
     super::scene::game_movement(sim);
+    // Seen from further back than a level is.
+    sim.state.world.open = Some(crate::room::builtin("_trials").0);
     let rect = |r: &[f32]| {
         let (a, b) = (r[0] * side, r[2] * side);
         Rect { min: Vec2::new(a.min(b), r[1]), max: Vec2::new(a.max(b), r[3]) }

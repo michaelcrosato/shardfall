@@ -291,10 +291,14 @@
       ready: () => hub.ready(),
       time: () => hub.time(),
       send: (json, to, reliable) => hub.send(JSON.parse(json), { to: to >= 0 ? to : undefined, reliable }),
+      sendText: (key, text, to, reliable) => hub.send({ [key]: text }, { to: to >= 0 ? to : undefined, reliable }),
+      drawn: (id, x, y, z) => { if (hub.drawn) hub.drawn(id, x, y, z); },
       progress: (score, label) => { bridge.score = score; hub.progress({ score, label }); },
       result: (json) => { bridge.reported = true; hub.result(JSON.parse(json)); },
       finish: (json) => { bridge.reported = true; hub.finish(JSON.parse(json)); },
       fail: (message) => { if (hub && hub.active) hub.fail(message); },
+      // The player has control (AI Hub Catalogue v1, "Reporting the start of play").
+      playing: () => dispatchEvent(new Event('52in1:playing')),
       // Moments: the result as things stand (for the safety net above).
       standby: (json) => { bridge.standing = JSON.parse(json); },
       // The player's 52in1 settings as JSON ('' outside 52in1), and whether they changed.

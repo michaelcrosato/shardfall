@@ -184,7 +184,7 @@ pub struct App {
     /// look is applied.
     game_ui: crate::arpg_items::GameUi,
     /// When the hero was last saved.
-    last_save: Instant,
+    keeper: crate::save::Keeper,
     /// Menus on the gamepad (`pav_ui::padnav`) and the pointer events it makes this frame.
     padnav: pav_ui::padnav::PadNav,
     pad_events: Vec<egui::Event>,
@@ -230,7 +230,9 @@ pub struct App {
     opened: bool,
     /// The saved Shardfall hero (name, level) the plaza's rift offers, read when the plaza
     /// shows (None inside: not read yet).
-    plaza_hero: Option<Option<(String, u32)>>,
+    plaza_saved: Option<(Option<(String, u32)>, u32)>,
+    /// The player has had control (said to 52in1 once).
+    played: bool,
     /// The plaza's Language window.
     language_open: bool,
     /// A round on the AI Hub (the page was opened for a session): no splash or menus.
@@ -312,7 +314,7 @@ impl App {
             guide: Default::default(),
             arrival: None,
             game_ui: Default::default(),
-            last_save: Instant::now(),
+            keeper: Default::default(),
             padnav: Default::default(),
             pad_events: Vec::new(),
             menu_page: Default::default(),
@@ -340,7 +342,8 @@ impl App {
             splash: settings.splash.then(pav_ui::splash::Splash::default),
             opening: None,
             opened: false,
-            plaza_hero: None,
+            plaza_saved: None,
+            played: false,
             language_open: false,
             round: in_round.then(crate::round::Round::new),
             round_at: None,
@@ -1157,7 +1160,11 @@ impl App {
             }
         }
         let ui_wants_keys = self.egui_ctx.egui_wants_keyboard_input();
-        let game_input = !self.menu_open && !ui_wants_keys && !self.splash.as_ref().is_some_and(|s| s.covering());
+        let covered = self.splash.as_ref().is_some_and(|s| s.covering());
+        if !covered && self.round.is_none() && !std::mem::replace(&mut self.played, true) {
+            crate::hub::playing();
+        }
+        let game_input = !self.menu_open && !ui_wants_keys && !covered;
         let rewinding = game_input && self.studio_mode == StudioMode::World && self.input.rewind_held();
         host.set_control(|c| c.rewinding = rewinding);
 
@@ -1301,6 +1308,11 @@ impl App {
         let player = curr.player.and_then(|id| curr.objects.iter().find(|o| o.id == id));
         let feet = player.and_then(|p| p.puppet.as_ref().map(|pp| p.pos - Vec3::Y * pp.feet_offset)).unwrap_or(focus);
         let facing = player.and_then(|p| p.puppet.as_ref().map(|pp| pp.state.facing)).unwrap_or(0.0);
+        // In a world another copy runs, this player's hero is ahead of it.
+        let (focus, feet, facing) = match self.round.as_ref().and_then(|r| r.own_hero()) {
+            Some(p) => (p.pos, p.pos - Vec3::Y * p.feet_offset, p.state.facing),
+            None => (focus, feet, facing),
+        };
 
         // Same-screen co-op: other controllers join, play and leave (never in a 52in1 round,
         // whose modes are the hub's).
@@ -1505,11 +1517,12 @@ impl App {
         let events: Vec<_> = std::mem::take(&mut *host.shared.events.lock().unwrap());
         let events = if studio_active { Vec::new() } else { events };
         self.builder.add_events(&events);
-        // Save the hero on every arrival somewhere, and once a minute while playing.
-        let travelled = events.iter().any(|e| matches!(e, pav_core::SimEvent::Travel { .. }));
-        if curr.game.is_some() && (travelled || self.last_save.elapsed().as_secs() >= 60) {
-            self.last_save = Instant::now();
-            host.exec(|sim| crate::save::save_from(sim));
+        match &curr.game {
+            Some(g) if self.keeper.due(g, self.started.elapsed().as_secs_f64()) => {
+                host.exec(|sim| crate::save::save_from(sim));
+            }
+            Some(_) => {}
+            None => self.keeper = Default::default(),
         }
         if let Some(a) = &self.audio {
             let (_, right) = self.rig.ground_axes();
@@ -1563,17 +1576,11 @@ impl App {
         plan.effects.trim(&mut view);
         // A low camera zoomed far out comes in to stay inside the fog (and the loaded world).
         self.rig.max_reach = view.camera_reach();
-        // Ghosts: the other players' heroes, drawn here and nowhere in this world.
-        let ghosts = self.round.as_ref().map(|r| r.ghost_objects(&curr)).unwrap_or_default();
-        let (prev, curr) = if ghosts.is_empty() {
-            (prev, curr)
-        } else {
-            let mut p = (*prev).clone();
-            let mut c = (*curr).clone();
-            p.objects.extend(ghosts.iter().cloned());
-            c.objects.extend(ghosts);
-            (std::sync::Arc::new(p), std::sync::Arc::new(c))
-        };
+        // A round's other players' ghosts, and this player's hero where it is ahead of the world.
+        if let Some(r) = &self.round {
+            self.builder.extra = r.extra_objects(&curr);
+            r.say_drawn(&prev, &curr, alpha);
+        }
         let mut scene = self.builder.build(&prev, &curr, alpha, &self.rig, w as f32 / h.max(1) as f32, &view, focus);
         // Arriving somewhere new: the screen opens with the chosen transition, on the player.
         if let Some(t0) = self.arrival {
@@ -1769,18 +1776,27 @@ impl App {
         let mut guide_out = Vec::new();
         let mut game_cmds = Vec::new();
         // The plaza: its names, welcome and the card of the station the player is at; the rift
-        // offers the saved hero (read once a visit).
+        // offers the saved hero, and the trials' hourglass knows the best run (read once a visit).
         if curr.hud.plaza.is_none() {
-            self.plaza_hero = None;
-        } else if self.plaza_hero.is_none() {
-            self.plaza_hero = Some(crate::save::load().map(|(hero, _)| (hero.name.clone(), hero.level)));
+            self.plaza_saved = None;
         }
+        let (hero, best_run) = self
+            .plaza_saved
+            .get_or_insert_with(|| {
+                let hero = match crate::save::load() {
+                    crate::save::Saved::Hero(h, _) => Some((h.name.clone(), h.level)),
+                    _ => None,
+                };
+                (hero, crate::save::best().run)
+            })
+            .clone();
         let plaza_covered =
             menu_open || studio_active || animation_ui.open || asset_ui.open || creature_ui.open || self.language_open;
         let plaza_view = curr.hud.plaza.map(|hud| pav_ui::plaza::View {
             hud,
             device,
-            hero: self.plaza_hero.clone().flatten(),
+            hero: hero.clone(),
+            best_run,
             covered: plaza_covered,
             title: self.splash.as_ref().is_some_and(|s| s.covering()),
         });
@@ -1914,6 +1930,8 @@ impl App {
             guide_out.extend(guide.field_guide(&ctx, &hud.entries));
             if menu_open {
                 let difficulty = game_frame.is_some().then_some(&mut root.sim.difficulty);
+                let hero = game_frame.as_ref().and_then(|g| g.hero.as_ref()).map(|h| Some((h.name.clone(), h.level)));
+                let hero = if crate::save::unreadable() { Some(None) } else { hero };
                 let m = crate::menu::Menu {
                     page: &mut menu_page,
                     prefs: &mut prefs,
@@ -1923,6 +1941,7 @@ impl App {
                     scale: render_scale,
                     device,
                     scene: &scene_name,
+                    hero,
                     in_hub,
                     hub: hub_settings,
                 };
@@ -2367,9 +2386,19 @@ impl App {
         use pav_ui::tools::Tool;
         match key {
             "shardfall" => {
-                // Into the game: the saved hero (or a new one) in Emberwatch.
-                self.load_scene("town");
-                self.toast(pav_core::t!("plaza.shardfall.arrive"));
+                // Into the game: the saved hero in Emberwatch, a new one straight down into the
+                // first level. A save this build can't read is not replaced without asking.
+                match crate::save::load() {
+                    crate::save::Saved::Hero(..) => {
+                        self.load_scene("town");
+                        self.toast(pav_core::t!("plaza.shardfall.arrive"));
+                    }
+                    crate::save::Saved::Nothing => self.load_scene("level/1"),
+                    crate::save::Saved::Unreadable => {
+                        self.set_menu(true);
+                        self.menu_page = crate::menu::Page::NewHero;
+                    }
+                }
             }
             "trials" => self.load_scene("trials"),
             "animation" => self.open_tool(Tool::Animation),
@@ -2495,15 +2524,15 @@ impl App {
                 if let Some(host) = &self.host {
                     let (cfg, seed) = (self.sim_config.clone(), self.settings.seed);
                     host.exec(move |sim| {
-                        crate::save::erase();
-                        if let Ok(mut fresh) = Sim::new("town", seed) {
+                        crate::save::replace();
+                        if let Ok(mut fresh) = Sim::new("level/1", seed) {
                             fresh.config = cfg;
                             *sim = fresh;
+                            crate::save::save_from(sim);
                         }
                     });
                 }
-                self.scene_name = "town".into();
-                self.toast("a new hero arrives in Emberwatch");
+                self.scene_name = "level/1".into();
             }
             MenuAction::Tuning => {
                 self.set_menu(false);

@@ -556,6 +556,10 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
             let line = t!("hud.wave", wave = g.wave, count = g.monsters);
             text(&p, Pos2::new(18.0, 44.0), Align2::LEFT_TOP, line, FontId::proportional(15.0), INK);
         }
+        if g.place == pav_core::arpg::Place::Town {
+            let depth = g.inv.as_ref().map_or(1, |i| i.max_depth.max(1));
+            goal(&p, Pos2::new(19.0, 48.0), t!("hud.goal.town", depth = depth), 15.0, INK);
+        }
     }
     banners(&p, g, h, screen, 1.0, None);
 }
@@ -676,15 +680,24 @@ fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: R
     };
     let under = bar.center_bottom() + EVec2::new(0.0, 6.0 * k);
     text(p, under, Align2::CENTER_TOP, count, FontId::proportional(16.0 * k), Color32::from_white_alpha(225));
-    let Some((cleared, missed, over)) = t.run else { return };
-    // The run: cleared so far, and a shard for every miss still to spare.
+    let Some(run) = t.run else { return };
+    // The run: cleared so far, the most ever, and a shard for every miss still to spare.
     let at = screen.left_top() + EVec2::new(18.0, 14.0) * k;
     let name = text(p, at, Align2::LEFT_TOP, t!("plaza.trials"), crate::fonts::title(21.0 * k), GOLD);
-    let line = t!("trial.run", count = cleared as i64);
-    text(p, name.left_bottom() + EVec2::new(1.0, 4.0 * k), Align2::LEFT_TOP, line, FontId::proportional(15.0 * k), INK);
+    let line = t!("trial.run", count = run.cleared as i64);
+    let at = name.left_bottom() + EVec2::new(1.0, 4.0 * k);
+    let line = text(p, at, Align2::LEFT_TOP, line, FontId::proportional(15.0 * k), INK);
+    if run.best > 0 {
+        let (best, color) = match run.beaten {
+            true => (t!("trial.run.beaten"), Color32::from_rgb(150, 240, 160)),
+            false => (t!("trial.run.best", count = run.best as i64), Color32::from_white_alpha(170)),
+        };
+        let at = line.left_bottom() + EVec2::new(0.0, 3.0 * k);
+        text(p, at, Align2::LEFT_TOP, best, FontId::proportional(14.0 * k), color);
+    }
     for i in 0..MISSES {
         let c = name.right_center() + EVec2::new((22.0 + 17.0 * i as f32) * k, 0.0);
-        let left = i < MISSES - missed.min(MISSES);
+        let left = i < MISSES - run.missed.min(MISSES);
         let color = if left { Color32::from_rgb(130, 210, 255) } else { Color32::from_rgb(70, 66, 78) };
         let (hw, hh) = (5.0 * k, 9.0 * k);
         let pts = [EVec2::new(0.0, -hh), EVec2::new(hw, 0.0), EVec2::new(0.0, hh), EVec2::new(-hw, 0.0)];
@@ -694,12 +707,15 @@ fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: R
             Stroke::new(1.5, Color32::from_black_alpha(200)),
         ));
     }
-    if over {
+    if run.over {
         let c = screen.center() - EVec2::new(0.0, 40.0 * k);
         let back =
             Rect::from_center_size(c + EVec2::new(0.0, 26.0 * k), EVec2::new((screen.width() - 24.0).min(560.0 * k), 170.0 * k));
         p.rect_filled(back, 12.0, Color32::from_black_alpha(170));
-        banner(p, c, &t!("trial.run.over", count = cleared as i64), 38.0 * k, GOLD);
+        banner(p, c, &t!("trial.run.over", count = run.cleared as i64), 38.0 * k, GOLD);
+        if run.beaten {
+            banner(p, c + EVec2::new(0.0, 30.0 * k), &t!("trial.run.beaten"), 20.0 * k, Color32::from_rgb(150, 240, 160));
+        }
         rich(p, c + EVec2::new(0.0, 56.0 * k), Align2::CENTER_CENTER, &pav_core::t_rich!("trial.run.again"), 18.0 * k, INK);
     } else if let Some(won) = t.outcome {
         let (line, color) = if won {

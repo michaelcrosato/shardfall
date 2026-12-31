@@ -25,7 +25,7 @@ pub struct CameraParams {
 
 impl Default for CameraParams {
     fn default() -> Self {
-        Self { tilt: 62.0, yaw: 0.0, distance: 18.0, fov: 40.0, ortho: false, follow_lag: 0.12, height_offset: 0.8 }
+        Self { tilt: 54.0, yaw: 0.0, distance: 18.0, fov: 40.0, ortho: false, follow_lag: 0.12, height_offset: 0.8 }
     }
 }
 
@@ -43,7 +43,8 @@ impl Tunable for CameraParams {
 
 impl CameraParams {
     pub const PRESETS: &'static [(&'static str, fn() -> CameraParams)] = &[
-        ("classic 62°", || CameraParams::default()),
+        ("default 54°", CameraParams::default),
+        ("classic 62°", || CameraParams { tilt: 62.0, ..Default::default() }),
         ("top-down 90° ortho", || CameraParams { tilt: 90.0, ortho: true, distance: 22.0, ..Default::default() }),
         ("high 80°", || CameraParams { tilt: 80.0, ..Default::default() }),
         ("70°", || CameraParams { tilt: 70.0, ..Default::default() }),

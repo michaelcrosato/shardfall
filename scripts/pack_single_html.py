@@ -16,10 +16,10 @@ URLs are needed. Out: target/web/<title>.html.
 --lines puts the game's line book (`pav lines out=`) in <head> as the game-lines block (AI Hub
 Languages v1); --fonts DIR adds each .ttf there as a font-NAME block (zlib, base64) that the
 game decodes only when its language needs it. --hub web/hub.json writes 52in1's tags (AI Hub
-Catalogue v1 and Session Protocol v1) into <head> after pasting the session client
-(web/hub/session.js) as the page's first script: one page for every way to play together
-(hub:multiplayer), its moments (hub:moment) and its DualSense extras (hub:dualsense); --model and
---effort fill hub:model and hub:effort (docs/AI_HUB.md). Every page gets the emblem as its icon.
+Catalogue v1, Saves v1 and Session Protocol v1) into <head> after pasting the session client
+(web/hub/session.js) as the page's first script: one page for every way to play together, with
+its challenges; --model and --effort fill hub:model and hub:effort (docs/AI_HUB.md). Every page
+gets the emblem as its icon.
 """
 import argparse
 import base64
@@ -100,100 +100,42 @@ EMBLEM = (
 )
 ICON = "data:image/svg+xml," + urllib.parse.quote(EMBLEM, safe=" =:/'#")
 
-HUB_LIMITS = {"name": 40, "tagline": 60, "description": 200, "controls": 160, "goal": 60, "howto": 80, "model": 40, "harness": 40}
-EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
-
-
-ONLINE = ("parallel", "ghost", "shared-world", "moments")
-LOCAL = ("same-screen", "split-screen", "hot-seat")
-HOWS = ("co-op", "versus", "other")
-VERBS = set("aim balance block build catch climb collect defeat defend destroy dodge drift escape find fly hide hit jump "
-            "land park race reach score shoot sneak solve steer stop survive throw".split())
-DUALSENSE = ("light bar", "adaptive triggers", "haptics", "motion", "touchpad", "speaker", "microphone")
-
-
 def hub_head(cfg, model, effort):
-    """The catalogue's and the session protocol's tags, in the catalogue's order: one page that
-    plays every way the game plays together (the hub picks the online mode each round)."""
-    together = cfg.get("multiplayer", [])
-    words = set()
-    for entry in together:
-        parts = entry.split()
-        where = parts[0]
-        if where not in ONLINE + LOCAL:
-            fail(f"hub multiplayer '{entry}': WHERE is one of {', '.join(ONLINE + LOCAL)}")
-        if where in ("parallel", "ghost", "moments"):
-            if len(parts) != 2:
-                fail(f"hub multiplayer '{entry}': {where} PLAYERS")
-        elif len(parts) != 3 or parts[1] not in HOWS:
-            fail(f"hub multiplayer '{entry}': {where} HOW PLAYERS, HOW one of {', '.join(HOWS)}")
-        words.add(where if where in ("parallel", "ghost", "moments") else parts[1])
-    mode = cfg["session_mode"]
-    if mode not in ONLINE:
-        fail(f"hub session_mode {mode}: one of {', '.join(ONLINE)}")
-    moments = cfg.get("moments", [])
-    if "moments" in words and len(moments) < 3:
-        fail("hub multiplayer names moments: give at least three moments")
-    for m in moments:
-        parts = m.split(" ", 3)
-        if len(parts) != 4 or not re.fullmatch(r"[a-z0-9-]{1,24}", parts[0]) or parts[1] not in VERBS \
-                or not parts[2].isdigit() or not 3 <= int(parts[2]) <= 30 or len(parts[3]) > 60:
-            fail(f"hub moment '{m}': ID VERB SECONDS GOAL (id a-z0-9-, a protocol verb, 3-30 s, goal <= 60)")
-    extras = cfg.get("dualsense", [])
-    for e in extras:
-        if e not in DUALSENSE:
-            fail(f"hub dualsense '{e}': one of {', '.join(DUALSENSE)}")
-    if len(set(extras)) != len(extras):
-        fail("hub dualsense: name each extra once")
-    if extras and "gamepad" not in cfg["tags"]:
-        fail("hub dualsense extras need the gamepad tag")
-    tags = cfg["tags"]
-    goals = cfg["goals"]
-    checks = {"name": cfg["name"], "tagline": cfg["tagline"], "description": cfg["description"], "controls": cfg["controls"],
-              "howto": cfg["session_howto"], "model": model or "", "harness": cfg["harness"]}
-    for key, value in checks.items():
-        if len(value) > HUB_LIMITS[key]:
-            fail(f"hub {key} is {len(value)} characters: at most {HUB_LIMITS[key]}")
-    for g in goals.values():
-        if len(g) > HUB_LIMITS["goal"]:
-            fail(f"hub goal '{g}' is {len(g)} characters: at most {HUB_LIMITS['goal']}")
+    """The catalogue's, the saves' and the session protocol's tags from web/hub.json, in the
+    catalogue's order: one page that plays every way the game plays together (the hub picks the
+    online mode each round). What each may say is the hub's checker's business
+    (scripts/hub-package.sh runs it)."""
     if not model:
         fail("--hub needs --model: the model that wrote this build, as its maker names it")
-    if effort and effort not in EFFORTS:
-        fail(f"--effort {effort}: one of {', '.join(EFFORTS)}")
-    if not 2 <= len(tags) <= 5:
-        fail(f"hub tags: 2 to 5, not {len(tags)}")
     meta = lambda name, value: f'<meta name="{name}" content="{html.escape(str(value))}">'  # noqa: E731
+    goals = cfg["goals"]
     lines = [
         meta("hub:catalogue", 1),
         meta("hub:type", cfg["type"]),
         meta("hub:genre", cfg["genre"]),
-        meta("hub:tags", ", ".join(tags)),
+        meta("hub:tags", ", ".join(cfg["tags"])),
         meta("hub:controls", cfg["controls"]),
         meta("hub:model", model),
     ]
     if effort:
         lines.append(meta("hub:effort", effort))
-    lines += [meta("hub:harness", cfg["harness"]), meta("hub:session", 1)]
-    if cfg.get("players"):
-        lines.append(meta("hub:players", cfg["players"]))
-    if together:
-        lines.append(meta("hub:multiplayer", ", ".join(together)))
-    if cfg.get("webgpu"):
-        lines.append(meta("hub:webgpu", cfg["webgpu"]))
-    if extras:
-        lines.append(meta("hub:dualsense", ", ".join(extras)))
     lines += [
+        meta("hub:harness", cfg["harness"]),
+        meta("hub:session", 1),
+        meta("hub:players", cfg["players"]),
+        meta("hub:multiplayer", ", ".join(cfg["multiplayer"])),
+        meta("hub:saves", ", ".join(cfg["saves"])),
+        meta("hub:webgpu", cfg["webgpu"]),
+        meta("hub:play-start", 1),
+        meta("hub:dualsense", ", ".join(cfg["dualsense"])),
         meta("hub:session-players", cfg["session_players"]),
-        meta("hub:session-mode", mode),
+        meta("hub:session-mode", cfg["session_mode"]),
         meta("hub:session-goal", goals["default"]),
         meta("hub:session-howto", cfg["session_howto"]),
         meta("hub:session-minutes", cfg["session_minutes"]),
     ]
-    for word in sorted(words):
-        if word in goals:
-            lines.append(meta(f"hub:session-goal-{word}", goals[word]))
-    lines += [meta("hub:moment", m) for m in moments]
+    lines += [meta(f"hub:session-goal-{word}", goal) for word, goal in goals.items() if word != "default"]
+    lines += [meta(tag, challenge) for tag, challenge in cfg["challenges"]]
     return "\n".join(lines) + "\n"
 
 

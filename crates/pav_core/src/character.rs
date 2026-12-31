@@ -387,6 +387,10 @@ pub struct Character {
     /// game clears this. For crowds nobody is near: a level's far monsters.
     #[serde(default, skip_serializing_if = "is_false")]
     pub dormant: bool,
+    /// Played on ahead of the world (`arpg::ahead`): its place is its entity's, and its step
+    /// asks the physics world but changes nothing in it.
+    #[serde(skip)]
+    pub ahead: bool,
     /// The unmoving collider (a block, terrain) it came to stand on, and where: while it stands
     /// still on that very spot, its step skips the costly move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -511,7 +515,7 @@ pub fn tick(
         ent.character = Some(ch);
         return;
     };
-    let mut center = st.physics.bodies[body_h].translation();
+    let mut center = if ch.ahead { ent.pos } else { st.physics.bodies[body_h].translation() };
     if let Some(vid) = ch.riding {
         // Seated: follow the vehicle (feet at its bottom), no movement of our own.
         match st.entities.get(vid).map(|v| (v.pos, v.vehicle.as_ref().map(|x| x.def.size.y).unwrap_or(0.5), v.body)) {
@@ -682,7 +686,7 @@ pub fn tick(
         };
         if let Some(p) = next.filter(|p| *p != ch.posture) {
             ch.posture = p;
-            if let Some(c) = st.physics.colliders.get_mut(col_h) {
+            if let Some(c) = st.physics.colliders.get_mut(col_h).filter(|_| !ch.ahead) {
                 c.set_shape(SharedShape::capsule_y(p.half_height(), RADIUS));
             }
             center = feet + Vec3::Y * (p.height() * 0.5);
@@ -1099,10 +1103,16 @@ pub fn tick(
                     .is_some_and(|col| col.parent().and_then(|b| st.physics.bodies.get(b)).is_none_or(|b| b.is_fixed()))
             })
             .map(|c| (c.handle, center + mv.translation));
-        let ph = &mut st.physics;
-        let mut qpm =
-            ph.broad_phase.as_query_pipeline_mut(ph.narrow_phase.query_dispatcher(), &mut ph.bodies, &mut ph.colliders, filter);
-        kcc.solve_character_collision_impulses(dt as Real, &mut qpm, shape.as_ref(), mp.push_mass as Real, collisions.iter());
+        if !ch.ahead {
+            let ph = &mut st.physics;
+            let mut qpm = ph.broad_phase.as_query_pipeline_mut(
+                ph.narrow_phase.query_dispatcher(),
+                &mut ph.bodies,
+                &mut ph.colliders,
+                filter,
+            );
+            kcc.solve_character_collision_impulses(dt as Real, &mut qpm, shape.as_ref(), mp.push_mass as Real, collisions.iter());
+        }
     }
     drop(p);
     // Heaviest prop pushed sideways this tick.
@@ -1116,12 +1126,12 @@ pub fn tick(
     ch.push_load = if load > ch.push_load { load } else { ch.push_load * (-8.0 * dt).exp() };
     let moved = mv.translation;
     let new_center = center + moved;
-    if let Some(b) = st.physics.bodies.get_mut(body_h) {
+    if let Some(b) = st.physics.bodies.get_mut(body_h).filter(|_| !ch.ahead) {
         b.set_next_kinematic_translation(new_center);
     }
 
     // --- weight: press down on movable things underfoot (rope bridges, seesaws)
-    if mp.weight > 0.0 && !climbing && !hanging && !still {
+    if mp.weight > 0.0 && !climbing && !hanging && !still && !ch.ahead {
         let ray = Ray::new(new_center, Vec3::NEG_Y);
         let hit = st.physics.query_filtered(filter).cast_ray(&ray, (height * 0.5 + 0.15) as Real, true);
         if let Some((h, toi)) = hit {

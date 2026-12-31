@@ -258,6 +258,9 @@ pub struct TrialRun {
     pub over: bool,
     /// The one being played has been counted.
     pub counted: bool,
+    /// The most cleared in a run, this one included, and whether it is this one.
+    pub best: u32,
+    pub beaten: bool,
 }
 
 /// How many misses end a run.
@@ -289,8 +292,19 @@ pub struct TrialView {
     pub mark: Option<Vec3>,
     /// On a stage of its own (no map, no way down).
     pub stage: bool,
-    /// The run it is part of: cleared and missed so far, and whether it is over.
-    pub run: Option<(u32, u32, bool)>,
+    /// The run it is part of.
+    pub run: Option<RunView>,
+}
+
+/// How a run goes: moments cleared and missed, whether it is over, the most cleared in one and
+/// whether that is this run's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RunView {
+    pub cleared: u32,
+    pub missed: u32,
+    pub over: bool,
+    pub best: u32,
+    pub beaten: bool,
 }
 
 impl TrialView {
@@ -351,7 +365,8 @@ pub fn build_trial(sim: &mut Sim, id: &str) -> Result<(), String> {
 /// Builds the next moment of a run (the scene `trials`, and every step of the run after it).
 pub(crate) fn build_run(sim: &mut Sim, game: Option<Game>) {
     let d = data();
-    let mut run = game.and_then(|g| g.run).filter(|r| !r.over).unwrap_or_default();
+    let last = game.and_then(|g| g.run).unwrap_or_default();
+    let mut run = if last.over { TrialRun { best: last.best, ..Default::default() } } else { last };
     run.counted = false;
     let seed = (sim.state.rng.next_u32() as u64) << 32 | sim.state.rng.next_u32() as u64;
     if run.bag.is_empty() {
@@ -621,6 +636,9 @@ fn next_in_run(g: &mut Game) {
         run.counted = true;
         if st.outcome == Some(true) {
             run.cleared += 1;
+            if run.cleared > run.best {
+                (run.best, run.beaten) = (run.cleared, true);
+            }
         } else {
             run.missed += 1;
             run.over = run.missed >= MISSES;
@@ -654,7 +672,13 @@ impl TrialState {
             target: self.target,
             mark: self.way.last().copied(),
             stage: self.from == 0,
-            run: g.run.as_ref().map(|r| (r.cleared, r.missed, r.over)),
+            run: g.run.as_ref().map(|r| RunView {
+                cleared: r.cleared,
+                missed: r.missed,
+                over: r.over,
+                best: r.best,
+                beaten: r.beaten,
+            }),
         }
     }
 }

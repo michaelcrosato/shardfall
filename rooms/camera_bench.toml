@@ -277,7 +277,7 @@ blocks = [{ y0 = -3.0, y1 = 0, color = "#d5dae0" }]
 zone = { kind = "pad", label = "TOP 90° ORTHO", color = "#4f7be0", camera = { set = { tilt = 90, ortho = true, distance = 22 } }, note = "Straight down with no perspective: the layout reads perfectly, but heights vanish, so the 3 m platform and the depth of the pits are hard to judge." }
 [layout.legend.'B']
 blocks = [{ y0 = -3.0, y1 = 0, color = "#d5dae0" }]
-zone = { kind = "pad", label = "CLASSIC 62°", color = "#2e9e68", camera = { set = { tilt = 62, ortho = false, distance = 18, fov = 40 } }, note = "The engine default: 62° above the horizon, 18 m back, a 40° lens. Steep enough to see the room, low enough to see heights: the usual action-RPG view." }
+zone = { kind = "pad", label = "CLASSIC 62°", color = "#2e9e68", camera = { set = { tilt = 62, ortho = false, distance = 18, fov = 40 } }, note = "62° above the horizon, 18 m back, a 40° lens. Steep enough to see the room, low enough to see heights: the usual action-RPG view. (The engine starts a little lower, at 54°, which shows more of the characters and walls.)" }
 [layout.legend.'C']
 blocks = [{ y0 = -3.0, y1 = 0, color = "#d5dae0" }]
 zone = { kind = "pad", label = "HIGH 75°", color = "#1fa5b8", camera = { set = { tilt = 75, ortho = false, distance = 18 } }, note = "Steeper: walls and the platform hide less behind them, but heights look flatter than at 62°." }

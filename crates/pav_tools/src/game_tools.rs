@@ -49,7 +49,7 @@ fn hero_json(s: &Session) -> Result<Value> {
         "trial": g.trial.as_ref().map(|t| {
             let v = t.view(g);
             json!({ "id": v.id, "left": round3(v.left), "score": v.score, "target": v.target, "outcome": v.outcome,
-                "over": v.over, "run": v.run.map(|(cleared, missed, over)| json!({ "cleared": cleared, "missed": missed, "over": over })) })
+                "over": v.over, "run": v.run })
         }),
     }))
 }

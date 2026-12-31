@@ -134,25 +134,28 @@ fn a_run_goes_on_until_three_are_missed_and_starts_again() {
     let mut seen = std::collections::BTreeSet::new();
     let (mut ticks, mut last) = (0, 0);
     // Standing still misses most of them (and lives through a survival now and then).
-    while !trial(&sim).run.unwrap().2 && ticks < 60 * 120 {
+    while !trial(&sim).run.unwrap().over && ticks < 60 * 120 {
         seen.insert(trial(&sim).id);
         sim.step(&InputFrame::default());
-        let missed = trial(&sim).run.unwrap().1;
+        let missed = trial(&sim).run.unwrap().missed;
         assert!(missed == last || missed == last + 1);
         last = missed;
         ticks += 1;
     }
-    let (_, missed, over) = trial(&sim).run.unwrap();
-    assert!(over && missed == MISSES, "{missed} missed after {ticks} ticks");
+    let first = trial(&sim).run.unwrap();
+    assert!(first.over && first.missed == MISSES, "{} missed after {ticks} ticks", first.missed);
+    assert!(first.best == first.cleared && first.beaten == (first.cleared > 0));
     assert!(seen.len() >= 3, "a run deals different moments: {seen:?}");
     // It waits for the player, who presses on into a new one.
     for _ in 0..120 {
         sim.step(&InputFrame::default());
     }
-    assert!(trial(&sim).run.unwrap().2, "it waits");
+    assert!(trial(&sim).run.unwrap().over, "it waits");
     sim.step(&InputFrame { pressed: buttons::PRIMARY, held: buttons::PRIMARY, ..Default::default() });
     sim.step(&InputFrame::default());
-    assert_eq!(trial(&sim).run, Some((0, 0, false)), "a new run");
+    let next = trial(&sim).run.unwrap();
+    assert_eq!((next.cleared, next.missed, next.over), (0, 0, false), "a new run");
+    assert_eq!((next.best, next.beaten), (first.best, false), "with the best to beat");
     assert!(!trial(&sim).over);
 }
 

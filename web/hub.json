@@ -2,18 +2,27 @@
   "_about": "52in1's catalogue and session tags for Shardfall (AI Hub Catalogue v1 and Session Protocol v1, docs/AI_HUB.md). scripts/pack_single_html.py --hub writes them into the page's <head>; hub:model and hub:effort come from its --model and --effort, given when the package is made. challenges must match game/trials.toml (crates/pav_core/tests/trials.rs checks, and prints them).",
   "name": "Shardfall",
   "tagline": "A hack-and-slash descent into a shattered world",
-  "description": "A fast hack-and-slash action RPG: take a hero down through a shattered underworld, cut through monsters, gather loot and grow a passive tree. Up to four players descend together.",
+  "description": "A fast hack-and-slash action RPG: take a hero down through a shattered underworld, cut through monsters, gather loot and grow a passive tree. Alone, or up to four together.",
   "theme_color": "#e8b45a",
   "type": "Game",
   "genre": "RPG",
   "tags": [
+    "3d",
+    "top-down",
+    "combat",
+    "boss fights",
     "action-rpg",
+    "dungeon crawler",
     "loot",
+    "procedural",
+    "fantasy",
     "co-op",
-    "gamepad",
-    "touch"
+    "versus",
+    "race",
+    "touch",
+    "gamepad"
   ],
-  "controls": "WASD to move; mouse to aim; click or right click to attack; Q / E / R / F skills; Space to dodge; 1 potion; G to use; Esc for menu; gamepads to play and join",
+  "controls": "WASD to move; mouse to aim; click or right click to attack; Q / E / R / F to cast; Space to dodge; 1 to heal; G to use; Esc to pause; gamepad to play",
   "harness": "Claude Code",
   "webgpu": "required",
   "players": "1-4",
@@ -24,6 +33,10 @@
     "shared-world versus 2-4",
     "moments 1-4",
     "same-screen co-op 2-4"
+  ],
+  "saves": [
+    "shardfall_save",
+    "shardfall_best"
   ],
   "dualsense": [
     "light bar",
@@ -45,7 +58,7 @@
     "versus": "Slay more monsters than the others before time runs out",
     "moments": "Clear each moment's goal before its time runs out"
   },
-  "session_howto": "WASD or stick to move · mouse aim · click, Q, E, R, F skills · Space dodge",
+  "session_howto": "WASD to move; mouse to aim; click, Q, E, R or F to attack; Space to dodge",
   "challenges": [
     ["hub:moment", "pack defeat 15 Defeat every monster in the pack"],
     ["hub:moment", "champion defeat 15 Slay the champion and its guards"],
