@@ -463,12 +463,13 @@ pub static TOOLS: &[Tool] = &[
         name: "ui",
         help: "The game UI as the player sees it: HUD, windows and touch controls as text; image=true draws it over the game.",
         args: &[
-            arg("open", "string", "inventory, character, skills, tree, map, title"),
+            arg("open", "string", "inventory, character, skills, tree, map, language, title"),
             arg("close", "string", "windows, or all"),
             arg("device", "string", "mouse | pad | touch"),
             arg("hover", "array", "pointer at [x, y] (tooltips)"),
             arg("click", "array", "press at [x, y]; its commands run"),
             arg("tree_zoom", "number", "tree zoom × its opening view (0: all out)"),
+            arg("size", "number", "the player's menu size: 0.85, 1 or 1.2"),
             arg("width", "integer", "default 1280"),
             arg("height", "integer", "default 720"),
             arg("image", "boolean", "draw it over a capture"),
@@ -1035,6 +1036,7 @@ fn run(session: &mut Session, name: &str, args: &Args) -> Result<Output> {
     // The app acknowledges it after drawing; never wait here on the simulation thread.
     let started = session.feedback.as_ref().filter(|_| crate::live_feedback::changes_studio(name, args)).map(|_| Instant::now());
     let mut output = run(session, args)?;
+    session.sim.touch();
     let value = match &mut output {
         Output::Json(value) => value,
         Output::Image { meta, .. } => meta,
@@ -1193,26 +1195,7 @@ fn t_scenes(_: &mut Session, _: &Args) -> Result<Output> {
 fn t_load(s: &mut Session, a: &Args) -> Result<Output> {
     let scene = get_str(a, "scene").unwrap_or("test");
     let seed = get_u64(a, "seed", 1)?;
-    let mut next = Session::new(scene, seed)?;
-    next.gpu = s.gpu.take();
-    next.feedback = s.feedback.clone();
-    next.creature_owner = s.creature_owner;
-    next.sim.live_edit_ticket = s.sim.live_edit_ticket;
-    // Keep the caller's camera and view settings, minus any room's own view table.
-    let (camera, view) = (s.camera_base_or_current(), s.view_base_or_current());
-    let live = s.live.then(|| s.sim.config.clone());
-    let look = std::mem::take(&mut s.look);
-    *s = next;
-    s.look = look;
-    if let Some(config) = live {
-        // Inside the game: keep its tuning, and leave room cameras and views to it.
-        s.sim.config = config;
-        s.live = true;
-    }
-    s.reset_view(view);
-    s.reset_camera(camera);
-    // The last scene's particles must not drift into this one's captures.
-    s.clear_view_effects();
+    s.go(scene, seed)?;
     t_status(s, a)
 }
 
@@ -1548,14 +1531,23 @@ fn t_input(s: &mut Session, a: &Args) -> Result<Output> {
         raw,
         ..Default::default()
     };
+    // (The first input ends the title.)
+    s.title(false);
+    let mut used = None;
     for _ in 0..n {
         s.sim.step(&f);
         s.sync_camera();
+        used = s.station(f.pressed & pav_core::input::buttons::INTERACT != 0)?.or(used);
         f.held = held;
         f.spend();
     }
     s.keep_events();
-    Ok(Output::Json(player_json(s)))
+    let mut out = player_json(s);
+    if let Some(key) = used {
+        // What was used on the plaza, and where that led (a studio or a panel is the window's).
+        (out["station"], out["scene"]) = (json!(key), json!(s.sim.state.scene));
+    }
+    Ok(Output::Json(out))
 }
 
 fn t_spawn(s: &mut Session, a: &Args) -> Result<Output> {
@@ -1631,13 +1623,25 @@ fn t_snap_load(s: &mut Session, a: &Args) -> Result<Output> {
 fn t_record_save(s: &mut Session, a: &Args) -> Result<Output> {
     let path = get_str(a, "path").context("missing path")?;
     let mut r = s.sim.recording.clone();
-    r.params = pav_core::params::to_map(&mut s.params());
-    r.final_hash = Some(format!("{:016x}", s.sim.state_hash()));
+    // (The camera's and the look's settings go along, as they are now.)
+    let all = pav_core::params::to_map(&mut s.params());
+    for (k, v) in all {
+        r.params.entry(k).or_insert(v);
+    }
+    let hash = format!("{:016x}", s.sim.state_hash());
+    r.final_hash = Some(hash.clone());
     if let Some(d) = std::path::Path::new(path).parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d)?;
     }
     std::fs::write(path, serde_json::to_string(&r)?)?;
-    Ok(Output::Json(json!({ "saved": path, "ticks": r.ticks() })))
+    // Played at once: what a tool did to the world behind its back (spawn, give...) isn't in it.
+    let matches = format!("{:016x}", pav_core::Sim::replay(&r)?.state_hash()) == hash;
+    let mut out = json!({ "saved": path, "ticks": r.ticks(), "matches": matches });
+    if !matches {
+        let why = "the world was changed by more than inputs, settings and teleports (spawn, give, a level's file edited): snapshot_save after such a change, then snapshot_load it, and the recording starts there";
+        out["warning"] = json!(why);
+    }
+    Ok(Output::Json(out))
 }
 
 fn t_replay(s: &mut Session, a: &Args) -> Result<Output> {
@@ -1646,10 +1650,12 @@ fn t_replay(s: &mut Session, a: &Args) -> Result<Output> {
     let gpu = s.gpu.take();
     *s = Session::new(&r.scene, r.seed)?;
     s.gpu = gpu;
-    let unknown = pav_core::params::apply_map(&mut s.params(), &r.params);
-    for f in r.iter() {
-        s.sim.step(f);
-    }
+    let mut look = r.params.clone();
+    look.retain(|k, _| k.starts_with("camera.") || k.starts_with("view."));
+    pav_core::params::apply_map(&mut s.params(), &look);
+    let unknown: Vec<&String> = r.params.keys().filter(|k| pav_core::params::get(&mut s.params(), k).is_none()).collect();
+    s.sim = pav_core::Sim::replay(&r)?;
+    s.sync_camera();
     s.keep_events();
     let hash = format!("{:016x}", s.sim.state_hash());
     Ok(Output::Json(json!({
@@ -1885,14 +1891,8 @@ fn t_filmstrip(s: &mut Session, a: &Args) -> Result<Output> {
     Ok(Output::Image { png, path: Some(path), meta })
 }
 
-/// The engine's sounds, with those of the game being played.
-fn sound_bank(s: &Session) -> std::sync::Arc<pav_audio::Bank> {
-    let own = s.sim.state.play.as_ref().and_then(|p| pav_core::games::find(p.key())).map_or("", |g| g.sounds);
-    std::sync::Arc::new(pav_audio::Bank::load(own))
-}
-
 fn t_audio_capture(s: &mut Session, a: &Args) -> Result<Output> {
-    let bank = sound_bank(s);
+    let bank = std::sync::Arc::new(pav_audio::Bank::of(s.sim.play().map(|p| p.key())));
     let (sound, music) = (get_str(a, "sound"), get_str(a, "music"));
     if sound == Some("list") || music == Some("list") {
         let sounds: Vec<&String> = bank.sounds.keys().collect();
@@ -1910,14 +1910,21 @@ fn t_audio_capture(s: &mut Session, a: &Args) -> Result<Output> {
         let known: Vec<&str> = bank.music.keys().map(|k| k.as_str()).collect();
         bail!("no music '{name}' (sound/music.toml has {})", known.join(", "));
     }
-    let mut score = pav_audio::Score { music: music.map(String::from), ..Default::default() };
+    use pav_audio::Cue;
+    let mut score = pav_audio::Score::new();
     let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+    // The music as it changes: from when, which track, how intense.
+    let mut heard: Vec<(f32, Option<String>, f32)> = Vec::new();
     let mut seconds = get_f32(a, "seconds", if music.is_some() { 12.0 } else { 2.0 })?.clamp(0.1, 300.0);
-    let mut listener = pav_audio::Listener::default();
+    let fixed = a.contains_key("intensity").then(|| get_f32(a, "intensity", 0.0)).transpose()?;
     if let Some(name) = sound {
         // Three times, as they come: no two alike.
-        score.sounds = (0..3).map(|k| (k as f32 * seconds / 3.0, name.to_string())).collect();
-    } else if music.is_none() {
+        score.extend((0..3).map(|k| (k as f32 * seconds / 3.0, Cue::Play(name.into(), Default::default()))));
+    } else if let Some(name) = music {
+        let intensity = fixed.unwrap_or(0.0);
+        score.extend([(0.0, Cue::Intensity(intensity)), (0.0, Cue::Music(Some(name.into())))]);
+        heard.push((0.0, Some(name.into()), intensity));
+    } else {
         let n = get_u64(a, "ticks", 180)?.max(1);
         let mv = vec_arg(a, "move")?.unwrap_or_default();
         let dir = glam::Vec2::new(mv.first().copied().unwrap_or(0.0), mv.get(1).copied().unwrap_or(0.0));
@@ -1926,6 +1933,7 @@ fn t_audio_capture(s: &mut Session, a: &Args) -> Result<Output> {
         let aim = vec_arg(a, "aim")?.filter(|v| v.len() == 3).map(|v| glam::Vec3::new(v[0], v[1], v[2]));
         s.keep_events();
         let dt = s.sim.dt();
+        let mut last = None;
         for i in 0..n {
             let f = pav_core::InputFrame {
                 move_dir: dir.clamp_length_max(1.0),
@@ -1936,21 +1944,28 @@ fn t_audio_capture(s: &mut Session, a: &Args) -> Result<Output> {
             };
             s.sim.step(&f);
             s.sync_camera();
+            let t = i as f32 * dt;
+            // What the place sounds like, whenever it changes.
+            let mut air = s.sim.ambience();
+            air.intensity = fixed.unwrap_or(air.intensity);
+            if last.as_ref() != Some(&air) {
+                score.extend(Cue::air(&air).map(|c| (t, c)));
+                if heard.last().is_none_or(|(_, m, k)| *m != air.music || (k - air.intensity).abs() > 0.2) {
+                    heard.push((t, air.music.clone(), air.intensity));
+                }
+                last = Some(air);
+            }
+            // (Heard from where the camera looks, as in the game.)
+            let ears = pav_audio::Listener { pos: s.camera.target, right: s.camera.ground_axes().1 };
             for e in s.sim.drain_events() {
                 let kind = serde_json::to_value(&e).ok().and_then(|v| v["type"].as_str().map(String::from)).unwrap_or_default();
                 *kinds.entry(kind).or_default() += 1;
-                score.events.push((i as f32 * dt, e));
+                score.extend(Cue::event(&e, &ears).map(|c| (t, c)));
             }
         }
-        let air = s.sim.frame().ambience;
-        score.space = pav_audio::Space { size: air.echo, wet: air.wet, ..Default::default() };
-        score.music = air.music.filter(|m| bank.music.contains_key(m));
-        score.intensity = air.intensity;
-        listener = pav_audio::Listener { pos: s.sim.state.focus, right: glam::Vec3::X };
         seconds = n as f32 * dt + 1.5;
     }
-    score.intensity = get_f32(a, "intensity", score.intensity)?;
-    let samples = pav_audio::render(bank, &score, seconds, 44_100.0, &listener);
+    let samples = pav_audio::render(bank, score, seconds, 44_100.0);
     let path = PathBuf::from(get_str(a, "out").map(String::from).unwrap_or(format!("out/audio-{}.wav", s.sim.state.tick)));
     pav_audio::write_wav(&path, &samples, 44_100)?;
     let h = pav_audio::listen::measure(&samples, 44_100.0);
@@ -1961,8 +1976,9 @@ fn t_audio_capture(s: &mut Session, a: &Args) -> Result<Output> {
             "below_150_hz": round3(h.low), "above_4_khz": round3(h.high), "until_silent_s": round3(h.length), "stereo": round3(h.width),
         },
     });
-    if let Some(m) = &score.music {
-        out["music"] = json!({ "track": m, "intensity": round3(score.intensity) });
+    if heard.iter().any(|h| h.1.is_some()) {
+        let one = |(t, m, k): &(f32, Option<String>, f32)| json!({ "from_s": round3(*t), "track": m, "intensity": round3(*k) });
+        out["music"] = heard.iter().map(one).collect();
     }
     if !kinds.is_empty() {
         out["events"] = json!(kinds);

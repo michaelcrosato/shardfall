@@ -396,6 +396,7 @@ impl Sim {
     /// Puts a saved hero into the running game: gear, bags, passives, potions and waypoints,
     /// recomputed and healed; the vendor restocks for their level.
     pub fn load_hero(&mut self, hero: Hero) -> bool {
+        self.note(|| crate::history::Act::Hero(Box::new(hero.clone())));
         let Some(mut g) = self.state.game.take() else { return false };
         g.hero = hero;
         g.hero.potions = g.hero.potion_max;
@@ -411,6 +412,7 @@ impl Sim {
 
     /// Puts the heroes of the other playable characters (a save's) in the Hall of Heroes.
     pub fn load_roster(&mut self, roster: BTreeMap<String, Hero>) {
+        self.note(|| crate::history::Act::Roster(roster.clone()));
         if let Some(g) = self.state.game.as_mut() {
             let playing = g.hero.character_key(&data()).to_string();
             g.roster = roster.into_iter().filter(|(k, _)| *k != playing).collect();
@@ -986,6 +988,11 @@ impl Game {
         mechanics::update_level(self, sim, dt, events);
         scene::update_npcs(self, sim, dt, events);
         hall::update(self, sim, dt);
+        for i in 0..self.party.len() {
+            if self.party[i].inv_cache.is_none() {
+                self.with_member(sim, i, |g, _| g.inv_cache = Some(Arc::new(g.inv_view())));
+            }
+        }
         if self.inv_cache.is_none() {
             self.inv_cache = Some(Arc::new(self.inv_view()));
         }
@@ -1895,7 +1902,7 @@ impl Game {
             place: self.place,
             level: self.level.as_ref().map(|l| l.view(self)),
             boss,
-            inv: self.inv_cache.clone(),
+            inv: self.inv_cache.clone().or_else(|| Some(Arc::new(self.inv_view()))),
             loot,
             gold: self.gold.iter().map(|g| g.pos).collect(),
             spots: self

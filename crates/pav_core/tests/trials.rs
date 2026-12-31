@@ -4,7 +4,7 @@
 
 use pav_core::arpg::bot::Bot;
 use pav_core::arpg::data::data;
-use pav_core::arpg::trials::{Goal, Kind, MISSES, TrialView};
+use pav_core::arpg::trials::{Goal, Kind, MISSES, TrialView, trial_sim};
 use pav_core::input::buttons;
 use pav_core::{InputFrame, Sim};
 
@@ -173,4 +173,40 @@ fn the_pages_tags_name_the_games_trials() {
     );
     assert!(data().trials.iter().filter(|t| t.kind == Kind::Moment).count() >= 5, "52in1 deals from at least five moments");
     assert!(data().trials.iter().all(|t| t.goal != Goal::Most || t.target > 0));
+}
+
+#[test]
+fn there_is_no_way_out_of_a_trial_but_through_it() {
+    for id in ["pack", "gold", "wards", "hollow-king", "way-down"] {
+        let mut sim = Sim::new(&format!("trial/{id}"), 2).unwrap();
+        let home = pav_core::arpg::GameCmd::Travel(pav_core::arpg::Place::Town.code());
+        sim.step(&InputFrame { cmd: Some(home), ..Default::default() });
+        sim.step(&InputFrame::default());
+        let v = trial(&sim);
+        assert!(!v.over && v.score == 0, "{id}: {v:?}");
+        assert_ne!(sim.state.game.as_ref().unwrap().place, pav_core::arpg::Place::Town, "{id}");
+    }
+}
+
+#[test]
+fn the_longer_ones_dress_their_hero_and_a_bot_can_win_them() {
+    let hero = |id: &str| trial_sim(id, 1).unwrap().state.game.unwrap().hero.clone();
+    let (moment, short) = (hero("pack"), hero("hollow-king"));
+    assert_eq!(moment.equipment.iter().flatten().count(), 1, "a moment has the sword one starts with");
+    assert!(short.equipment.iter().flatten().all(|i| i.level == short.level));
+    assert_eq!(short.equipment.iter().flatten().count(), 10, "every slot");
+    for id in ["hollow-king", "cinder-wyrm"] {
+        let mut sim = trial_sim(id, 2).unwrap();
+        Bot::default().run(&mut sim, 60 * 300);
+        assert_eq!(trial(&sim).outcome, Some(true), "{id}");
+    }
+}
+
+#[test]
+fn a_bot_counts_what_each_hero_of_a_run_did() {
+    let mut sim = Sim::new("trials", 3).unwrap();
+    let stats = Bot::default().run(&mut sim, 60 * 45);
+    let run = trial(&sim).run.unwrap();
+    assert!(run.cleared + run.missed > 1, "several, each with a hero of its own");
+    assert!(stats.kills > 0 && stats.levels < 10, "{stats:?}");
 }

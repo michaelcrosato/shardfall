@@ -186,7 +186,7 @@ mod tests {
 
     /// Two heroes in one level; the second is the one played ahead.
     fn world() -> (Sim, EntityId) {
-        let mut sim = crate::arpg::round::round_sim(7, 1, "wanderer");
+        let mut sim = crate::arpg::round::round_sim(7, "wanderer");
         sim.add_party_hero(1, "kestrel");
         for _ in 0..30 {
             sim.step(&InputFrame::default());

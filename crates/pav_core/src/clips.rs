@@ -880,12 +880,12 @@ fn load() -> Result<ClipLib, String> {
 
 static LIB: RwLock<Option<Arc<ClipLib>>> = RwLock::new(None);
 
-/// The clip library (the embedded sets the first time).
+/// The clip library.
 pub fn library() -> Arc<ClipLib> {
     if let Some(l) = LIB.read().unwrap().as_ref() {
         return l.clone();
     }
-    let l = Arc::new(load().unwrap_or_else(|e| panic!("clip sets: {e}")));
+    let l = Arc::new(crate::anim::first(load));
     // Another thread may have initialized or edited the library while the files loaded.
     LIB.write().unwrap().get_or_insert(l).clone()
 }

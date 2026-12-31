@@ -184,6 +184,7 @@ pub fn t_autoplay(s: &mut Session, a: &Args) -> Result<Output> {
     let stats = bot.run(&mut s.sim, ticks);
     s.keep_events();
     s.sync_camera();
+    // (In a trial `hero.trial` says how it went, and what time was left.)
     Ok(Output::Json(json!({
         "stats": stats,
         "hero": hero_json(s)?,
@@ -1455,7 +1456,8 @@ fn b_contains(l: &pav_core::arpg::levelgen::Layout, p: Vec3) -> bool {
 /// shows a tooltip, `click=` presses what is there (its game commands run, a tick each),
 /// `tree_zoom=` zooms the passive tree (times its opening view).
 pub fn t_ui(s: &mut Session, a: &Args) -> Result<Output> {
-    const ARGS: [&str; 10] = ["open", "close", "device", "hover", "click", "tree_zoom", "width", "height", "image", "out"];
+    const ARGS: [&str; 11] =
+        ["open", "close", "device", "hover", "click", "tree_zoom", "size", "width", "height", "image", "out"];
     for key in a.keys() {
         if !ARGS.contains(&key.as_str()) {
             let fix = pav_core::issue::suggestion(key, ARGS).map(|f| format!(" — {f}")).unwrap_or_default();
@@ -1477,7 +1479,7 @@ pub fn t_ui(s: &mut Session, a: &Args) -> Result<Output> {
         for name in names(key) {
             if key == "close" && name == "all" {
                 s.ui.game.close_all();
-                s.ui.game.map = false;
+                (s.ui.game.map, s.ui.language, s.ui.title) = (false, false, false);
             } else if !s.ui.set_open(&name, open) {
                 let fix = pav_core::issue::suggestion(&name, windows).map(|f| format!(" — {f}")).unwrap_or_default();
                 bail!("{key}: no window \"{name}\"{fix} (windows: {}; close=all)", windows.join(", "));
@@ -1492,6 +1494,12 @@ pub fn t_ui(s: &mut Session, a: &Args) -> Result<Output> {
             o => bail!("device: \"{o}\" is not mouse, pad or touch"),
         };
     }
+    if s.ui.title && s.sim.plaza_hud().is_none() {
+        s.ui.title = false;
+        bail!("the title stands over the plaza: load scene=world");
+    }
+    s.title(s.ui.title);
+    s.ui.size = get_f32(a, "size", s.ui.size)?;
     if a.contains_key("tree_zoom") {
         s.ui.game.tree.set_zoom(get_f32(a, "tree_zoom", 1.0)?);
     }
@@ -1534,8 +1542,9 @@ pub fn t_ui(s: &mut Session, a: &Args) -> Result<Output> {
             reply["did"] = json!([format!("row {choice} of the game's menu")]);
         }
         if let Some(key) = drawn.plaza {
-            // A plaza station's button: the window opens what it names (the rift: `load scene=town`).
-            reply["station"] = json!(key);
+            // A plaza station's button: a scene is gone to; a studio or a panel is the window's.
+            s.open_station(key)?;
+            (reply["station"], reply["scene"]) = (json!(key), json!(s.sim.state.scene));
         }
     }
     let Some(rgba) = rgba else { return Ok(Output::Json(reply)) };

@@ -180,7 +180,9 @@ fn the_plaza_names_its_stations_and_its_cards_open_them() {
     // The rift's name goes through it, as walking in does.
     let rift = r["hud"].as_array().unwrap().iter().find(|t| t["text"] == "Shardfall").unwrap()["at"].clone();
     let at = [rift[0].as_f64().unwrap() + 20.0, rift[1].as_f64().unwrap() + 10.0];
-    assert_eq!(call(&mut s, "ui", json!({"click": at})).unwrap()["station"], "shardfall");
+    let r = call(&mut s, "ui", json!({"click": at})).unwrap();
+    assert_eq!((&r["station"], &r["scene"]), (&json!("shardfall"), &json!("level/1")), "{r}");
+    let mut s = Session::new("world", 1).unwrap();
     let studio = pav_core::plaza::station("object").unwrap();
     let id = s.sim.state.player.unwrap();
     s.sim.set_position(id, studio.stand());
@@ -627,4 +629,62 @@ fn reset_all_asks_before_it_refunds_the_tree() {
     assert!(again.starts_with("Again to reset all"), "{again}");
     let r = call(&mut s, "ui", json!({"click": at(&r, "Passive Tree", &again)})).unwrap();
     assert_eq!(r["did"], json!(["Respec"]), "the second does it: {r}");
+}
+
+/// The first minute as the player has it: the title over the plaza, the first input ends it,
+/// and walking into the rift is going into the game, which keeps its own settings.
+#[test]
+fn the_opening_and_the_rift_are_there_without_a_window() {
+    let _one = serial();
+    let mut s = Session::new("world", 1).unwrap();
+    let r = call(&mut s, "ui", json!({"open": "title"})).unwrap();
+    assert!(texts(&r["hud"]).iter().any(|t| t == "Shardfall"), "{r}");
+    let low = s.camera.params.tilt;
+    call(&mut s, "input", json!({"move": [0, -1], "ticks": 30})).unwrap();
+    assert!(s.camera.params.tilt > low + 10.0, "up to play");
+    assert_eq!(call(&mut s, "ui", json!({})).unwrap()["open"], json!([]));
+    let r = call(&mut s, "input", json!({"move": [0, -1], "ticks": 170})).unwrap();
+    assert_eq!((&r["station"], &r["scene"]), (&json!("shardfall"), &json!("level/1")), "{r}");
+    let own = Session::new("level/1", 1).unwrap();
+    assert_eq!(s.sim.config.movement, own.sim.config.movement);
+    assert!(call(&mut s, "ui", json!({"open": "title"})).is_err(), "it stands over the plaza");
+    // A station is used from its spot.
+    let mut s = Session::new("world", 1).unwrap();
+    let spot = pav_core::plaza::station("trials").unwrap().stand();
+    call(&mut s, "teleport", json!({"pos": [spot.x, 0.0, spot.z]})).unwrap();
+    let r = call(&mut s, "input", json!({"press": "interact", "ticks": 2})).unwrap();
+    assert_eq!(r["scene"], json!("trials"), "{r}");
+}
+
+/// Windows are whole on small screens and at the player's largest size.
+#[test]
+fn every_window_fits_every_screen() {
+    let _one = serial();
+    let mut s = Session::new("town", 1).unwrap();
+    s.step(5);
+    for (w, h) in [(1280, 720), (1280, 600), (960, 540), (854, 480), (1920, 1080)] {
+        for size in [1.0, 1.2] {
+            let args = json!({"open": "inventory,skills", "device": "pad", "width": w, "height": h, "size": size});
+            let r = call(&mut s, "ui", args).unwrap();
+            for window in r["windows"].as_array().unwrap() {
+                let rect: Vec<f64> = window["rect"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+                let inside = rect[0] >= 0.0 && rect[1] >= 0.0 && rect[2] <= w as f64 && rect[3] <= h as f64;
+                assert!(inside, "{} at {w}x{h}, size {size}: {rect:?}", window["title"]);
+            }
+        }
+    }
+}
+
+/// What is heard of the first second doesn't depend on how long is recorded.
+#[test]
+fn a_longer_recording_begins_the_same() {
+    let dir = std::env::temp_dir().join(format!("pav-heard-{}", std::process::id()));
+    let head = |ticks: u64| {
+        let mut s = Session::new("trial/pack", 1).unwrap();
+        let out = dir.join(format!("{ticks}.wav"));
+        call(&mut s, "audio_capture", json!({"hold": "primary", "aim": [0, 0, -5], "ticks": ticks, "out": out})).unwrap();
+        std::fs::read(out).unwrap()[44..44 + 44_100 * 2].to_vec()
+    };
+    assert!(head(40) == head(260));
+    let _ = std::fs::remove_dir_all(dir);
 }

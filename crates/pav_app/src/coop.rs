@@ -33,6 +33,8 @@ pub struct Coop {
     /// This player's own hero as it is to be drawn: ahead of the world, on a guest's copy.
     pub hero: Option<Pose>,
     pub finished: bool,
+    /// Seconds since the page was last told how the round stands.
+    said: f64,
     /// Played versus (`info.play`): the most kills wins. Otherwise co-op: one side, and `won`
     /// says whether the party got deep enough.
     pub versus: bool,
@@ -48,7 +50,7 @@ impl Coop {
             true => Side::Host(Host::new(seats.clone(), me)),
             false => Side::Guest(Box::new(Guest::new(seats.clone(), me))),
         };
-        Self { seats, me, host: info.host, side: Some(side), hero: None, finished: false, versus: info.versus() }
+        Self { seats, me, host: info.host, side: Some(side), hero: None, finished: false, said: 0.0, versus: info.versus() }
     }
 
     /// Who plays which character, in seat order (the same on every copy).
@@ -61,10 +63,8 @@ impl Coop {
         let cast = self.cast();
         let me = self.me;
         host.exec(move |sim| {
-            let cfg = sim.config.clone();
             let (first, first_char) = cast[0];
-            *sim = pav_core::arpg::round::round_sim(seed, 1, first_char);
-            sim.config = cfg;
+            *sim = pav_core::arpg::round::round_sim(seed, first_char);
             if let Some(g) = sim.state.game.as_mut() {
                 g.seat = first;
             }
@@ -72,10 +72,7 @@ impl Coop {
                 sim.add_party_hero(*seat, character);
             }
             // This copy shows its own player's hero (the first player's is the game's own).
-            sim.viewer = me.filter(|m| *m != first).and_then(|m| {
-                let g = sim.state.game.as_ref()?;
-                g.party.iter().find(|p| p.seat == m).and_then(|p| p.id)
-            });
+            sim.viewer = me;
         });
     }
 
@@ -109,10 +106,15 @@ impl Coop {
     }
 
     /// This copy's input for the frame, taken from the app: the stick, buttons, aim and one
-    /// queued menu command.
-    fn take_input(host: &SimHost) -> InputFrame {
+    /// queued menu command. A frame too short for a tick leaves what happens once (a press, a
+    /// command) for the one that has it.
+    fn take_input(host: &SimHost, due: bool) -> InputFrame {
         let mut slot = host.shared.input.lock().unwrap();
         let mut i = *slot;
+        if !due {
+            i.spend();
+            return i;
+        }
         slot.spend();
         drop(slot);
         i.cmd = host.shared.cmds.lock().unwrap().pop_front();
@@ -121,11 +123,22 @@ impl Coop {
 
     /// One frame of the round: while it plays, the ticks that are due and what goes out.
     pub fn frame(&mut self, host: &SimHost, dt: f32, playing: bool) {
-        let input = Self::take_input(host);
+        let dt = dt as f64;
+        let due = match &self.side {
+            Some(Side::Host(h)) => h.due(dt),
+            Some(Side::Guest(g)) => g.due(dt),
+            None => false,
+        };
+        let input = Self::take_input(host, due || !playing);
         if !playing {
             return;
         }
-        let dt = dt as f64;
+        // The round as it stands, for the page to report should this copy be too slow to.
+        self.said += dt;
+        if self.is_host() && self.said > 1.0 {
+            self.said = 0.0;
+            hub::standby(&self.outcome(host).to_string());
+        }
         let Some(side) = self.side.take() else { return };
         let done = host.drive(move |sim, show| {
             let mut events = Vec::new();
@@ -160,18 +173,22 @@ impl Coop {
             return;
         }
         self.finished = true;
-        let first = self.seats.first().copied().unwrap_or(0);
+        hub::finish(&self.outcome(host));
+    }
+
+    /// The round's report as things stand: every player still in it, by their kills.
+    fn outcome(&self, host: &SimHost) -> Value {
         let (kills, depth) = host
             .query(move |sim| {
                 let g = sim.state.game.as_ref()?;
-                let mut k: Vec<(u32, u64)> = vec![(first, g.hero.kills)];
+                let mut k: Vec<(u32, u64)> = vec![(g.seat, g.hero.kills)];
                 k.extend(g.party.iter().map(|m| (m.seat, m.hero.kills)));
                 Some((k, pav_core::arpg::round::standing(g).0))
             })
             .flatten()
             .unwrap_or_default();
         let scores: serde_json::Map<String, Value> = kills.iter().map(|(s, k)| (s.to_string(), json!(k))).collect();
-        hub::finish(&outcome(&kills, depth, self.versus, scores));
+        outcome(&kills, depth, self.versus, scores)
     }
 
     /// The host: the party is deep enough to win.
@@ -209,5 +226,30 @@ mod tests {
         let v = outcome(&kills, 2, true, Default::default());
         assert_eq!(v["standings"], json!([[1], [0, 2]]));
         assert!(v.get("won").is_none());
+    }
+
+    /// A press made on a frame too short for a tick waits for the one that has it: at 240 frames
+    /// a second three in four have none.
+    #[test]
+    fn a_press_between_ticks_is_not_lost() {
+        let json = r##"{"me":0,"players":[{"id":0,"name":"A","color":"#e8443a"}],"host":0,"isHost":true,"mode":"shared-world","round":1,"seed":5,"limitMs":60000}"##;
+        let info: Info = serde_json::from_str(json).unwrap();
+        for phase in 0..4 {
+            let host = SimHost::start(pav_core::Sim::empty(1));
+            let mut coop = Coop::new(&info);
+            coop.build(&host, 5);
+            for f in 0..40 {
+                if f == 20 + phase {
+                    let mut slot = host.shared.input.lock().unwrap();
+                    slot.pressed |= pav_core::input::buttons::DODGE;
+                }
+                coop.frame(&host, 1.0 / 240.0, true);
+            }
+            let dodged = host.query(|sim| {
+                let g = sim.state.game.as_ref().unwrap();
+                g.actors[&g.hero_id.unwrap()].dodge_cd > 0.0
+            });
+            assert_eq!(dodged, Some(true), "pressed {phase} frames after a tick");
+        }
     }
 }

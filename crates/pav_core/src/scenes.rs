@@ -141,6 +141,7 @@ pub fn build(sim: &mut Sim, name: &str) -> Result<()> {
         "arena" => crate::arpg::scene::build_arena(sim),
         "town" => crate::arpg::scene::build_town(sim, None),
         "lab" => crate::arpg::scene::build_lab(sim, None),
+        "round" => crate::arpg::round::build_round(sim, start_room.unwrap_or("wanderer")),
         "trials" => crate::arpg::trials::build_run(sim, None),
         "trial" => {
             let id = start_room.unwrap_or("pack");

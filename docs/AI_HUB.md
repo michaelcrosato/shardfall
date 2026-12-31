@@ -197,10 +197,12 @@ twice).
 - **No title, no menus.** In a session the page opens straight into the round: the title
   screen, the pause menu, quitting and the tools are off. The hub's card is shown over the game
   (`hub:session-goal`, `hub:session-howto`).
-- **The world.** When the hub has said who plays (`info`), the round's world is built: depth 1,
-  a fresh hero per player (seat 0 Wanderer, 1 Kestrel, 2 Ysolde, 3 Wanderer), every level built
-  from the round's seed and its depth alone (`Game::round_seed`), so every copy has the same
-  levels. Then `ready()`, with no key press.
+- **The world.** When the hub has said who plays (`info`), the round's world is built (the scene
+  `round/<character>`): depth 1, a fresh hero per player, every level built from the round's seed
+  and its depth alone (`Game::round_seed`), so every copy has the same levels. In a shared world
+  the heroes differ (seat 0 Wanderer, 1 Kestrel, 2 Ysolde, 3 Wanderer); where players race side by
+  side or against ghosts all play the Wanderer: the same start, the same chances. The settings are
+  the game's own on every copy: nothing a player tuned goes along, and there is no rewinding. Then `ready()`, with no key press.
 - **The start.** The world holds still until the hub's clock reaches 0 (a countdown shows), then
   plays. Before the start a copy only clears its frame: the card covers it, and the hub's test
   loads up to four copies on one machine, which must all be ready within 20 seconds.

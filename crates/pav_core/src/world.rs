@@ -1178,7 +1178,7 @@ impl Sim {
 }
 
 /// Wraps the config so parameter paths (movement.model, ...) can be set.
-pub(crate) struct ConfigRoot<'a>(pub &'a mut SimConfig);
+pub struct ConfigRoot<'a>(pub &'a mut SimConfig);
 
 impl Tunable for ConfigRoot<'_> {
     fn visit(&mut self, v: &mut dyn params::ParamVisitor) {

@@ -1,5 +1,6 @@
 //! The simulation: fixed-tick, headless, snapshot-able, rewindable.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -14,9 +15,9 @@ use crate::course::Courses;
 use crate::entity::{Behavior, BodyKind, Bomb, Entities, Entity, EntityId, Spawn};
 use crate::feel::FeelMeter;
 use crate::frame::{PuppetFrame, RenderFrame, RenderObject, SimEvent};
-use crate::history::{History, Replay};
+use crate::history::{Act, History, ParamMap, Replay};
 use crate::input::InputFrame;
-use crate::params::{ChoiceParam, ParamVisitor, Tunable, nested};
+use crate::params::{self, ChoiceParam, ParamVisitor, Tunable, nested};
 use crate::physics::{EventCollector, PhysicsState, entity_tag};
 use crate::prof;
 use crate::projectile::{Projectiles, Target};
@@ -39,6 +40,20 @@ impl TickRate {
             TickRate::Hz240 => 240,
         }
     }
+}
+
+/// A state file: the settings, which live outside the state, and the state.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    params: ParamMap,
+    #[serde(default)]
+    tuned: ParamMap,
+    state: SimState,
+}
+
+/// Every setting by its path.
+fn settings(c: &SimConfig) -> ParamMap {
+    params::to_map(&mut crate::world::ConfigRoot(&mut c.clone()))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +151,10 @@ pub struct SimState {
     /// The scene that game asked for (`Sim::play_scene`): built at the end of the tick.
     #[serde(default)]
     pub play_next: Option<String>,
+    /// In a snapshot: the settings rooms and pads had changed then, and to what (their former
+    /// values are `World::saved_params`). The settings themselves live outside the state.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub overrides: ParamMap,
     /// The animation stage freezes this world and publishes its own render frame.
     #[serde(default)]
     pub animation_preview: Option<crate::animation_preview::PreviewState>,
@@ -169,10 +188,19 @@ pub struct Sim {
     pub history: History,
     /// Inputs since the scene was built (for replays and crash reports).
     pub recording: Replay,
+    /// The tick its first input was for.
+    pub recording_from: u64,
     /// Whose eyes the frame is seen through, when not the player's: in a shared world each
     /// player's copy runs the same world and shows its own hero (`arpg::party`). Not part of
     /// the state, which stays the same on every copy.
-    pub viewer: Option<EntityId>,
+    pub viewer: Option<u32>,
+    /// The settings as the scene, or the last tick, left them: whatever differs was changed from
+    /// outside (`noticed`). None while a scene is being built.
+    seen: Option<SimConfig>,
+    /// What was changed of them from outside since the scene was built (`tuned`).
+    tuned: ParamMap,
+    /// Within a tick: what happens to the world comes from the inputs.
+    inside: bool,
     pipeline: PhysicsPipeline,
     pub(crate) events: Vec<SimEvent>,
     /// True while re-simulating (rewind): no events, no recording.
@@ -214,6 +242,7 @@ impl Sim {
                 game: None,
                 play: None,
                 play_next: None,
+                overrides: BTreeMap::new(),
                 animation_preview: None,
                 studio_mode: Some(crate::prop_preview::StudioMode::World),
                 prop_preview: None,
@@ -224,7 +253,11 @@ impl Sim {
             config,
             history: History::default(),
             recording: Replay { seed, ..Default::default() },
+            recording_from: 0,
             viewer: None,
+            seen: None,
+            tuned: ParamMap::new(),
+            inside: false,
             pipeline: PhysicsPipeline::new(),
             events: Vec::new(),
             replaying: false,
@@ -238,15 +271,85 @@ impl Sim {
         crate::scenes::build(&mut sim, scene)?;
         sim.state.scene = scene.to_string();
         sim.recording.scene = scene.to_string();
+        sim.seen = Some(sim.config.clone());
+        if let Some(p) = sim.player() {
+            sim.state.focus = p.pos;
+        }
         Ok(sim)
     }
 
-    /// Rebuilds the same scene and seed, keeping the configuration.
+    /// Rebuilds the same scene and seed, keeping what was tuned.
     pub fn reset(&mut self) -> Result<()> {
         let mut fresh = Sim::new(&self.state.scene, self.state.seed)?;
-        fresh.config = self.config.clone();
+        fresh.retune(&self.tuned());
         *self = fresh;
         Ok(())
+    }
+
+    /// The settings changed from outside (the panel, a tool) since the scene was built, by path:
+    /// what to `retune` the next scene with. (A scene has settings of its own; it is not to get
+    /// another's.)
+    pub fn tuned(&mut self) -> ParamMap {
+        self.noticed();
+        self.tuned.clone()
+    }
+
+    pub fn retune(&mut self, settings: &ParamMap) {
+        params::apply_map(&mut crate::world::ConfigRoot(&mut self.config), settings);
+    }
+
+    /// The scene of a recording (or the state it goes on from) with its inputs played.
+    pub fn replay(r: &Replay) -> Result<Sim> {
+        let mut sim = Sim::new(&r.scene, r.seed)?;
+        if let Some(from) = &r.from {
+            sim.load_bytes(&crate::history::from_base64(from).context("the recording's state is damaged")?)?;
+        }
+        sim.retune(&r.params);
+        let mut acts = r.acts.iter().peekable();
+        for (i, f) in r.iter().enumerate() {
+            while let Some((_, a)) = acts.next_if(|a| a.0 <= i as u64) {
+                sim.act(a);
+            }
+            sim.step(f);
+        }
+        acts.for_each(|(_, a)| sim.act(a));
+        Ok(sim)
+    }
+
+    /// Records something done from outside (`Act`): not as a scene is built, by the simulation
+    /// itself or while going back.
+    pub(crate) fn note(&mut self, act: impl FnOnce() -> Act) {
+        if self.inside || self.replaying || self.seen.is_none() {
+            return;
+        }
+        let act = act();
+        self.history.acts.push_back((self.state.tick, act.clone()));
+        self.record(act);
+    }
+
+    fn record(&mut self, act: Act) {
+        if self.recording_goes_on() {
+            self.recording.acts.push((self.state.tick - self.recording_from, act));
+        }
+    }
+
+    /// (A browser has no file to write one to.)
+    fn recording_goes_on(&self) -> bool {
+        !cfg!(target_arch = "wasm32") && self.state.tick - self.recording_from < MAX_RECORDING_TICKS
+    }
+
+    fn act(&mut self, act: &Act) {
+        match act.clone() {
+            Act::Set(settings) => self.retune(&settings),
+            Act::Place(id, at) => drop(self.set_position(id, at)),
+            Act::Remove(id) => drop(self.despawn(id)),
+            Act::Hero(hero) => drop(self.load_hero(*hero)),
+            Act::Roster(roster) => self.load_roster(roster),
+            Act::Join(seat, character) => self.add_party_hero(seat, &character),
+            Act::Level(seat, level) => self.set_party_level(seat, level),
+            Act::Input(seat, input) => self.set_party_input(seat, input),
+            Act::Leave(seat) => self.remove_party_hero(seat),
+        }
     }
 
     /// An empty world for the next place to be built in, within this tick: the same random
@@ -254,6 +357,7 @@ impl Sim {
     pub(crate) fn elsewhere(&self) -> Sim {
         let mut fresh = Sim::empty(self.state.seed);
         fresh.config = self.config.clone();
+        params::apply_map(&mut crate::world::ConfigRoot(&mut fresh.config), &self.state.world.saved_params);
         fresh.state.rng = self.state.rng.clone();
         fresh.state.entities.next = self.state.entities.next + 1;
         fresh
@@ -268,7 +372,10 @@ impl Sim {
         }
         fresh.state.tick = tick;
         fresh.state.scene = scene;
+        // (Its settings come with it: nothing of the old place's is left to put back.)
         self.config = fresh.config.clone();
+        self.state.world.saved_params.clear();
+        fresh.state.overrides = fresh.overrides();
         self.restore(fresh.state);
     }
 
@@ -284,13 +391,37 @@ impl Sim {
     pub fn snapshot(&self) -> SimState {
         let mut state = self.state.clone();
         state.rebuild_prop_defs();
+        state.overrides = self.overrides();
         state
     }
 
+    /// Goes back to a state. The settings stay as they are tuned now, but for what the rooms of
+    /// the two moments change of them.
     pub fn restore(&mut self, s: SimState) {
+        self.undo_overrides();
         self.state = s;
+        let there = std::mem::take(&mut self.state.overrides);
+        params::apply_map(&mut crate::world::ConfigRoot(&mut self.config), &there);
         self.state.rebuild_prop_defs();
         self.pipeline = PhysicsPipeline::new();
+        self.seen = self.seen.is_some().then(|| self.config.clone());
+    }
+
+    /// The settings that rooms and pads have changed, as they are now.
+    fn overrides(&self) -> ParamMap {
+        if self.state.world.saved_params.is_empty() {
+            return BTreeMap::new();
+        }
+        let mut config = self.config.clone();
+        let mut root = crate::world::ConfigRoot(&mut config);
+        let keys = self.state.world.saved_params.keys();
+        keys.filter_map(|k| Some((k.clone(), params::get(&mut root, k)?))).collect()
+    }
+
+    /// Puts back what the place the player is in changed of the settings.
+    fn undo_overrides(&mut self) {
+        let saved = std::mem::take(&mut self.state.world.saved_params);
+        params::apply_map(&mut crate::world::ConfigRoot(&mut self.config), &saved);
     }
 
     pub fn spawn(&mut self, s: Spawn) -> EntityId {
@@ -452,8 +583,6 @@ impl Sim {
         id
     }
 
-    /// Where an entity stands: a character's feet (its `pos` is the capsule's centre), else
-    /// its position.
     /// The plaza's stations, while the player is on the pavilion's plaza (not in a room or
     /// out in the wilderness).
     pub fn plaza_hud(&self) -> Option<crate::frame::PlazaHud> {
@@ -470,6 +599,8 @@ impl Sim {
         })
     }
 
+    /// Where an entity stands: a character's feet (its `pos` is the capsule's centre), else
+    /// its position.
     pub fn feet(&self, id: EntityId) -> Option<Vec3> {
         let e = self.state.entities.get(id)?;
         Some(match &e.character {
@@ -483,6 +614,7 @@ impl Sim {
     }
 
     pub fn despawn(&mut self, id: EntityId) -> bool {
+        self.note(|| Act::Remove(id));
         match self.state.entities.map.remove(&id) {
             Some(e) => {
                 if e.prop.is_some() {
@@ -505,6 +637,7 @@ impl Sim {
 
     /// Moves an entity (teleport), resetting its velocity. For characters `pos` is the feet.
     pub fn set_position(&mut self, id: EntityId, pos: Vec3) -> bool {
+        self.note(|| Act::Place(id, pos));
         let Some(e) = self.state.entities.map.get_mut(&id) else { return false };
         let center = match &mut e.character {
             Some(ch) => {
@@ -561,15 +694,49 @@ impl Sim {
             }
             crate::prop_preview::StudioMode::World => {}
         }
-        if self.history.enabled && self.config.history_seconds > 0.0 {
-            let _p = prof::scope("history");
+        let history = self.history.enabled && self.config.history_seconds > 0.0;
+        if history {
             self.history.window = (self.config.history_seconds * self.config.tick_rate.hz() as f32) as u64;
-            self.history.record(&self.state, input);
+            if self.history.stale || self.history.snapshots.is_empty() {
+                self.history.keep(&self.state, self.overrides());
+            }
+            self.history.inputs.push_back((self.state.tick, *input));
         }
-        if self.recording.ticks() < MAX_RECORDING_TICKS {
+        self.seen.get_or_insert_with(|| self.config.clone());
+        self.noticed();
+        if self.recording_goes_on() {
+            if self.recording.inputs.is_empty() {
+                // (Every setting as it is now: what was changed before is in them.)
+                self.recording.params = settings(&self.config);
+                self.recording.acts.retain(|a| !matches!(a.1, Act::Set(_)));
+            }
             self.recording.push(input);
         }
+        self.inside = true;
         self.step_inner(input);
+        self.inside = false;
+        if self.seen.as_ref() != Some(&self.config) {
+            self.seen = Some(self.config.clone());
+        }
+        if history && self.history.due(self.state.tick) {
+            let _p = prof::scope("history");
+            self.history.keep(&self.state, self.overrides());
+        }
+    }
+
+    /// Something else than inputs and `Act`s is changing the world (a tool spawns, gives...):
+    /// going back later starts from after it.
+    pub fn touch(&mut self) {
+        self.history.stale = true;
+    }
+
+    /// Settings changed from outside since the last tick are remembered, and recorded.
+    fn noticed(&mut self) {
+        let Some(before) = self.seen.as_ref().filter(|c| **c != self.config).map(settings) else { return };
+        let changed: ParamMap = settings(&self.config).into_iter().filter(|(k, v)| before.get(k) != Some(v)).collect();
+        self.seen = Some(self.config.clone());
+        self.tuned.extend(changed.clone());
+        self.record(Act::Set(changed));
     }
 
     fn step_inner(&mut self, input: &InputFrame) {
@@ -917,13 +1084,19 @@ impl Sim {
     // ------------------------------------------------------------------ time travel
 
     /// Shows the world as it was at `target` (restore + re-simulate). The recorded future is
-    /// kept until `commit_rewind`, so scrubbing forward again works.
+    /// kept until `commit_rewind`, so scrubbing forward again works. False when that is further
+    /// back than is kept.
     pub fn rewind_to(&mut self, target: u64) -> bool {
         let Some(snap) = self.history.snapshots.iter().rev().find(|s| s.tick <= target).cloned() else { return false };
+        let mut acts = self.history.acts.clone();
+        acts.retain(|(t, _)| (snap.tick..target).contains(t));
         self.restore(snap);
         self.replaying = true;
         while self.state.tick < target {
             let Some(input) = self.history.input_at(self.state.tick) else { break };
+            while let Some((_, a)) = acts.pop_front_if(|(t, _)| *t <= self.state.tick) {
+                self.act(&a);
+            }
             self.step_inner(&input);
         }
         self.replaying = false;
@@ -935,32 +1108,55 @@ impl Sim {
         let t = self.state.tick;
         self.history.truncate_after(t);
         // The replay recording restarts from scratch semantics: keep inputs up to `t`.
-        let mut r = Replay { scene: self.recording.scene.clone(), seed: self.recording.seed, ..Default::default() };
-        for (i, f) in self.recording.iter().enumerate() {
-            if i as u64 >= t {
-                break;
-            }
-            r.push(f);
-        }
+        // (Counted from where it began.)
+        let keep = t.saturating_sub(self.recording_from);
+        let mut r = Replay { inputs: Vec::new(), ..self.recording.clone() };
+        self.recording.iter().take(keep as usize).for_each(|f| r.push(f));
+        r.acts.retain(|a| a.0 < keep);
         self.recording = r;
     }
 
-    /// Saves the full state to a file (binary).
-    pub fn save_state(&self, path: &Path) -> Result<()> {
+    /// The whole state with the settings, to go on from exactly here in another session.
+    pub fn state_bytes(&self) -> Result<Vec<u8>> {
+        let saved = Saved { params: settings(&self.config), tuned: self.tuned.clone(), state: self.snapshot() };
         let mut bytes = Vec::new();
-        ciborium::into_writer(&self.snapshot(), &mut bytes).context("serializing state")?;
+        ciborium::into_writer(&saved, &mut bytes).context("serializing state")?;
+        Ok(bytes)
+    }
+
+    /// Goes on from `state_bytes`: state, settings, and a recording that begins here.
+    pub fn load_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+        let saved: Saved = match ciborium::from_reader(bytes) {
+            Ok(s) => s,
+            // (A file from before the settings went along.)
+            Err(_) => {
+                let state = ciborium::from_reader(bytes).context("snapshot file is invalid or from another version")?;
+                Saved { params: settings(&self.config), tuned: self.tuned.clone(), state }
+            }
+        };
+        self.restore(saved.state);
+        self.retune(&saved.params);
+        (self.seen, self.tuned) = (Some(self.config.clone()), saved.tuned);
+        self.history.clear();
+        self.recording = Replay {
+            scene: self.state.scene.clone(),
+            seed: self.state.seed,
+            from: Some(crate::history::to_base64(bytes)),
+            ..Default::default()
+        };
+        self.recording_from = self.state.tick;
+        Ok(())
+    }
+
+    pub fn save_state(&self, path: &Path) -> Result<()> {
         if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(d)?;
         }
-        std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))
+        std::fs::write(path, self.state_bytes()?).with_context(|| format!("writing {}", path.display()))
     }
 
     pub fn load_state(&mut self, path: &Path) -> Result<()> {
-        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        let state: SimState = ciborium::from_reader(&bytes[..]).context("snapshot file is invalid or from another version")?;
-        self.restore(state);
-        self.history.clear();
-        Ok(())
+        self.load_bytes(&std::fs::read(path).with_context(|| format!("reading {}", path.display()))?)
     }
 
     // ------------------------------------------------------------------ internals
@@ -1013,6 +1209,14 @@ impl Sim {
         }
     }
 
+    /// What is heard all the time where the player is: the music, how intense, the echo.
+    pub fn ambience(&self) -> crate::frame::Ambience {
+        match &self.state.game {
+            Some(g) => g.ambience(self),
+            None => self.state.world.scenery().and_then(|s| s.def.sound.clone()).unwrap_or_default(),
+        }
+    }
+
     pub fn frame(&mut self) -> RenderFrame {
         if *self.config_arc != self.config {
             self.config_arc = std::sync::Arc::new(self.config.clone());
@@ -1039,8 +1243,10 @@ impl Sim {
         let scenery = self.state.world.scenery();
         let room = scenery.clone().filter(|_| self.state.world.current_room.is_some());
         let c = &self.state.courses;
-        let viewer_pos = self.viewer.and_then(|v| self.state.entities.get(v)).map(|e| e.pos);
-        let invuln = match self.viewer.filter(|_| viewer_pos.is_some()) {
+        // (By seat: a hero is another entity on every level.)
+        let viewer = self.viewer.and_then(|v| self.state.game.as_ref()?.party.iter().find(|m| m.seat == v)?.id);
+        let viewer_pos = viewer.and_then(|v| self.state.entities.get(v)).map(|e| e.pos);
+        let invuln = match viewer.filter(|_| viewer_pos.is_some()) {
             Some(v) => self.state.entities.get(v).and_then(|e| e.character.as_ref()).map(|c| c.invuln).unwrap_or(0.0),
             None => self.player().and_then(|p| p.character.as_ref()).map(|c| c.invuln).unwrap_or(0.0),
         };
@@ -1060,6 +1266,7 @@ impl Sim {
             boss: self.boss_bar(),
             foe_near: self.foe_near(FOE_REACH),
             pad_note: c.pad_note.clone(),
+            play: self.play().map(|g| g.key()),
             lines: self.play_hud(),
             prompts: self.play_prompts(),
             screen,
@@ -1068,16 +1275,12 @@ impl Sim {
             plaza: self.plaza_hud(),
             drive: self.drive_hud(),
         };
-        let ambience = match &self.state.game {
-            Some(g) => g.ambience(self),
-            None => scenery.as_ref().and_then(|s| s.def.sound.clone()).unwrap_or_default(),
-        };
         RenderFrame {
             tick: self.state.tick,
             time: self.time(),
             dt: self.dt(),
             live_edit_ticket: self.live_edit_ticket,
-            ambience,
+            ambience: self.ambience(),
             objects: self
                 .state
                 .entities
@@ -1144,7 +1347,7 @@ impl Sim {
             statics: self.state.statics.clone(),
             focus: viewer_pos.unwrap_or(self.state.focus),
             focus_is_player: self.state.player.is_some() || viewer_pos.is_some(),
-            player: if viewer_pos.is_some() { self.viewer } else { self.state.player },
+            player: if viewer_pos.is_some() { viewer } else { self.state.player },
             puppet_def: self.config.puppet.clone(),
             room,
             scenery,
@@ -1214,7 +1417,12 @@ impl Sim {
                 h.floats(&v.to_array());
             }
         }
-        h.u64(s.statics.block_count() as u64);
+        // (Where every block is: a level drawn differently is another world, whatever it holds.)
+        for b in s.statics.chunks.values().flat_map(|c| &c.blocks) {
+            h.floats(&b.min.to_array());
+            h.floats(&b.max.to_array());
+            h.u64(b.flags as u64 | (b.alive as u64) << 32);
+        }
         h.u64(s.statics.prop_count() as u64);
         h.data(&s.projectiles);
         h.data(&s.courses);

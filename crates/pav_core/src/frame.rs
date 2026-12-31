@@ -286,12 +286,14 @@ pub struct HudFrame {
     pub foe_near: bool,
     /// The last pad with a note the player stepped on: label, note, tick.
     pub pad_note: Option<(String, String, u64)>,
-    /// A `games` game's HUD lines (`Game::hud`).
+    /// The `games` game being played, by its key.
+    pub play: Option<&'static str>,
+    /// Its HUD lines (`Game::hud`).
     pub lines: Vec<String>,
-    /// A `games` game's prompts (`Game::prompts`): an action (`pav_ui::controls`) and what it
+    /// Its prompts (`Game::prompts`): an action (`pav_ui::controls`) and what it
     /// does; the window draws the device's own glyphs for each.
     pub prompts: Vec<(String, String)>,
-    /// A `games` game's own HUD, menu, camera and mouse (`Game::screen`), and how well it goes
+    /// Its own HUD, menu, camera and mouse (`Game::screen`), and how well it goes
     /// (`Game::score`).
     pub screen: Option<std::sync::Arc<crate::games::Screen>>,
     pub score: Option<(f64, String)>,

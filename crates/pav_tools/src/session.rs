@@ -54,6 +54,8 @@ pub struct Session {
     pub camera: CameraRig,
     /// Where captures are taken from, when not from the game's camera (`camera eye=`).
     pub free_camera: Option<pav_core::games::screen::Camera>,
+    /// The camera to play with, while the title's view is up (`title`).
+    opening: Option<CameraParams>,
     pub view: ViewSettings,
     pub input: InputFrame,
     pub gpu: Option<Gpu>,
@@ -101,6 +103,7 @@ impl Tunable for ParamsRoot<'_> {
 
 impl Session {
     pub fn new(scene: &str, seed: u64) -> Result<Self> {
+        pav_core::arpg::data::refresh();
         // Materials first: props compile against them.
         #[cfg(not(target_arch = "wasm32"))]
         if let Err(error) = crate::material_tools::initialize_authored() {
@@ -122,6 +125,7 @@ impl Session {
             sim,
             camera,
             free_camera: None,
+            opening: None,
             view: ViewSettings::default(),
             input: InputFrame::default(),
             gpu: None,
@@ -144,6 +148,66 @@ impl Session {
         Ok(s)
     }
 
+    /// Loads a scene in this session, keeping the camera's and the look's settings.
+    pub fn go(&mut self, scene: &str, seed: u64) -> Result<()> {
+        let mut next = Session::new(scene, seed)?;
+        next.gpu = self.gpu.take();
+        next.feedback = self.feedback.clone();
+        next.creature_owner = self.creature_owner;
+        next.sim.live_edit_ticket = self.sim.live_edit_ticket;
+        (next.ui.device, next.ui.size) = (self.ui.device, self.ui.size);
+        // (Minus any room's own view table.)
+        self.title(false);
+        let (camera, view) = (self.camera_base_or_current(), self.view_base_or_current());
+        next.look = std::mem::take(&mut self.look);
+        if self.live {
+            // Inside the game: keep its tuning, and leave room cameras and views to it.
+            next.sim.retune(&self.sim.tuned());
+            next.live = true;
+        }
+        *self = next;
+        self.reset_view(view);
+        self.reset_camera(camera);
+        // The last scene's particles must not drift into this one's captures.
+        self.clear_view_effects();
+        Ok(())
+    }
+
+    /// The title over the plaza and its low view before the rift (`[game] opening` in
+    /// `rooms/_plaza.toml`), as the game opens; or back to the camera one plays with.
+    pub fn title(&mut self, on: bool) {
+        self.ui.title = on;
+        if !on {
+            if let Some(play) = self.opening.take() {
+                self.camera.params = play;
+            }
+        } else if self.opening.is_none() {
+            let shot = self.sim.state.world.scenery().and_then(|s| s.def.game.get("opening").cloned());
+            if let Some(shot) = shot.and_then(|t| t.try_into::<pav_core::history::ParamMap>().ok()) {
+                self.opening = Some(self.camera.params.clone());
+                pav_core::params::apply_map(&mut self.camera.params, &shot);
+            }
+        }
+    }
+
+    /// The plaza's stations as the window uses them: walking into the rift goes through it, and
+    /// interact (`used`) opens the one the player stands at. The key of the station used, if it
+    /// was; where it leads to a scene, the session is there now (as a new hero).
+    pub fn station(&mut self, used: bool) -> Result<Option<&'static str>> {
+        let Some(p) = self.sim.plaza_hud().filter(|_| !self.live) else { return Ok(None) };
+        let at = if p.through { Some(0) } else { p.near.filter(|_| used) };
+        let Some(key) = at.map(|i| pav_core::plaza::STATIONS[i].key) else { return Ok(None) };
+        self.open_station(key)?;
+        Ok(Some(key))
+    }
+
+    pub fn open_station(&mut self, key: &str) -> Result<()> {
+        match pav_core::plaza::leads_to(key, false) {
+            Some(scene) => self.go(scene, self.sim.state.seed),
+            None => Ok(()),
+        }
+    }
+
     /// Wraps the game's running simulation, camera and view for one live-bridge request.
     pub fn from_live(mut sim: Sim, camera: CameraRig, view: ViewSettings, gpu: Option<Gpu>) -> Self {
         let prev_frame = sim.frame();
@@ -151,6 +215,7 @@ impl Session {
             sim,
             camera,
             free_camera: None,
+            opening: None,
             view,
             input: InputFrame::default(),
             gpu,

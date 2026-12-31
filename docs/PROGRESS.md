@@ -10,7 +10,8 @@ The current state, kept to one page because every session reads it (Claude Code 
   tech demo (`docs/DESIGN.md`), and the game opens on its plaza (`rooms/_plaza.toml`): Shardfall
   through the rift, the trials, the engine's tools as stations.
 - **The audit** (2026-12-31, `docs/HISTORY.md`): speed, the first minute, trials and bounties, music
-  and sound as text, a game's own screen on the hook, netcode that never waits, saves.
+  and sound as text, a game's own screen on the hook, netcode that never waits, saves; then what
+  outside auditors found: exact replays with a party, fair rounds, a smoother campaign.
 - **Games on the engine** (`docs/MAKE_A_GAME.md`, the starter): HUD, menus, camera, input, sounds,
   saves and 52in1 rounds are data a game returns (`pav_core::games`); 28 built so far, their
   feedback in `docs/FEEDBACK.md`.
@@ -38,8 +39,8 @@ The current state, kept to one page because every session reads it (Claude Code 
   benchmark agent, and the triggers listed there, each with a small plan when it fires.
 
 ## Open issues
-- Balance: the `campaign` bot clears levels 1-12 on seeds 1-3 (63-114 game minutes, 2026-10-19),
-  but levels 4 and 12 are grinds where it dies up to 56 times wearing the boss down.
+- Balance: the `campaign` bot is through levels 1-12 in 26-41 game minutes on seeds 1-3 (2026-12-31);
+  level 7 (lava and the Cinder Wyrm) takes it longest, 5-7 minutes.
 - Older known issues and limits: "Known issues and limits" in `docs/HISTORY.md`.
 
 ## Keeping this page current

@@ -150,7 +150,6 @@ impl Round {
         if self.info.is_none() {
             if let Some(info) = hub::info() {
                 log::info!("round {}: {} players, mode {}, seed {}", info.round, info.players.len(), info.mode, info.seed);
-                let seat = info.players.iter().position(|p| p.id == info.me).unwrap_or(0);
                 if let Some(game) = &self.game {
                     out.build_game = Some((game.clone(), info.seed));
                 } else if info.shared() {
@@ -160,7 +159,8 @@ impl Round {
                     let first = || pav_core::arpg::data::data().trials[0].id.clone();
                     out.build_trial = Some((info.moment.clone().unwrap_or_else(first), info.seed));
                 } else {
-                    out.build = Some((info.seed, pav_core::arpg::round::SEAT_CHARACTERS[seat % 4]));
+                    // (Everyone plays the same hero: a race is fair from its start.)
+                    out.build = Some((info.seed, pav_core::arpg::round::SEAT_CHARACTERS[0]));
                 }
                 for p in info.players.iter().filter(|p| p.id != info.me && info.ghost()) {
                     self.ghosts.insert(p.id, Ghost::new(p.name.clone(), info.color(p.id)));

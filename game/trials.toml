@@ -17,7 +17,8 @@
 #               descend  `target` levels down          score: levels
 #               most     as many monsters, or piles (`most = "gold"`), as they can; `target` is
 #                        what a good first try makes
-#   level     the hero's level (a fresh hero of that level, the same on every copy)
+#   level     the hero's level (a fresh hero of that level, the same on every copy; in all but
+#             the moments also dressed for it: `Hero::gear_up`)
 #   fragile   true: the first wound ends it
 #   text      the goal in English, as 52in1's tag says it (at most 60 letters); the line the
 #             player reads is `trial.<id>` in lines.toml (an id's hyphens as underscores)
@@ -264,7 +265,7 @@ kind = "short"
 verb = "defeat"
 seconds = 120
 goal = "most"
-target = 60
+target = 95
 level = 10
 text = "Fell as many as you can in two minutes"
 theme = "ashen_halls"
@@ -279,7 +280,7 @@ verb = "collect"
 seconds = 90
 goal = "most"
 most = "gold"
-target = 28
+target = 60
 level = 9
 text = "Carry off as much gold as you can"
 theme = "sunken_temple"
@@ -298,7 +299,7 @@ text = "Bring down the Hollow King"
 theme = "bone_crypts"
 rooms = [[-15, -15, 15, 15]]
 hero = [0, 9]
-foes = [{ boss = "hollow_king", at = [0, -7], level = 5 }]
+foes = [{ boss = "hollow_king", at = [0, -7], level = 6 }]
 
 # ------------------------------------------------------------------------------------ Mediums
 [[trial]]
@@ -324,7 +325,7 @@ theme = "ashen_halls"
 rooms = [[-16, -16, 16, 16]]
 hero = [0, 10]
 lava = [[-11, -4, 2.4], [11, -4, 2.4], [0, 14, 1.6]]
-foes = [{ boss = "cinder_wyrm", at = [0, -7], level = 9 }]
+foes = [{ boss = "cinder_wyrm", at = [0, -7], level = 8 }]
 
 # -------------------------------------------------------------------------------------- Longs
 [[trial]]

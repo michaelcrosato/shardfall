@@ -157,6 +157,9 @@ pub struct View<'a> {
     pub points: u32,
     /// A window or menu covers the game: only the corner buttons show.
     pub covered: bool,
+    /// The player is new to a touch screen: what each hand does is written beside it, until it
+    /// has done it.
+    pub hints: bool,
 }
 
 #[derive(Default)]
@@ -165,6 +168,9 @@ pub struct Touch {
     /// The finger egui sees as its pointer.
     egui_finger: Option<u64>,
     placed: Vec<Placed>,
+    /// This player has steered, and has used a skill (`View::hints`).
+    pub moved: bool,
+    pub cast: bool,
     /// Controls that went down, and ones tapped (pressed and let go quickly), since last frame.
     downs: Vec<Control>,
     taps: Vec<Control>,
@@ -319,6 +325,8 @@ impl Touch {
         to_world: impl Fn(Vec2) -> Vec2,
         auto_attack: bool,
     ) -> Intent {
+        self.moved |= self.stick_axis().length() > 0.3;
+        self.cast |= self.fingers.values().any(|f| matches!(f.owner, Owner::Control(Control::Skill(_))));
         for f in self.fingers.values_mut() {
             f.frames += 1;
         }
@@ -467,7 +475,8 @@ impl Touch {
                 }
                 Control::Bag => {
                     bag_icon(&top, at, r, ic);
-                    if v.points > 0 {
+                    // (Not in a trial: nobody studies the tree against the clock.)
+                    if v.points > 0 && !v.game.is_some_and(|g| g.trial.is_some()) {
                         let b = at + EVec2::new(r * 0.75, -r * 0.75);
                         top.circle_filled(b, 8.0 * k, Color32::from_rgb(255, 200, 90));
                         let n = format!("{}", v.points.min(99));
@@ -487,11 +496,43 @@ impl Touch {
                 p.circle(f.anchor, STICK_R, Color32::from_black_alpha(28), Stroke::new(1.5, Color32::from_white_alpha(42)));
                 p.circle_filled(knob, 22.0, Color32::from_white_alpha(46));
             }
+            // New here: the left thumb's place, until it has been used.
+            if v.hints && !self.moved && self.stick().is_none() {
+                let t = ctx.input(|i| i.time) as f32;
+                ctx.request_repaint();
+                let at = Pos2::new(screen.left() + (screen.width() * 0.25).min(130.0 * k), screen.bottom() - 120.0 * k);
+                let push = EVec2::new((t * 1.6).sin(), -(t * 1.6).cos()) * STICK_R * 0.6;
+                p.circle(at, STICK_R, Color32::from_black_alpha(50), Stroke::new(2.0, Color32::from_white_alpha(120)));
+                p.circle_filled(at + push, 20.0, Color32::from_white_alpha(130));
+                let below = at + EVec2::new(0.0, STICK_R + 8.0);
+                crate::arpg_ui::text(
+                    &p,
+                    below,
+                    Align2::CENTER_TOP,
+                    pav_core::t!("touch.hint.move"),
+                    FontId::proportional(16.0 * k),
+                    Color32::WHITE,
+                );
+            }
             // The fan in the bottom right, round the big button in the corner.
             let c = Pos2::new(screen.right() - m - 40.0 * k, screen.bottom() - m - 40.0 * k);
             let fan = Fan { c, k };
             match v.game {
-                Some(g) => self.game_fan(&p, g, v, &fan, &mut placed),
+                Some(g) => {
+                    self.game_fan(&p, g, v, &fan, &mut placed);
+                    if v.hints && !self.cast && self.moved {
+                        let at = c - EVec2::new(20.0 * k, 178.0 * k);
+                        let font = FontId::proportional(16.0 * k);
+                        crate::arpg_ui::text(
+                            &p,
+                            at,
+                            Align2::CENTER_BOTTOM,
+                            pav_core::t!("touch.hint.skills"),
+                            font,
+                            Color32::WHITE,
+                        );
+                    }
+                }
                 None => {
                     let buttons = [
                         (Control::Jump, c, 34.0, "touch.jump"),

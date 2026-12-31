@@ -107,6 +107,11 @@ impl Bank {
         Ok(Music { track, bars: all })
     }
 
+    /// What is heard while the game `key` of `pav_core::games` is played, or none of them.
+    pub fn of(key: Option<&str>) -> Bank {
+        Bank::load(key.and_then(pav_core::games::find).map_or("", |g| g.sounds))
+    }
+
     /// The engine's own sounds and music, with a game's (`extra`) on top.
     pub fn load(extra: &str) -> Bank {
         let built_in = [include_str!("../../../sound/sounds.toml"), include_str!("../../../sound/music.toml")];

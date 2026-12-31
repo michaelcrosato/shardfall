@@ -12,7 +12,7 @@ fn walk(x: f32, z: f32) -> InputFrame {
 
 #[test]
 fn party_heroes_walk_by_their_own_input() {
-    let mut sim = round_sim(42, 1, "wanderer");
+    let mut sim = round_sim(42, "wanderer");
     sim.add_party_hero(1, "kestrel");
     sim.add_party_hero(2, "ysolde");
     let ids = sim.state.game.as_ref().unwrap().hero_ids();
@@ -31,7 +31,7 @@ fn party_heroes_walk_by_their_own_input() {
 
 #[test]
 fn a_party_member_attacks_and_gets_back_up() {
-    let mut sim = round_sim(5, 1, "wanderer");
+    let mut sim = round_sim(5, "wanderer");
     sim.add_party_hero(1, "kestrel");
     let id = sim.state.game.as_ref().unwrap().party[0].id.unwrap();
     // Swinging at the air: the member's own cast starts and mana or cooldowns move.
@@ -60,7 +60,7 @@ fn a_party_member_attacks_and_gets_back_up() {
 #[test]
 fn same_inputs_same_world() {
     let run = || {
-        let mut sim = round_sim(9, 1, "wanderer");
+        let mut sim = round_sim(9, "wanderer");
         sim.add_party_hero(1, "kestrel");
         let mut hashes = Vec::new();
         for t in 0..600u32 {
@@ -84,7 +84,7 @@ fn same_inputs_same_world() {
 #[test]
 fn a_local_players_press_acts_once_and_they_join_at_the_heros_level() {
     // Same-screen co-op sets a member's input once a frame; a frame can span two ticks.
-    let mut sim = round_sim(9, 1, "wanderer");
+    let mut sim = round_sim(9, "wanderer");
     sim.add_party_hero(1, "kestrel");
     sim.set_party_level(1, 7);
     let g = sim.state.game.as_ref().unwrap();
