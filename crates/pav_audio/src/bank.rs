@@ -110,16 +110,11 @@ impl Bank {
     /// The engine's own sounds and music, with a game's (`extra`) on top.
     pub fn load(extra: &str) -> Bank {
         let built_in = [include_str!("../../../sound/sounds.toml"), include_str!("../../../sound/music.toml")];
-        #[cfg(not(target_arch = "wasm32"))]
-        let files: Vec<String> = ["sound/sounds.toml", "sound/music.toml"]
-            .iter()
-            .zip(built_in)
-            .map(|(path, text)| std::fs::read_to_string(path).unwrap_or_else(|_| text.to_string()))
-            .collect();
-        #[cfg(target_arch = "wasm32")]
-        let files = built_in;
         let mut bank = Bank::default();
-        files.iter().map(|t| t.as_ref()).chain([extra]).for_each(|text| bank.add(text));
+        for (path, text) in ["sound/sounds.toml", "sound/music.toml"].iter().zip(built_in) {
+            bank.add(pav_core::games::repo_file(path).as_deref().unwrap_or(text));
+        }
+        bank.add(extra);
         bank.problems.iter().for_each(|p| log::warn!("sounds: {p}"));
         bank
     }

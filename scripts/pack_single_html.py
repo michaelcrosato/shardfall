@@ -119,15 +119,16 @@ def hub_head(cfg, model, effort):
     ]
     if effort:
         lines.append(meta("hub:effort", effort))
+    lines += [meta("hub:harness", cfg["harness"]), meta("hub:session", 1)]
+    if "players" in cfg:
+        lines.append(meta("hub:players", cfg["players"]))
+    lines.append(meta("hub:multiplayer", ", ".join(cfg["multiplayer"])))
+    if "saves" in cfg:
+        lines.append(meta("hub:saves", ", ".join(cfg["saves"])))
+    lines += [meta("hub:webgpu", "required"), meta("hub:play-start", 1)]
+    if "dualsense" in cfg:
+        lines.append(meta("hub:dualsense", ", ".join(cfg["dualsense"])))
     lines += [
-        meta("hub:harness", cfg["harness"]),
-        meta("hub:session", 1),
-        meta("hub:players", cfg["players"]),
-        meta("hub:multiplayer", ", ".join(cfg["multiplayer"])),
-        meta("hub:saves", ", ".join(cfg["saves"])),
-        meta("hub:webgpu", cfg["webgpu"]),
-        meta("hub:play-start", 1),
-        meta("hub:dualsense", ", ".join(cfg["dualsense"])),
         meta("hub:session-players", cfg["session_players"]),
         meta("hub:session-mode", cfg["session_mode"]),
         meta("hub:session-goal", goals["default"]),
@@ -135,7 +136,7 @@ def hub_head(cfg, model, effort):
         meta("hub:session-minutes", cfg["session_minutes"]),
     ]
     lines += [meta(f"hub:session-goal-{word}", goal) for word, goal in goals.items() if word != "default"]
-    lines += [meta(tag, challenge) for tag, challenge in cfg["challenges"]]
+    lines += [meta(tag, challenge) for tag, challenge in cfg.get("challenges", [])]
     return "\n".join(lines) + "\n"
 
 

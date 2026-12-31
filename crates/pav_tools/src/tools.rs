@@ -986,6 +986,11 @@ pub fn find(name: &str) -> Option<&'static Tool> {
 }
 
 pub fn call(session: &mut Session, name: &str, args: &Args) -> Result<Output> {
+    crate::warnings::listen();
+    crate::warnings::attach(run(session, name, args))
+}
+
+fn run(session: &mut Session, name: &str, args: &Args) -> Result<Output> {
     let original = find(name).ok_or_else(|| {
         let fix = pav_core::issue::suggestion(name, TOOLS.iter().map(|t| t.name)).unwrap_or_else(|| "try `help`".into());
         anyhow!("unknown tool \"{name}\" — {fix}")

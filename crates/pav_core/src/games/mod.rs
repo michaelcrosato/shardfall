@@ -143,17 +143,30 @@ fn load_as<G: Game>(v: ciborium::Value) -> Result<GameBox, String> {
 }
 
 /// A game's level text: `crates/pav_core/src/games/<key>.toml` read from disk when the program
-/// runs from the repository's root (`pav`, `cargo run`), so an edit shows at the next `load`
-/// with no rebuild; else `built_in`, the copy embedded with `include_str!` (tests, the browser,
+/// runs anywhere in the repository (`pav`, `cargo run`, tests), so an edit shows at the next
+/// `load` with no rebuild; else `built_in`, the copy embedded with `include_str!` (the browser,
 /// a shipped executable).
 pub fn level_text(key: &str, built_in: &'static str) -> std::borrow::Cow<'static, str> {
+    match repo_file(&format!("crates/pav_core/src/games/{key}.toml")) {
+        Some(text) => text.into(),
+        None => built_in.into(),
+    }
+}
+
+/// A file of the repository as it is on disk now, when the program runs in it (from the root or
+/// any folder below). None in the browser and for a shipped executable.
+pub fn repo_file(path: &str) -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
-    if let Ok(text) = std::fs::read_to_string(format!("crates/pav_core/src/games/{key}.toml")) {
-        return text.into();
+    {
+        let here = std::env::current_dir().ok()?;
+        let root = here.ancestors().find(|d| d.join("crates/pav_core").is_dir())?;
+        std::fs::read_to_string(root.join(path)).ok()
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = key; // the browser has no files
-    built_in.into()
+    {
+        let _ = path;
+        None
+    }
 }
 
 /// The game registered under `key`.

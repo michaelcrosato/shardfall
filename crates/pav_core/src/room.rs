@@ -466,27 +466,38 @@ impl NpcDef {
 
 impl RoomDef {
     pub fn parse(text: &str) -> Result<RoomDef, String> {
-        let def: RoomDef = toml::from_str(text).map_err(|e| e.to_string())?;
+        let mut def: RoomDef = toml::from_str(text).map_err(|e| e.to_string())?;
+        // A library prop stands still unless the file says otherwise; other objects fall.
+        if def.objects.iter().any(|o| o.asset.is_some() && o.body == BodyKind::Dynamic) {
+            let raw: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+            let raws = raw.get("object").and_then(|o| o.as_array()).into_iter().flatten();
+            for (o, raw) in def.objects.iter_mut().zip(raws) {
+                if o.asset.is_some() && raw.get("body").is_none() {
+                    o.body = if o.behavior == Behavior::None { BodyKind::Fixed } else { BodyKind::None };
+                }
+            }
+        }
         def.validate()?;
         Ok(def)
     }
 
     /// Checks things the parser cannot (unknown legend characters, entrance on the map...).
     pub fn validate(&self) -> Result<(), String> {
-        for object in &self.objects {
+        for (n, object) in self.objects.iter().enumerate() {
             if let Some(asset) = &object.asset {
-                crate::props::canonical_placed(asset).map_err(|e| format!("object '{}': {e}", object.name))?;
-                crate::prop_instance::validate_roles(&object.roles).map_err(|e| format!("object '{}': {e}", object.name))?;
+                let what = format!("object {} ({asset})", n + 1);
+                crate::props::canonical_placed(asset).map_err(|e| format!("{what}: {e}"))?;
+                crate::prop_instance::validate_roles(&object.roles).map_err(|e| format!("{what}: {e}"))?;
                 crate::prop_instance::validate_scale(object.scale)?;
                 crate::prop_instance::validate_pose(object.pos, object.local_rot())?;
                 if !matches!(object.body, BodyKind::Fixed | BodyKind::None) {
-                    return Err(format!("prop '{}': body must be fixed or none", object.name));
+                    return Err(format!("{what}: a library prop's body is \"fixed\" or \"none\""));
                 }
                 if object.soft.is_some() || object.vehicle.is_some() {
-                    return Err(format!("prop '{}': soft bodies and vehicles are not supported", object.name));
+                    return Err(format!("{what}: soft bodies and vehicles are not for library props"));
                 }
                 if object.behavior != Behavior::None && object.body != BodyKind::None {
-                    return Err(format!("prop '{}': a prop that moves needs body = \"none\"", object.name));
+                    return Err(format!("{what}: a prop that moves needs body = \"none\""));
                 }
             }
         }
