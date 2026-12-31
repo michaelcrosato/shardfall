@@ -1040,6 +1040,7 @@ impl Sim {
                 .state
                 .entities
                 .iter()
+                .filter(|e| !e.character.as_ref().is_some_and(|c| c.dormant))
                 .filter_map(|e| {
                     let puppet = e.character.as_ref().filter(|c| c.riding.is_none()).map(|c| PuppetFrame {
                         state: c.anim,

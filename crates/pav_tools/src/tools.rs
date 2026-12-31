@@ -40,6 +40,47 @@ pub(crate) const fn arg(name: &'static str, kind: &'static str, help: &'static s
     Arg { name, kind, help }
 }
 
+/// The tools by what they are for: `pav help`, the MCP server's `tool` gateway. Every tool is in
+/// one family (a test checks).
+pub static FAMILIES: &[(&str, &[&str])] = &[
+    ("Run a scene", &["scenes", "load", "step", "status", "input", "player", "entities", "npcs", "spawn", "despawn", "teleport"]),
+    ("Look", &["capture", "filmstrip", "camera", "camera_bench", "see", "ui", "look", "gpu"]),
+    ("Check", &["play", "bench", "feel", "course", "record_save", "replay", "rewind", "snapshot_save", "snapshot_load"]),
+    ("Tune", &["params", "set"]),
+    ("Levels as data", &["rooms", "room", "goto", "room_check", "room_reload", "room_reset", "stream", "signal", "guide"]),
+    ("Sound and words", &["audio_capture", "lines"]),
+    ("Assets", &["assets", "asset_edit", "asset_preview", "asset_spawn", "asset_import", "studio_status"]),
+    ("Animation", &["clips", "anim_edit", "anim_preview", "anim_reload", "animsheet", "clip_import", "mocap"]),
+    ("Creatures", &["creature_catalog", "creature_edit", "creature_preview", "creature_status"]),
+    (
+        "Shardfall",
+        &[
+            "game",
+            "hero",
+            "monster",
+            "autoplay",
+            "campaign",
+            "skills",
+            "game_reload",
+            "loot_roll",
+            "give",
+            "inventory",
+            "game_cmd",
+            "tree",
+            "tree_map",
+            "genome",
+            "bestiary",
+            "boss",
+            "turntable",
+            "level",
+            "levelmap",
+            "go",
+            "goto_feature",
+            "theme_swatch",
+        ],
+    ),
+];
+
 pub static TOOLS: &[Tool] = &[
     Tool { name: "scenes", help: "List built-in scenes.", args: &[], run: t_scenes },
     Tool {
@@ -103,14 +144,14 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "bench",
-        help: "Measure ticks per second, or with frames= a drawn frame too; profile=true says where the time goes.",
+        help: "Measure ticks per second; frames= a drawn frame's cost too; profile=true where the time goes.",
         args: &[
             arg("ticks", "integer", "ticks to run (default 600)"),
-            arg("frames", "integer", "draw this many frames too, a tick before each"),
-            arg("profile", "boolean", "each phase's ms and calls per tick"),
-            arg("bot", "boolean", "the running game's bot plays"),
-            arg("width", "integer", "frame width (default 1280)"),
-            arg("height", "integer", "frame height (default 720)"),
+            arg("frames", "integer", "draw this many, a tick before each"),
+            arg("profile", "boolean", "phases: [ms, calls] per tick"),
+            arg("bot", "boolean", "the game's bot plays"),
+            arg("width", "integer", ""),
+            arg("height", "integer", ""),
         ],
         run: t_bench,
     },
@@ -1150,6 +1191,8 @@ fn t_load(s: &mut Session, a: &Args) -> Result<Output> {
     }
     s.reset_view(view);
     s.reset_camera(camera);
+    // The last scene's particles must not drift into this one's captures.
+    s.clear_view_effects();
     t_status(s, a)
 }
 

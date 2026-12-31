@@ -699,6 +699,8 @@ pub struct ViewBuilder {
     /// Procedural materials in this view: stable rows, attached to every built scene. Shared
     /// while a frame is built, so assets drawn from game code (`assets::emit_asset`) use it too.
     materials: Arc<Mutex<MaterialTable>>,
+    /// The player travelled: the next scene is another place.
+    travelled: bool,
     /// Build everything, what is out of the picture too (to compare: the picture is the same).
     pub draw_all: bool,
 }
@@ -822,6 +824,13 @@ impl ViewBuilder {
                     pos: *pos + Vec3::Y * 0.4,
                     start: self.now,
                 }),
+                SimEvent::Travel { .. } => {
+                    // What was in the air stays behind; what arrives with the player comes after.
+                    self.effects.clear();
+                    self.pending_particles.clear();
+                    self.shocks.clear();
+                    self.travelled = true;
+                }
                 _ => {}
             }
         }
@@ -1045,7 +1054,8 @@ impl ViewBuilder {
             if prev.live_edit_ticket != curr.live_edit_ticket || prev.studio_mode() != curr.studio_mode() { 1.0 } else { alpha };
         // Interpolated simulation time: animations and particles move smoothly between ticks.
         let time = (prev.time + (curr.time - prev.time) * alpha as f64) as f32;
-        let mut scene = Scene { camera: rig.data(aspect), time, ..Default::default() };
+        let new_place = std::mem::take(&mut self.travelled);
+        let mut scene = Scene { camera: rig.data(aspect), time, new_place, ..Default::default() };
         let _frame = crate::assets::FrameScope::new(settings.style, self.materials.clone());
         // Screen shake (the game's big hits).
         if let Some(g) = &curr.game {

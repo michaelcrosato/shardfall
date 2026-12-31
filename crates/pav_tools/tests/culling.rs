@@ -65,3 +65,26 @@ fn still_shadows_are_kept() {
     let fresh = s.render(SIZE.0, SIZE.1).unwrap();
     assert!(differing(&kept, &fresh) < 0.0005);
 }
+
+/// Particles belong to the scene that made them: loading another leaves none in its pictures.
+#[test]
+fn particles_stay_in_their_scene() {
+    let load = |s: &mut Session, scene: &str| {
+        let args = serde_json::json!({ "scene": scene });
+        pav_tools::tools::call(s, "load", args.as_object().unwrap()).unwrap();
+    };
+    let picture = |first: Option<&str>| {
+        let mut s = Session::new("empty", 1).unwrap();
+        if let Some(scene) = first {
+            load(&mut s, scene);
+            for _ in 0..8 {
+                s.step(15);
+                s.render(SIZE.0, SIZE.1).unwrap();
+            }
+        }
+        load(&mut s, "materials");
+        s.step(30);
+        s.render(SIZE.0, SIZE.1).unwrap()
+    };
+    assert!(differing(&picture(Some("bloom")), &picture(None)) < 0.0005);
+}

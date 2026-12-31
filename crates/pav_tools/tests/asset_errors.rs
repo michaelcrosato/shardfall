@@ -89,21 +89,14 @@ fn the_field_guide_and_tool_list_stay_compact() {
         assert!(v1.get(key).is_some(), "{key}");
     }
     assert!(v1.to_string().len() < 2_600, "format 1's field guide is {} chars", v1.to_string().len());
-    let list = pav_tools::mcp::tool_list();
+    // What an agent's every request carries: the core and the gateway. The whole registry's
+    // schemas are read a tool at a time (or all at once with `pav mcp --all`).
+    use pav_tools::mcp::{Listed, tool_list};
+    let core = tool_list(Listed::Core).to_string().len();
+    assert!(core <= 14_500, "the core tool list is {core} chars");
+    let list = tool_list(Listed::All);
     let chars = list.to_string().len();
-    // G0's 47,000 plus `asset_import` (plan §8.2 budgets its schema at ≤ 2 KB; it is ~0.96 KB).
-    // Row 4.1's retrieval args (~0.4 KB) were paid for by trimming three creature/job help strings,
-    // row 4.2's `review` arg by trimming the clip library's `load=` help, kind=material (row
-    // 3.3) by trimming help text, and `level rooms=` (row 3.4) by trimming `level`'s help. The
-    // store's `shelf=` and `kind=clip` (S0) by trimming `assets`' help; LIB-4's `params=` by
-    // trimming creature_status and creature_preview help. `play` (the games hook) by trimming
-    // anim_edit, anim_preview, clip_import, look, creature_edit and mocap help; `ui` and
-    // `capture ui=` (the game UI) by trimming game_cmd, turntable, look, anim_preview, anim_edit,
-    // clip_import, mocap, creature_edit and animsheet help. `lines` (AI Hub Languages) by trimming
-    // clip_import, clips, creature_edit, creature_preview, anim_edit, anim_preview, look, mocap,
-    // asset_import and animsheet help. `ui tree_zoom=` by trimming hero, see, campaign,
-    // look and tree_map help.
-    assert!(chars <= 48_000, "tools/list is {chars} chars");
+    assert!(chars <= 56_000, "every tool's schema together is {chars} chars");
     let tools = list["tools"].as_array().unwrap();
     let edit = tools.iter().find(|t| t["name"] == "asset_edit").unwrap();
     for item in edit["inputSchema"]["properties"]["ops"]["items"]["oneOf"].as_array().unwrap() {

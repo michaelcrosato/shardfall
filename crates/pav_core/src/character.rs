@@ -387,10 +387,10 @@ pub struct Character {
     /// game clears this. For crowds nobody is near: a level's far monsters.
     #[serde(default, skip_serializing_if = "is_false")]
     pub dormant: bool,
-    /// The unmoving collider (a block, terrain) it last stood on: while it stands still there,
-    /// its step skips the costly move.
+    /// The unmoving collider (a block, terrain) it came to stand on, and where: while it stands
+    /// still on that very spot, its step skips the costly move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub support: Option<ColliderHandle>,
+    pub support: Option<(ColliderHandle, Vec3)>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -1049,7 +1049,7 @@ pub fn tick(
         && desired.x == 0.0
         && desired.z == 0.0
         && desired.y <= 0.0
-        && ch.support.is_some_and(|h| st.physics.colliders.contains(h));
+        && ch.support.is_some_and(|(h, at)| at == center && st.physics.colliders.contains(h));
     // A dodge slips through other characters, and one standing inside another is let out.
     let through = dashing && ch.dash_roll;
     let passes = |h: ColliderHandle, c: &Collider| -> bool {
@@ -1098,7 +1098,7 @@ pub fn tick(
                     .get(c.handle)
                     .is_some_and(|col| col.parent().and_then(|b| st.physics.bodies.get(b)).is_none_or(|b| b.is_fixed()))
             })
-            .map(|c| c.handle);
+            .map(|c| (c.handle, center + mv.translation));
         let ph = &mut st.physics;
         let mut qpm =
             ph.broad_phase.as_query_pipeline_mut(ph.narrow_phase.query_dispatcher(), &mut ph.bodies, &mut ph.colliders, filter);

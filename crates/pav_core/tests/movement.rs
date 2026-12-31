@@ -331,3 +331,43 @@ fn walking_against_a_treadmill_keeps_the_stride() {
         assert!(v.x > -0.01, "pinned against the wall, not backing off: {v}");
     }
 }
+
+/// Two characters put on the same spot slide apart instead of holding each other for good.
+#[test]
+fn overlapping_characters_slide_apart() {
+    let mut sim = lab();
+    let at = cell(15.0, 18.0);
+    put(&mut sim, at);
+    let other = sim.spawn_npc("twin", feet(&sim), 0.0, Default::default(), None, None);
+    for _ in 0..90 {
+        go(&mut sim, Vec2::ZERO, 1);
+    }
+    let apart = feet(&sim).distance(sim.feet(other).unwrap());
+    assert!((0.6..1.2).contains(&apart), "standing beside each other: {apart} m apart");
+    let (from, away) = (feet(&sim), feet(&sim) - sim.feet(other).unwrap());
+    go(&mut sim, Vec2::new(away.x, away.z).normalize(), 40);
+    assert!(feet(&sim).distance(from) > 1.0, "and free to walk: {from} -> {}", feet(&sim));
+}
+
+/// A character standing still costs no move, but falls when the ground under it goes, and
+/// one that is put somewhere else doesn't take its old ground along.
+#[test]
+fn standing_still_keeps_an_eye_on_the_ground() {
+    let mut sim = lab();
+    put(&mut sim, cell(15.0, 18.0));
+    go(&mut sim, Vec2::ZERO, 60);
+    let p = feet(&sim);
+    assert!(sim.player().unwrap().character.as_ref().unwrap().support.is_some(), "stands on a block");
+    put(&mut sim, p + Vec3::Y * 1.5);
+    go(&mut sim, Vec2::ZERO, 90);
+    assert!((feet(&sim).y - p.y).abs() < 0.05, "fell back down: {}", feet(&sim));
+    // The floor under it goes.
+    let floor = sim.state.statics.blocks_in_sphere(p, 0.3);
+    assert!(!floor.is_empty());
+    for b in floor {
+        let st = &mut sim.state;
+        st.statics.destroy(&mut st.physics, b);
+    }
+    go(&mut sim, Vec2::ZERO, 20);
+    assert!(feet(&sim).y < p.y - 0.2, "falls through the hole: {}", feet(&sim));
+}

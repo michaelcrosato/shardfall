@@ -104,7 +104,20 @@ impl Headless {
     }
 
     fn with_backend(backend: BackendChoice) -> Result<Self> {
-        let instance = create_instance(backend);
+        // One instance for the process: drivers crash now and then when tests or tools on
+        // several threads make and drop instances at the same moment.
+        static INSTANCES: std::sync::Mutex<Vec<(BackendChoice, wgpu::Instance)>> = std::sync::Mutex::new(Vec::new());
+        let instance = {
+            let mut all = INSTANCES.lock().unwrap_or_else(|e| e.into_inner());
+            match all.iter().find(|(b, _)| *b == backend) {
+                Some((_, i)) => i.clone(),
+                None => {
+                    let i = create_instance(backend);
+                    all.push((backend, i.clone()));
+                    i
+                }
+            }
+        };
         let adapter = request_adapter(&instance, None)?;
         let (device, queue) = request_device(&adapter)?;
         device.on_uncaptured_error(std::sync::Arc::new(|e| log::error!("GPU error: {e}")));

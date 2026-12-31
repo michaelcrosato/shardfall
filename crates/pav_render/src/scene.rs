@@ -623,6 +623,8 @@ pub struct Scene {
     pub dynamic: Vec<DynamicMesh>,
     /// Particles born this frame.
     pub particles: Vec<ParticleBurst>,
+    /// Another place: the particles still in the air belong to the last one and go.
+    pub new_place: bool,
     pub distortions: Vec<Distortion>,
     pub wind: Wind,
     pub time: f32,
@@ -649,6 +651,7 @@ impl Default for Scene {
             cutaway: Cutaway::default(),
             fog: Fog::default(),
             custom_meshes: Vec::new(),
+            new_place: false,
             texts: Vec::new(),
             dynamic: Vec::new(),
             particles: Vec::new(),

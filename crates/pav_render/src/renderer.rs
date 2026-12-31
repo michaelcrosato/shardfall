@@ -1446,6 +1446,9 @@ impl Renderer {
         let mut draw_calls = 0;
 
         // 0. Particles: birth and integration (compute).
+        if scene.new_place {
+            self.particles.clear();
+        }
         self.particles.prepare(encoder, &self.queue, cam, scene.time, &scene.particles);
 
         // 1. Shadow passes: the sun, then the faces of shadow-casting point lights that changed.

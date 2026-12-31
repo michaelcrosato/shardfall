@@ -12,7 +12,10 @@ use pav_view::camera::CameraRig;
 
 fn build(sim: &mut Sim, view: &ViewSettings) -> Scene {
     let frame = sim.frame();
-    ViewBuilder::new().build(&frame, &frame, 1.0, &CameraRig::default(), 16.0 / 9.0, view, Vec3::ZERO)
+    let mut builder = ViewBuilder::new();
+    // (The whole place, not only what this camera happens to see.)
+    builder.draw_all = true;
+    builder.build(&frame, &frame, 1.0, &CameraRig::default(), 16.0 / 9.0, view, Vec3::ZERO)
 }
 
 /// (group, flags, style) of every mesh and SDF instance.

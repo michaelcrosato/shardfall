@@ -214,6 +214,15 @@ impl Drop for SimHost {
 }
 
 fn publish(sim: &mut Sim, sh: &Shared, tick_wall: f32, at: Instant) {
+    publish_events(sim, sh);
+    let frame = Arc::new(sim.frame());
+    let mut f = sh.frames.lock().unwrap();
+    f.prev = std::mem::replace(&mut f.curr, frame);
+    f.curr_at = at;
+    f.tick_wall = tick_wall;
+}
+
+fn publish_events(sim: &mut Sim, sh: &Shared) {
     let events = sim.drain_events();
     if !events.is_empty() {
         let mut q = sh.events.lock().unwrap();
@@ -223,11 +232,6 @@ fn publish(sim: &mut Sim, sh: &Shared, tick_wall: f32, at: Instant) {
             q.drain(..n - 512);
         }
     }
-    let frame = Arc::new(sim.frame());
-    let mut f = sh.frames.lock().unwrap();
-    f.prev = std::mem::replace(&mut f.curr, frame);
-    f.curr_at = at;
-    f.tick_wall = tick_wall;
 }
 
 /// Fixed-rate ticking with time controls (pause, single steps, speed, rewind, scrubbing).
@@ -265,7 +269,8 @@ impl Clock {
         // controls stay untouched, including a paused or rewound game behind the stage.
         let tick_wall = if previewing { sim.dt() } else { sim.dt() / ctl.speed.clamp(0.01, 16.0) };
         let (busy, window_ticks) = (&mut self.busy, &mut self.window_ticks);
-        let mut tick_once = |sim: &mut Sim, at: Instant| {
+        // (`shown`: catching up, only the last two ticks' frames are ever drawn.)
+        let mut tick_once = |sim: &mut Sim, at: Instant, shown: bool| {
             let input = if previewing {
                 InputFrame::default()
             } else {
@@ -283,16 +288,22 @@ impl Clock {
                 *sh.latency_probe.lock().unwrap() = Some((s, Instant::now(), sim.state.tick));
             }
             *window_ticks += 1;
-            publish(sim, sh, tick_wall, at);
+            if shown {
+                publish(sim, sh, tick_wall, at);
+            } else {
+                publish_events(sim, sh);
+            }
+        };
+        let due = |now: Instant, next: Instant| {
+            if now < next { 0 } else { ((now - next).as_secs_f32() / tick_wall.max(1e-4)) as u32 + 1 }.min(8)
         };
 
         let now = Instant::now();
         if previewing {
-            let mut n = 0;
-            while now >= self.next && n < 8 {
+            let n = due(now, self.next);
+            for k in 0..n {
                 self.next += Duration::from_secs_f32(tick_wall);
-                tick_once(sim, self.next);
-                n += 1;
+                tick_once(sim, self.next, k + 2 >= n);
             }
             if n == 8 && now > self.next {
                 self.next = now;
@@ -323,7 +334,7 @@ impl Clock {
                     sim.commit_rewind();
                     self.rewound = false;
                 }
-                tick_once(sim, now);
+                tick_once(sim, now, true);
             }
             self.next = now;
         } else {
@@ -333,11 +344,10 @@ impl Clock {
                 self.rewound = false;
                 self.next = now;
             }
-            let mut n = 0;
-            while now >= self.next && n < 8 {
+            let n = due(now, self.next);
+            for k in 0..n {
                 self.next += Duration::from_secs_f32(tick_wall);
-                tick_once(sim, self.next);
-                n += 1;
+                tick_once(sim, self.next, k + 2 >= n);
             }
             if n == 8 && now > self.next {
                 self.next = now; // too far behind: drop time instead of spiralling

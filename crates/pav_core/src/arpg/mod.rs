@@ -1748,6 +1748,10 @@ impl Game {
         let mut actors = Vec::new();
         let mut telegraphs = Vec::new();
         for (id, a) in &self.actors {
+            // (A sleeping monster is out of every picture: `brain::SLEEP_RANGE`.)
+            if sim.state.entities.get(*id).and_then(|e| e.character.as_ref()).is_some_and(|c| c.dormant) {
+                continue;
+            }
             let Some((feet, height)) = feet_of(sim, *id) else { continue };
             actors.push(ActorView {
                 id: *id,

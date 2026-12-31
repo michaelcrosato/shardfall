@@ -610,6 +610,8 @@ impl App {
             })?;
         }
         self.host = Some(SimHost::start(sim));
+        // (The browser doesn't say: there Auto finds out from the first frames.)
+        self.scaler.integrated = gfx.adapter.get_info().device_type == pav_render::wgpu::DeviceType::IntegratedGpu;
         self.gfx = Some(gfx);
         self.egui_state = Some(egui_state);
         Ok(())
@@ -1555,7 +1557,9 @@ impl App {
         let software = self.round.is_some()
             && self.gfx.as_ref().is_some_and(|g| g.adapter.get_info().device_type == pav_render::wgpu::DeviceType::Cpu);
         let quality = if software { crate::quality::Quality::Low } else { self.prefs.quality };
-        quality.trim(self.touch_screen, &mut view);
+        let window = self.gfx.as_ref().unwrap().size();
+        let plan = self.scaler.update(quality, self.touch_screen, wall * 1000.0, window);
+        plan.effects.trim(&mut view);
         // A low camera zoomed far out comes in to stay inside the fog (and the loaded world).
         self.rig.max_reach = view.camera_reach();
         // Ghosts: the other players' heroes, drawn here and nowhere in this world.
@@ -1639,8 +1643,7 @@ impl App {
         let crash = host.shared.crashed.lock().unwrap().clone();
         self.panel.record_timing(dt * 1000.0, stats.tick_ms);
         let gfx = self.gfx.as_mut().unwrap();
-        let (mut render_scale, mut lights) =
-            self.scaler.update(quality, self.touch_screen, dt * 1000.0, gfx.size(), gfx.window.scale_factor() as f32);
+        let (mut render_scale, mut lights) = (plan.scale, plan.shadow_lights);
         if software {
             let pixels = (gfx.size().0 as f32 * gfx.size().1 as f32).max(1.0);
             render_scale = render_scale.min((0.12e6 / pixels).sqrt()).max(0.2);

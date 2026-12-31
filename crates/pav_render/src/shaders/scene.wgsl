@@ -428,7 +428,10 @@ struct SdfIn {
 
 struct SdfOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) @interpolate(perspective, sample) world: vec3<f32>,
+    // Where the ray enters, from the shape's middle: a sample's place interpolated in world
+    // coordinates loses precision far from the origin (metres of it on some drivers, which then
+    // draw a see-through copy per sample).
+    @location(0) @interpolate(perspective, sample) rel: vec3<f32>,
     @location(1) @interpolate(flat) a: vec4<f32>,
     @location(2) @interpolate(flat) b: vec4<f32>,
     @location(3) @interpolate(flat) color: vec4<f32>,
@@ -478,7 +481,7 @@ fn vs_sdf(@builtin(vertex_index) vi: u32, s: SdfIn) -> SdfOut {
     let w = mid + dir * (c.y * (len * 0.5 + r)) + t1 * (c.x * r) + t2 * (c.z * r);
     var o: SdfOut;
     o.clip = g.view_proj * vec4<f32>(w, 1.0);
-    o.world = w;
+    o.rel = w - mid;
     o.a = vec4<f32>(a, s.a.w);
     o.b = vec4<f32>(b, s.b.w);
     o.color = s.color;
@@ -538,41 +541,33 @@ fn round_cone(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f32>, ra: f3
     return r;
 }
 
-fn sdf_ray(world: vec3<f32>, a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
+// The eye's ray through a shape, from the shape's middle: its start, its direction and where it
+// meets the surface (`round_cone`: distance < 0 on a miss).
+struct ShapeHit { ro: vec3<f32>, rd: vec3<f32>, hit: vec4<f32>, mid: vec3<f32> };
+
+fn sdf_ray(rel: vec3<f32>, a: vec4<f32>, b: vec4<f32>) -> ShapeHit {
+    let mid = (a.xyz + b.xyz) * 0.5;
     var ro: vec3<f32>;
     var rd: vec3<f32>;
     if (g.eye.w > 0.5) {
-        ro = g.eye.xyz;
-        rd = normalize(world - ro);
+        ro = g.eye.xyz - mid;
+        rd = normalize(rel - ro);
     } else {
         rd = g.forward.xyz;
         let span = length(b.xyz - a.xyz) + 4.0 * max(a.w, b.w) + 1.0;
-        ro = world - rd * span * 2.0;
+        ro = rel - rd * span * 2.0;
     }
-    let hit = round_cone(ro, rd, a.xyz, b.xyz, a.w, b.w);
-    if (hit.x < 0.0) {
-        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
-    }
-    return vec4<f32>(ro + rd * hit.x, 1.0);
+    return ShapeHit(ro, rd, round_cone(ro, rd, a.xyz - mid, b.xyz - mid, a.w, b.w), mid);
 }
 
 @fragment
 fn fs_sdf(in: SdfOut) -> SdfFsOut {
-    var ro: vec3<f32>;
-    var rd: vec3<f32>;
-    if (g.eye.w > 0.5) {
-        ro = g.eye.xyz;
-        rd = normalize(in.world - ro);
-    } else {
-        rd = g.forward.xyz;
-        let span = length(in.b.xyz - in.a.xyz) + 4.0 * max(in.a.w, in.b.w) + 1.0;
-        ro = in.world - rd * span * 2.0;
-    }
-    let hit = round_cone(ro, rd, in.a.xyz, in.b.xyz, in.a.w, in.b.w);
+    let ray = sdf_ray(in.rel, in.a, in.b);
+    let hit = ray.hit;
     if (hit.x < 0.0) {
         discard;
     }
-    let p = ro + rd * hit.x;
+    let p = ray.mid + ray.ro + ray.rd * hit.x;
     if (cut_away(p, in.clip.xy, in.params.y, true)) {
         discard;
     }
@@ -611,11 +606,11 @@ fn fs_sdf(in: SdfOut) -> SdfFsOut {
 
 @fragment
 fn fs_sdf_shadow(in: SdfOut) -> @builtin(frag_depth) f32 {
-    let h = sdf_ray(in.world, in.a, in.b);
-    if (h.w < 0.0) {
+    let ray = sdf_ray(in.rel, in.a, in.b);
+    if (ray.hit.x < 0.0) {
         discard;
     }
-    let clip = g.view_proj * vec4<f32>(h.xyz, 1.0);
+    let clip = g.view_proj * vec4<f32>(ray.mid + ray.ro + ray.rd * ray.hit.x, 1.0);
     return clip.z / clip.w;
 }
 
