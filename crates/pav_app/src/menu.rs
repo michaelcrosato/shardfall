@@ -398,7 +398,7 @@ mod tests {
         let ctx = egui::Context::default();
         pav_ui::fonts::install_embedded(&ctx, "en", &[]);
         pav_ui::game_style(&ctx, false, false);
-        let zoom = pav_ui::ten_foot_zoom(h, prefs.ui_size, false);
+        let zoom = pav_ui::ten_foot_zoom([w, h], prefs.ui_size, false);
         ctx.set_zoom_factor(zoom);
         ctx.all_styles_mut(|s| s.animation_time = 0.0);
         let mut textures = egui::TexturesDelta::default();

@@ -36,10 +36,14 @@ crates/
               idle clips, walk clips played as fast as the character moves), anim.rs (the /anim files: embedded, live reload), rig.rs (creature feet that plant and step,
               follow-the-leader spines, verlet tails/antennae), ai.rs (NPC brains: idle,
               wander, patrol, circle, follow; they drive characters through InputFrames),
-              nav.rs (walkable grid from blocks and props, A* paths, flow fields),
+              nav.rs (walkable grid from blocks and props with heights: steps, ramps, narrow
+              doors; A* paths, the nearest reachable place, flow fields),
               games/ (the hook a new game implements, `Game`, and `GAMES`, the list that
-              makes each one a scene; starter.rs + starter.toml, the template:
-              docs/MAKE_A_GAME.md),
+              makes each one a scene; screen.rs: its HUD, menus and camera as data; starter.rs +
+              starter.toml + starter.hub.json, the template: docs/MAKE_A_GAME.md),
+              arpg/ (Shardfall: `Game` in mod.rs, world.rs builds levels, scene.rs the town and
+              arena, trials.rs the short challenges, bounty.rs, ahead.rs a player's own hero
+              played ahead of a shared world),
               fxdef.rs (object lights / particle emitters / distortion, view-only),
               vehicle.rs (drift car on rapier's raycast vehicle with an automatic five-speed
               gearbox, arcade helicopter: flight only, no weapons, damage or fuel),
@@ -76,8 +80,11 @@ crates/
               whatever crosses the waterline, splashes, blasts and rain; drawn as a dynamic mesh),
               assets.rs (`emit_asset`: a library asset drawn from game state each frame),
               interpolation between ticks, visual settings (ViewSettings)
-  pav_audio   synthesized sound: oscillators/noise/envelopes/filters, event -> sound bank,
-              cpal output (optional), offline .wav rendering
+  pav_audio   sound from text: synth.rs (layers: waves, plucked strings, FM, filters; rendered
+              once per take and kept), bank.rs (sound/sounds.toml and music.toml, a game's own on
+              top), music.rs (the notation), mixer.rs (voices, the sequencer, reverb, volumes,
+              ducking, limit), events.rs (which sound a simulation event makes), listen.rs
+              (loudness, tone and a spectrogram for agents); cpal output, offline .wav
   pav_tools   agent layer: tool registry + `pav` CLI (one-shot, REPL) + MCP stdio server +
               live bridge client (bridge.rs), and the motion importer (mocap/: glTF and FBX
               libraries, CMU's ASF/AMC, BVH; Rigify, Unreal, Mixamo/MotionBuilder, 100STYLE and
@@ -89,7 +96,9 @@ crates/
               local/; `asset_import`, `docs/ASSET_IMPORT.md`)
   pav_app     the game (`shardfall` binary): window, boot diagnostics, input (keyboard/mouse,
               gamepad via gilrs), system keys, tuning panel, pause menu, sim thread
-              (simhost.rs; stepped from the frame loop in the browser), live bridge server
+              (simhost.rs; stepped from the frame loop in the browser), saves (save.rs), rounds on
+              52in1 (hub.rs the page's bridge, round.rs, net.rs + wire.rs the shared world's two
+              sides, coop.rs carries them, ghost.rs), live bridge server
               (bridge.rs), egui input (uiinput.rs), graphics quality (quality.rs: render
               scale, dynamic resolution). Builds natively and for wasm32 (WebGPU).
   pav_ui      Shardfall's game UI in egui, drawn by the window and by the tools: the HUD
@@ -268,13 +277,21 @@ contract. This is an authoring/preview stage; gameplay spawning of these rigs is
 - `camera_bench` renders the current moment from several camera presets/tilts in one PNG.
 - `signal name=drop` fires spawners listening for a pad signal (no need to walk onto the pad).
 - `filmstrip` tiles N frames (optionally while driving the player) into one PNG: the cheapest
-  way to check motion and animation. `audio_capture` renders a session's sounds to .wav.
+  way to check motion and animation.
+- `audio_capture` hears for you: N ticks as played (with the place's music and echo), or one
+  `sound=NAME` / `music=NAME intensity=0..1 seconds=N`; a .wav, its loudness, length and tone in
+  numbers, and with `picture=x.png` a spectrogram (pitch up, time across, a line at every A).
+- `camera eye=[x,y,z] at=[x,y,z] fov=60` takes captures from a point of your own until the next
+  `camera preset=`.
+- `warnings` in an answer: what the engine logged while the tool ran.
 - `stream point=[x,y,z]` adds a streaming interest point (agents exploring the world).
 - `input` drives the player: `move=[x,z]` world direction (x = east, z = south), `hold=`/`press=`
-  buttons (jump, crouch, crawl, use, focus, interact, primary), `aim=[x,y,z]`, `ticks=N`.
+  buttons (jump, crouch, crawl, use, focus, interact, primary), `aim=[x,y,z]`, `ticks=N`; for a
+  game's own camera and pause `look=[x,y]`, `sticks=[lx,ly,rx,ry]`, `triggers=[l2,r2]`, `menu=true`.
 - `record_save` + `replay` reproduce a session exactly (same machine/build) and check the hash:
   use them for bug reports. The game saves `replays/last.replay.json` from the tuning panel.
-- One-shot calls accept `scene=`, `seed=` and `ticks=` to set up the session first.
+- One-shot calls accept `scene=`, `seed=` and `ticks=` to set up the session first (`ticks=` is the
+  tool's own where it takes one: `play`, `input`, `bench`, `audio_capture`).
 - `pav repl` keeps one session across lines (lines are `tool key=value ...`; `#` = comment).
 - Look at captures with your image-reading tool; prefer small sizes (e.g. `width=640 height=360`).
 
@@ -438,10 +455,16 @@ one edit that adds and uses a material, snapshots) and `pav_tools/tests/material
 The game UI: `pav_tools/tests/game_ui.rs` (`ui` reads the HUD, windows and touch controls and
 clicks a button; captures draw the UI). Lines: `pav_core` `lines` unit tests (plural rules,
 number formats, language matching, the test languages, right-to-left order, every id the code
-names is in the book). AI Hub shared world: `pav_core/tests/coop.rs` (party heroes move by their
-own input, a member casts, dies and gets up, the same inputs give the same world).
+names is in the book). 52in1's rounds: `pav_core/tests/coop.rs` (party heroes move by their
+own input, a member casts, dies and gets up, the same inputs give the same world), `ahead.rs` (a
+hero played ahead stays with the world's), `trials.rs` (the bot clears each, standing still clears
+none, `web/hub.json` names them), and in `pav_app`: `net.rs` (three copies over a poor network stay
+one world and move smoothly), `ghost.rs`, `wire.rs`, `save.rs`. Sound: `pav_audio`'s unit tests
+(every sound and track reads, the notation), `pav_core/tests/ambience.rs`; `bounties.rs`.
+`pav_tools/tests/warnings.rs` (what is only logged reaches the agent).
 Games on the hook: `pav_core/tests/games.rs` (the starter's bot wins on ten seeds, standing
-still loses, snapshot files, rewind and replays are exact, every game key names one scene)
+still loses, its menu starts it anew and the best time is kept, snapshot files, rewind and replays
+are exact, every game key names one scene)
 and `pav_tools/tests/play.rs` (the `play` tool reports, drives and sweeps seeds).
 Shardfall: `tests/arpg.rs` (combat) and `tests/loot.rs` (drops, equipping, town trade, travel,
 rewind across travel, unique powers), `tests/skills.rs` (all 16 skills, tweaks, channels, the

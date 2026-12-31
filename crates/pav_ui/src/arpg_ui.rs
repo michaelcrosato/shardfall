@@ -390,10 +390,10 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
     } else if let Some(l) = g.level.as_ref().filter(|_| g.boss.is_none()) {
         place_marks(&p, l.way.as_slice(), proj, screen, l.time);
     }
-    // The boss bar.
+    // The boss bar (under a trial's goal and clock).
     if let Some(b) = &g.boss {
         let (w, y) = if !touch {
-            (640.0f32.min(screen.width() * 0.6), 64.0)
+            (640.0f32.min(screen.width() * 0.6), if g.trial.is_some() { 136.0 } else { 64.0 })
         } else if screen.width() > 600.0 {
             // Between the bars in the top left and the buttons in the top right.
             ((screen.width() - 2.0 * 250.0 * k).min(420.0), m + 30.0 * k)
@@ -505,17 +505,9 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
     // Low life and death.
     let low = 1.0 - (h.life / h.life_max.max(1.0)) / 0.3;
     if low > 0.0 || h.dead {
-        let a = if h.dead { 0.45 } else { low.min(1.0) * 0.25 };
-        let edge = Color32::from_rgba_unmultiplied(120, 0, 0, (a * 255.0) as u8);
-        let t = 60.0;
-        for r in [
-            Rect::from_min_max(screen.left_top(), Pos2::new(screen.right(), screen.top() + t)),
-            Rect::from_min_max(Pos2::new(screen.left(), screen.bottom() - t), screen.right_bottom()),
-            Rect::from_min_max(screen.left_top(), Pos2::new(screen.left() + t, screen.bottom())),
-            Rect::from_min_max(Pos2::new(screen.right() - t, screen.top()), screen.right_bottom()),
-        ] {
-            p.rect_filled(r, 0.0, edge);
-        }
+        // (It throbs while there is something to be done about it.)
+        let throb = 0.75 + 0.25 * (ctx.input(|i| i.time) as f32 * 5.0).sin();
+        edge_glow(&p, screen, Color32::from_rgb(150, 6, 6), if h.dead { 0.75 } else { low.min(1.0) * 0.6 * throb });
     }
     if touch {
         touch_vitals(&p, g, h, screen, k, m);
@@ -571,7 +563,8 @@ fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, 
     if let Some(m) = &g.message {
         let size = if swipes.is_some() { 22.0 * k } else { 30.0 };
         // (Touch screens: above a level's intro banner.)
-        let c = screen.center_top() + EVec2::new(0.0, if swipes.is_some() { screen.height() * 0.2 } else { 120.0 });
+        let under = if g.trial.is_some() && g.boss.is_some() { 196.0 } else { 120.0 };
+        let c = screen.center_top() + EVec2::new(0.0, if swipes.is_some() { screen.height() * 0.2 } else { under });
         let w = (pav_core::lines::width(m) as f32 * size * 0.55).min(screen.width() - 20.0);
         let place = match swipes {
             Some(s) => {
@@ -596,7 +589,8 @@ fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, 
             Color32::from_rgba_unmultiplied(255, 215, 120, (a * 255.0) as u8),
         );
     }
-    if h.dead {
+    // (A trial says so itself, and nobody rises again in it.)
+    if h.dead && g.trial.is_none() {
         text(
             p,
             screen.center(),
@@ -606,6 +600,27 @@ fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, 
             Color32::from_rgb(230, 80, 70),
         );
     }
+}
+
+/// Colour in from the edges of the screen, fading out toward its middle.
+fn edge_glow(p: &egui::Painter, screen: Rect, color: Color32, strength: f32) {
+    // A ring of quads: `strength` at the edge, a third of it a little way in, nothing further in.
+    let mut mesh = egui::Mesh::default();
+    let deep = screen.width().min(screen.height()) * 0.24;
+    for (inset, a) in [(0.0, strength), (deep * 0.4, strength * 0.35), (deep, 0.0)] {
+        let r = screen.shrink(inset);
+        for c in [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()] {
+            mesh.colored_vertex(c, color.gamma_multiply(a.clamp(0.0, 1.0)));
+        }
+    }
+    for ring in 0..2u32 {
+        for side in 0..4u32 {
+            let (a, b) = (ring * 4 + side, ring * 4 + (side + 1) % 4);
+            mesh.add_triangle(a, b, a + 4);
+            mesh.add_triangle(b, b + 4, a + 4);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
 }
 
 /// Touch screens: the level badge and slim life, mana and experience bars in the top left,

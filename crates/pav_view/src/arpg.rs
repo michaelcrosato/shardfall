@@ -600,13 +600,20 @@ pub fn place_look(g: &GameFrame, v: &mut crate::build::ViewSettings) {
             v.saturation = 1.1;
         }
         pav_core::arpg::Place::Arena => {
-            v.sky = "#14161c".into();
-            v.light.sun_elevation = 52.0;
+            // A pit at dusk: low warm light, fires, dust in the air.
+            v.sky = "#120d12".into();
+            v.light.sun_elevation = 46.0;
             v.light.sun_azimuth = 35.0;
-            v.light.sun_intensity = 0.95;
-            v.light.ambient = 0.5;
-            v.bloom = 0.55;
-            v.saturation = 1.08;
+            v.light.sun_intensity = 0.8;
+            v.light.sun_color = "#ffc48e".into();
+            v.light.ambient = 0.62;
+            v.light.sky_color = "#8f8bc0".into();
+            v.light.ground_color = "#8a5a44".into();
+            v.bloom = 0.5;
+            v.saturation = 1.1;
+            v.haze = 0.35;
+            v.haze_height = 3.0;
+            v.halos = 0.9;
         }
     }
 }

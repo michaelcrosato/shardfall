@@ -251,19 +251,22 @@ pub(crate) fn build_arena_with(sim: &mut Sim, game: Option<Game>) {
     game_movement(sim);
     let half = 20.0f32;
     let st = &mut sim.state;
-    let a = Color::hex("#5b5652");
-    let b = Color::hex("#545050");
+    let mut stone = |min: Vec3, max: Vec3, color: &str, material: &str| {
+        let mut b = Block::new(min, max, Color::hex(color));
+        b.material = Some(material.into());
+        st.statics.add(&mut st.physics, b);
+    };
+    // Sand-worn flagstones, with a ring of darker ones where the fighting is.
     let t = 4.0;
     let n = (half * 2.0 / t) as i32;
     for i in 0..n {
         for j in 0..n {
-            let x0 = -half + i as f32 * t;
-            let z0 = -half + j as f32 * t;
-            let c = if (i + j) % 2 == 0 { a } else { b };
-            st.statics.add(&mut st.physics, Block::new(Vec3::new(x0, -0.5, z0), Vec3::new(x0 + t, 0.0, z0 + t), c));
+            let min = Vec3::new(-half + i as f32 * t, -0.5, -half + j as f32 * t);
+            let far = (min + Vec3::new(t, 0.0, t) * 0.5).length();
+            let color = if far < 9.0 { "#6b5a4a" } else { "#4f4641" };
+            stone(min, min + Vec3::new(t, 0.5, t), color, "MAT/flagstones");
         }
     }
-    let wall = Color::hex("#6e6660");
     let h = 2.2;
     for (min, max) in [
         (Vec3::new(-half - 1.0, 0.0, -half - 1.0), Vec3::new(half + 1.0, h, -half)),
@@ -271,19 +274,22 @@ pub(crate) fn build_arena_with(sim: &mut Sim, game: Option<Game>) {
         (Vec3::new(-half - 1.0, 0.0, -half), Vec3::new(-half, h, half)),
         (Vec3::new(half, 0.0, -half), Vec3::new(half + 1.0, h, half)),
     ] {
-        st.statics.add(&mut st.physics, Block::new(min, max, wall));
+        stone(min, max, "#6e5d52", "MAT/dungeon_wall");
+        stone(min + Vec3::Y * h, max + Vec3::Y * 0.2, "#574940", "MAT/wall_cap");
     }
-    // Pillars in a ring (cover from spitters) and a raised dais in the middle.
-    let pillar = Color::hex("#7a726a");
+    // Pillars in a ring (cover from spitters), fires between them, and a dais in the middle.
+    let ring = |k: f32, r: f32| {
+        let a = k / 8.0 * std::f32::consts::TAU + 0.39;
+        Vec3::new(a.cos(), 0.0, a.sin()) * r
+    };
     for k in 0..8 {
-        let ang = k as f32 / 8.0 * std::f32::consts::TAU + 0.39;
-        let c = Vec3::new(ang.cos(), 0.0, ang.sin()) * 11.0;
-        st.statics.add(&mut st.physics, Block::new(c + Vec3::new(-0.7, 0.0, -0.7), c + Vec3::new(0.7, 3.2, 0.7), pillar));
+        let c = ring(k as f32, 11.0);
+        stone(c + Vec3::new(-0.7, 0.0, -0.7), c + Vec3::new(0.7, 3.0, 0.7), "#82705f", "MAT/pillar_stone");
+        stone(c + Vec3::new(-0.85, 3.0, -0.85), c + Vec3::new(0.85, 3.25, 0.85), "#5d4e43", "MAT/wall_cap");
     }
-    st.statics.add(&mut st.physics, Block::new(Vec3::new(-2.5, 0.0, -2.5), Vec3::new(2.5, 0.12, 2.5), Color::hex("#6a5f55")));
-    for c in [Vec3::new(-15.0, 0.0, -15.0), Vec3::new(15.0, 0.0, -15.0), Vec3::new(-15.0, 0.0, 15.0), Vec3::new(15.0, 0.0, 15.0)]
-    {
-        brazier(sim, c);
+    stone(Vec3::new(-2.5, 0.0, -2.5), Vec3::new(2.5, 0.12, 2.5), "#8a6f52", "MAT/wall_cap");
+    for k in 0..4 {
+        brazier(sim, ring(k as f32 * 2.0 + 0.5, 15.0));
     }
     // A portal home in the north wall's alcove.
     portal(sim, Vec3::new(0.0, 0.0, -17.5));

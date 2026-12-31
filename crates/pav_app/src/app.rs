@@ -293,7 +293,8 @@ impl App {
             panel: Panel::new(),
             menu_open: false,
             paused_before_menu: false,
-            show_boot: true,
+            // (F3. It opens by itself only when a stage failed.)
+            show_boot: false,
             boot_done_at: None,
             started: Instant::now(),
             last: Instant::now(),
@@ -370,12 +371,7 @@ impl App {
             settings,
         };
         if in_round {
-            app.show_boot = false;
             app.app_settings.show_stats = false;
-        }
-        if app.splash.is_some() {
-            // The plain start opens on the plaza: the boot stages wait behind F3.
-            app.show_boot = false;
         }
         crate::lang::init(&app.settings.lang, &app.prefs);
         crate::lang::install_fonts(&app.egui_ctx, &[]);
@@ -385,7 +381,6 @@ impl App {
         if touch_screen {
             // Phones: touch controls from the start, none of the desktop's diagnostics.
             app.input.last_device = Device::Touch;
-            app.show_boot = false;
             app.app_settings.show_stats = false;
         }
         app
@@ -1792,8 +1787,8 @@ impl App {
         pav_ui::controls::set_current(device, self.prefs.pad_style);
         // Ten feet from a TV: the UI grows with the screen (the studios keep a desk's size).
         let studio_open = studio_active || self.animation_ui.open || self.asset_ui.open || self.creature_ui.open;
-        let logical_h = h as f32 / gfx.window.scale_factor() as f32;
-        let zoom = if studio_open { 1.0 } else { pav_ui::ten_foot_zoom(logical_h, self.prefs.ui_size, touch_ui) };
+        let points = [w, h].map(|v| v as f32 / gfx.window.scale_factor() as f32);
+        let zoom = if studio_open { 1.0 } else { pav_ui::ten_foot_zoom(points, self.prefs.ui_size, touch_ui) };
         if (zoom - self.ui_zoom).abs() > 0.005 {
             self.ui_zoom = zoom;
             self.egui_ctx.set_zoom_factor(zoom);
@@ -2168,6 +2163,7 @@ impl App {
                 Ok((submitted, format!("{} meshes, {} sdf", gfx.renderer.stats.mesh_instances, gfx.renderer.stats.sdf_instances)))
             });
             self.boot_done_at = Some(Instant::now());
+            self.show_boot = boot::failed() && self.round.is_none();
             log::info!("boot complete in {:.0} ms", boot::diag().start.elapsed().as_secs_f64() * 1000.0);
             submitted.unwrap_or(false)
         } else {

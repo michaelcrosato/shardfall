@@ -1,78 +1,82 @@
 #!/usr/bin/env python3
 """52in1's three screenshots of Shardfall (AI Hub Catalogue v1, docs/AI_HUB.md): the finished page
-in headless Chromium (WebGPU on SwiftShader), outside a session, in its own language, with nothing
-over it that isn't the game's. A 960 x 720 window at a device scale factor of 2/3, JPEG quality 58,
-gives the hub's 640 x 480 baseline frames.
+in headless Chromium, outside a session, in its own language, with nothing over it that isn't the
+game's, as the hub wants them: 1920 x 1440, a baseline JPEG at quality 90. (A window of that size:
+the UI grows with it. Chromium's emulated device scale would draw at half the size and stretch.)
 
-usage: python3 -P scripts/hub_covers.py PAGE.html OUT_DIR   (-P, not -I: Playwright is a user package)
+usage: python3 -P scripts/hub_covers.py PAGE.html OUT_DIR [--soft]   (-P, not -I: Playwright is a user package)
 
-0.jpg: the opening view, the Pavilion's plaza. 1.jpg, 2.jpg: play (the Proving Grounds' waves, a
-descent level). Software rendering is slow (a frame takes about a second), so each moment is given
-time.
+0.jpg: the title over the plaza. 1.jpg, 2.jpg: play (the swarm, the
+town). It plays with keys and mouse as a player would, and leaves OUT_DIR/more/ with the other
+moments it took of each, to pick a better one from. --soft draws with SwiftShader, without a GPU:
+a frame takes about a second, so every wait is ten times as long.
 """
 import pathlib
+import shutil
 import sys
 
 from playwright.sync_api import sync_playwright
 
-FLAGS = ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-angle=swiftshader"]
+GPU = ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--enable-features=Vulkan", "--use-angle=vulkan"]
+SOFT = ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-angle=swiftshader"]
+JPEG = {"type": "jpeg", "quality": 90, "timeout": 180000}
 
 
-def shot(browser, url, query, out, act):
-    ctx = browser.new_context(viewport={"width": 960, "height": 720}, device_scale_factor=2 / 3)
+def play(browser, url, slow, moves, out, pick):
+    """Opens the page and makes the moves: (keys held, mouse, buttons, seconds), a picture after each."""
+    ctx = browser.new_context(viewport={"width": 1920, "height": 1440})
     p = ctx.new_page()
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-    p.goto(url + query)
-    p.wait_for_timeout(25000)
-    act(p)
-    p.screenshot(path=str(out), type="jpeg", quality=58, timeout=180000)
+    p.goto(url)
+    p.wait_for_selector("canvas", timeout=120000)
+    more = out.parent / "more"
+    more.mkdir(exist_ok=True)
+    for n, (keys, mouse, button, seconds) in enumerate(moves):
+        if mouse:
+            p.mouse.move(mouse[0] * 2, mouse[1] * 2)
+        for k in keys:
+            p.keyboard.down(k)
+        if button:
+            p.mouse.down(button=button)
+        p.wait_for_timeout(seconds * 1000 * slow)
+        shot = more / f"{out.stem}-{n:02}.jpg"
+        p.screenshot(path=str(shot), **JPEG)
+        if n == pick:
+            shutil.copyfile(shot, out)
+        if button:
+            p.mouse.up(button=button)
+        for k in keys:
+            p.keyboard.up(k)
     print(f"{out.name}{' (console: ' + '; '.join(errors[:3]) + ')' if errors else ''}", flush=True)
     ctx.close()
 
 
-def hold(p, code, ms):
-    p.keyboard.down(code)
-    p.wait_for_timeout(ms)
-    p.keyboard.up(code)
+def fight(first, keys):
+    """After `first` seconds, a skill every third of a second, the mouse on the foes around."""
+    at = [(600, 290), (430, 300), (520, 260), (420, 380), (580, 400), (480, 250), (640, 330), (400, 330)]
+    casts = [((k,), at[n % len(at)], "left" if n % 2 else "right", 0.33) for n, k in enumerate(keys)]
+    return [((), (560, 300), None, first)] + casts
 
 
-def arena(p):
-    # The Proving Grounds: a wave closes in and the hero swings and casts.
-    p.mouse.move(600, 300)
-    p.wait_for_timeout(20000)
-    for k in range(6):
-        p.mouse.down()
-        p.wait_for_timeout(1500)
-        p.mouse.up()
-        hold(p, "KeyR" if k % 2 else "KeyQ", 600)
-    p.wait_for_timeout(4000)
-
-
-def descent(p):
-    # A descent level: down the first corridor toward the first room.
-    p.mouse.move(480, 200)
-    hold(p, "KeyW", 14000)
-    p.mouse.down()
-    p.wait_for_timeout(2500)
-    p.mouse.up()
-    p.wait_for_timeout(3000)
+KEYS = ["KeyR", "KeyQ", "KeyE", "KeyF", "KeyQ", "KeyR", "KeyE", "KeyQ"]
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = [a for a in sys.argv[1:] if a != "--soft"]
+    soft = len(args) < len(sys.argv) - 1
+    if len(args) != 2:
         sys.exit(__doc__)
-    page, out = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2])
+    page, out = pathlib.Path(args[0]).resolve(), pathlib.Path(args[1]).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    url = page.as_uri()
+    slow = 10 if soft else 1
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(args=FLAGS)
-        # The opening view: the splash over, the camera down from over the plaza to the player, with
-        # the welcome and the studios' and tools' names. (No click: on the plaza it throws a bomb.)
-        shot(browser, url, "", out / "0.jpg", lambda p: p.wait_for_timeout(25000))
-        shot(browser, url, "?scene=arena&seed=3", out / "1.jpg", arena)
-        shot(browser, url, "?scene=level/6&seed=5", out / "2.jpg", descent)
+        browser = pw.chromium.launch(args=SOFT if soft else GPU)
+        play(browser, page.as_uri(), slow, [((), None, None, 5)], out / "0.jpg", 0)
+        play(browser, page.as_uri() + "?scene=trial/swarm&seed=3", slow, fight(3, KEYS), out / "1.jpg", 0)
+        walk = [((), None, None, 3)] + [((k,), None, None, t) for k, t in [("KeyW", 1.2), ("KeyA", 0.7), ("KeyW", 0.8), ("KeyD", 0.6)]]
+        play(browser, page.as_uri() + "?scene=town&seed=5", slow, walk, out / "2.jpg", 3)
         browser.close()
 
 

@@ -12,7 +12,7 @@ use web_time::Instant;
 
 use anyhow::Result;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum StageStatus {
     Ok,
     Failed(String),
@@ -37,6 +37,11 @@ pub struct Diagnostics {
 }
 
 static DIAG: OnceLock<Diagnostics> = OnceLock::new();
+
+/// Whether a stage of the start failed.
+pub fn failed() -> bool {
+    diag().stages.lock().is_ok_and(|s| s.iter().any(|s| s.status != StageStatus::Ok))
+}
 
 pub fn diag() -> &'static Diagnostics {
     DIAG.get().expect("diagnostics not initialised")

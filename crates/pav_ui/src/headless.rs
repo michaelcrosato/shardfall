@@ -144,7 +144,7 @@ impl Headless {
         // As the window does: the device's prompts, and the UI grown with the screen (a TV's
         // 1080p half as big again as 720p). Pixels in (clicks) and out (the reading) stay pixels.
         crate::controls::set_current(self.device, crate::controls::current().1);
-        let zoom = crate::ten_foot_zoom(height as f32, 1.0, touch);
+        let zoom = crate::ten_foot_zoom([width as f32, height as f32], 1.0, touch);
         ctx.set_zoom_factor(zoom);
         let input = Input { hover: input.hover.map(|p| p / zoom), click: input.click.map(|p| p / zoom) };
         ctx.all_styles_mut(|s| {
