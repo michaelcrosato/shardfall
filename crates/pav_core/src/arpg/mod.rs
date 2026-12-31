@@ -38,7 +38,7 @@ use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::entity::EntityId;
-use crate::frame::SimEvent;
+use crate::frame::{Ambience, SimEvent};
 use crate::input::{InputFrame, buttons};
 use crate::params::{ParamVisitor, Tunable};
 use crate::sim::Sim;
@@ -1719,6 +1719,47 @@ impl Game {
             return Some(([0.5, 0.95, 0.3], 0.25));
         }
         None
+    }
+
+    /// What is heard here: the place's music, more of it the thicker the fight.
+    pub fn ambience(&self, sim: &Sim) -> Ambience {
+        let hero = self.hero_id.and_then(|h| feet_of(sim, h)).map(|f| f.0);
+        let (mut foes, mut boss) = (0.0f32, None);
+        for (id, a) in self.actors.iter().filter(|(_, a)| a.team == Team::Monster && !a.dead) {
+            if !a.brain.as_ref().is_some_and(|b| b.aggro) {
+                continue;
+            }
+            let near = hero.zip(feet_of(sim, *id)).is_some_and(|(h, f)| h.distance_squared(f.0) < 18.0 * 18.0);
+            if a.boss.is_some() {
+                boss = Some(a.life / a.sheet.life_max.max(1.0));
+            } else if near {
+                foes += match a.rarity {
+                    Rarity::Normal => 1.0,
+                    Rarity::Magic => 2.0,
+                    _ => 4.0,
+                };
+            }
+        }
+        // One stray is a matter of a blow; three begin a fight, eight are one.
+        let fight = ((foes - 1.0) / 7.0).clamp(0.0, 1.0);
+        let fight = if foes >= 2.0 { 0.25 + 0.75 * fight } else { 0.0 };
+        let (music, echo, wet) = match self.place {
+            Place::Town => ("town", 0.3, 0.35),
+            Place::Trials => ("trials", 0.45, 0.45),
+            Place::Arena => ("forge", 0.5, 0.5),
+            Place::Lab => ("depths", 0.6, 0.5),
+            Place::Level(_) => {
+                let (track, echo) = self.level.as_ref().map_or(("depths", 0.5), |l| (l.mood.music.as_str(), l.mood.echo));
+                // A boss brings its own, all of it once it is hurt.
+                return match boss {
+                    Some(life) => {
+                        Ambience { music: Some("boss".into()), intensity: if life < 0.6 { 1.0 } else { 0.4 }, echo, wet: 0.45 }
+                    }
+                    None => Ambience { music: Some(track.into()), intensity: fight, echo, wet: 0.6 },
+                };
+            }
+        };
+        Ambience { music: Some(music.into()), intensity: fight, echo, wet }
     }
 
     pub fn frame(&self, sim: &Sim) -> GameFrame {

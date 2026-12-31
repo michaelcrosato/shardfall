@@ -320,6 +320,10 @@ pub struct RoomDef {
     /// e.g. "light.sun_intensity" = 0.1, bloom = 0.8, sky = "#101830".
     #[serde(default)]
     pub view: BTreeMap<String, ParamValue>,
+    /// What is heard here: `music` (a track of sound/music.toml, or the game's own), its
+    /// `intensity` (0..1), and the room's `echo` and `wet` (0..1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<crate::frame::Ambience>,
     /// Room-specific control guide lines: [action, keys].
     #[serde(default)]
     pub controls: Vec<[String; 2]>,

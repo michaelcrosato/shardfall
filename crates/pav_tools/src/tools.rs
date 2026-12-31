@@ -314,8 +314,13 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "audio_capture",
-        help: "Run N ticks (optionally driving the player) and render the game's sounds to a .wav file.",
+        help: "Hear it: run N ticks, or one sound= or piece of music=, to a .wav, its loudness and tone in numbers, and a spectrogram (picture=).",
         args: &[
+            arg("sound", "string", "a sound of sound/sounds.toml (list: all names)"),
+            arg("music", "string", "a track of sound/music.toml"),
+            arg("intensity", "number", "0 calm .. 1 a fight (music's parts)"),
+            arg("seconds", "number", "how long, for sound= and music="),
+            arg("picture", "string", "output .png: pitch up, time across"),
             arg("ticks", "integer", "ticks to run (default 180)"),
             arg("move", "array", "[x, z] move direction"),
             arg("hold", "string", "held buttons"),
@@ -1830,45 +1835,96 @@ fn t_filmstrip(s: &mut Session, a: &Args) -> Result<Output> {
     Ok(Output::Image { png, path: Some(path), meta })
 }
 
+/// The engine's sounds, with those of the game being played.
+fn sound_bank(s: &Session) -> std::sync::Arc<pav_audio::Bank> {
+    let own = s.sim.state.play.as_ref().and_then(|p| pav_core::games::find(p.key())).map_or("", |g| g.sounds);
+    std::sync::Arc::new(pav_audio::Bank::load(own))
+}
+
 fn t_audio_capture(s: &mut Session, a: &Args) -> Result<Output> {
-    let n = get_u64(a, "ticks", 180)?.max(1);
-    let mv = vec_arg(a, "move")?.unwrap_or_default();
-    let dir = glam::Vec2::new(mv.first().copied().unwrap_or(0.0), mv.get(1).copied().unwrap_or(0.0));
-    let held = buttons_arg(a, "hold")?;
-    let press = buttons_arg(a, "press")?;
-    let aim = vec_arg(a, "aim")?.filter(|v| v.len() == 3).map(|v| glam::Vec3::new(v[0], v[1], v[2]));
-    s.keep_events();
-    let dt = s.sim.dt();
-    let mut events = Vec::new();
-    for i in 0..n {
-        let f = pav_core::InputFrame {
-            move_dir: dir.clamp_length_max(1.0),
-            aim,
-            held: held | if i == 0 { press } else { 0 },
-            pressed: if i == 0 { press } else { 0 },
-            ..Default::default()
-        };
-        s.sim.step(&f);
-        s.sync_camera();
-        for e in s.sim.drain_events() {
-            events.push((i as f32 * dt, e));
-        }
+    let bank = sound_bank(s);
+    let (sound, music) = (get_str(a, "sound"), get_str(a, "music"));
+    if sound == Some("list") || music == Some("list") {
+        let sounds: Vec<&String> = bank.sounds.keys().collect();
+        let music: Vec<&String> = bank.music.keys().collect();
+        return Ok(Output::Json(json!({ "sounds": sounds, "music": music, "problems": bank.problems })));
     }
-    let listener = pav_audio::Listener { pos: s.sim.state.focus, right: glam::Vec3::X };
-    let duration = n as f32 * dt + 1.5;
-    let samples = pav_audio::render_events(&events, duration, 44100.0, &listener);
+    if let Some(name) = sound
+        && bank.sound(name).is_none()
+    {
+        bail!("no sound '{name}': sound=list shows them (sound/sounds.toml)");
+    }
+    if let Some(name) = music
+        && !bank.music.contains_key(name)
+    {
+        let known: Vec<&str> = bank.music.keys().map(|k| k.as_str()).collect();
+        bail!("no music '{name}' (sound/music.toml has {})", known.join(", "));
+    }
+    let mut score = pav_audio::Score { music: music.map(String::from), ..Default::default() };
+    let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut seconds = get_f32(a, "seconds", if music.is_some() { 12.0 } else { 2.0 })?.clamp(0.1, 300.0);
+    let mut listener = pav_audio::Listener::default();
+    if let Some(name) = sound {
+        // Three times, as they come: no two alike.
+        score.sounds = (0..3).map(|k| (k as f32 * seconds / 3.0, name.to_string())).collect();
+    } else if music.is_none() {
+        let n = get_u64(a, "ticks", 180)?.max(1);
+        let mv = vec_arg(a, "move")?.unwrap_or_default();
+        let dir = glam::Vec2::new(mv.first().copied().unwrap_or(0.0), mv.get(1).copied().unwrap_or(0.0));
+        let held = buttons_arg(a, "hold")?;
+        let press = buttons_arg(a, "press")?;
+        let aim = vec_arg(a, "aim")?.filter(|v| v.len() == 3).map(|v| glam::Vec3::new(v[0], v[1], v[2]));
+        s.keep_events();
+        let dt = s.sim.dt();
+        for i in 0..n {
+            let f = pav_core::InputFrame {
+                move_dir: dir.clamp_length_max(1.0),
+                aim,
+                held: held | if i == 0 { press } else { 0 },
+                pressed: if i == 0 { press } else { 0 },
+                ..Default::default()
+            };
+            s.sim.step(&f);
+            s.sync_camera();
+            for e in s.sim.drain_events() {
+                let kind = serde_json::to_value(&e).ok().and_then(|v| v["type"].as_str().map(String::from)).unwrap_or_default();
+                *kinds.entry(kind).or_default() += 1;
+                score.events.push((i as f32 * dt, e));
+            }
+        }
+        let air = s.sim.frame().ambience;
+        score.space = pav_audio::Space { size: air.echo, wet: air.wet, ..Default::default() };
+        score.music = air.music.filter(|m| bank.music.contains_key(m));
+        score.intensity = air.intensity;
+        listener = pav_audio::Listener { pos: s.sim.state.focus, right: glam::Vec3::X };
+        seconds = n as f32 * dt + 1.5;
+    }
+    score.intensity = get_f32(a, "intensity", score.intensity)?;
+    let samples = pav_audio::render(bank, &score, seconds, 44_100.0, &listener);
     let path = PathBuf::from(get_str(a, "out").map(String::from).unwrap_or(format!("out/audio-{}.wav", s.sim.state.tick)));
-    pav_audio::write_wav(&path, &samples, 44100)?;
-    let peak = samples.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-    let kinds: std::collections::BTreeMap<String, usize> = events.iter().fold(Default::default(), |mut m, (_, e)| {
-        let k = serde_json::to_value(e)
-            .ok()
-            .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(String::from))
-            .unwrap_or_default();
-        *m.entry(k).or_default() += 1;
-        m
+    pav_audio::write_wav(&path, &samples, 44_100)?;
+    let h = pav_audio::listen::measure(&samples, 44_100.0);
+    let mut out = json!({
+        "path": path, "seconds": seconds,
+        "heard": {
+            "peak": round3(h.peak), "loudest_db": h.loudest_db.round(), "mean_db": h.mean_db.round(), "centre_hz": h.centre_hz.round(),
+            "below_150_hz": round3(h.low), "above_4_khz": round3(h.high), "until_silent_s": round3(h.length), "stereo": round3(h.width),
+        },
     });
-    Ok(Output::Json(json!({ "path": path, "seconds": duration, "events": kinds, "peak": (peak * 1000.0).round() / 1000.0 })))
+    if let Some(m) = &score.music {
+        out["music"] = json!({ "track": m, "intensity": round3(score.intensity) });
+    }
+    if !kinds.is_empty() {
+        out["events"] = json!(kinds);
+    }
+    if let Some(p) = get_str(a, "picture") {
+        let (w, h) = (900, 420);
+        let rgb = pav_audio::listen::picture(&samples, 44_100.0, w, h);
+        let rgba: Vec<u8> = rgb.chunks(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+        pav_render::capture::save_png(std::path::Path::new(p), w as u32, h as u32, &rgba)?;
+        out["picture"] = json!(p);
+    }
+    Ok(Output::Json(out))
 }
 
 fn t_course(s: &mut Session, _: &Args) -> Result<Output> {

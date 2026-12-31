@@ -208,6 +208,39 @@ pub enum SimEvent {
     Travel {
         place: u32,
     },
+    /// A sound by its name (sound/sounds.toml, or a game's own), at `pos` or everywhere alike.
+    Sound {
+        name: std::borrow::Cow<'static, str>,
+        pos: Option<Vec3>,
+        gain: f32,
+        pitch: f32,
+    },
+}
+
+impl SimEvent {
+    /// Plays the sound `name` at `pos`.
+    pub fn sound(name: &'static str, pos: Vec3) -> Self {
+        Self::Sound { name: name.into(), pos: Some(pos), gain: 1.0, pitch: 1.0 }
+    }
+}
+
+/// What is heard all the time: the music and the room around it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Ambience {
+    /// A track of sound/music.toml, or of the game's own.
+    pub music: Option<String>,
+    /// 0 calm .. 1 the thick of it: parts of the track come and go by it.
+    pub intensity: f32,
+    /// The room: how long it echoes (0 a closet .. 1 a cathedral) and how loud (0..1).
+    pub echo: f32,
+    pub wet: f32,
+}
+
+impl Default for Ambience {
+    fn default() -> Self {
+        Self { music: None, intensity: 0.0, echo: 0.4, wet: 0.5 }
+    }
 }
 
 /// The room the player is in, for the HUD (info card, control guide, camera defaults).
@@ -323,6 +356,7 @@ pub struct RenderFrame {
     pub config: std::sync::Arc<crate::sim::SimConfig>,
     pub events: Vec<SimEvent>,
     pub projectiles: Vec<ProjectileView>,
+    pub ambience: Ambience,
     pub hud: HudFrame,
     /// Shardfall state for the view and HUD (None outside the game).
     pub game: Option<std::sync::Arc<crate::arpg::GameFrame>>,

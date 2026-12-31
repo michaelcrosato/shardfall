@@ -1036,11 +1036,16 @@ impl Sim {
             plaza: self.plaza_hud(),
             drive: self.drive_hud(),
         };
+        let ambience = match &self.state.game {
+            Some(g) => g.ambience(self),
+            None => scenery.as_ref().and_then(|s| s.def.sound.clone()).unwrap_or_default(),
+        };
         RenderFrame {
             tick: self.state.tick,
             time: self.time(),
             dt: self.dt(),
             live_edit_ticket: self.live_edit_ticket,
+            ambience,
             objects: self
                 .state
                 .entities

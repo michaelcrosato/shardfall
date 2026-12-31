@@ -306,7 +306,7 @@ pub fn standby(result: &str) {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// Music volume, 0 to 1 (Shardfall has no music: kept for what may come).
+    /// Music volume, 0 to 1: multiplies the game's own.
     pub music: f32,
     /// Every other sound, 0 to 1: multiplies the game's own effects volume.
     pub effects: f32,

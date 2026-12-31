@@ -44,6 +44,12 @@ pub trait Game: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
     /// The scene key that starts the game: `load scene=<KEY>`, `--scene <KEY>`, `?scene=<KEY>`.
     const KEY: &'static str;
 
+    /// The game's own sounds and music: the text of a file with `[sound.NAME]` and
+    /// `[music.NAME]` tables (`include_str!`), in the formats of sound/sounds.toml and
+    /// sound/music.toml. Its names win over the engine's. Play one with
+    /// `events.push(SimEvent::sound("name", pos))`.
+    const SOUNDS: &'static str = "";
+
     /// Before characters move: read the player's input and decide what the characters the
     /// game drives do this tick. A returned input replaces that character's own (its `ai`
     /// brain, or the player's keys for the player).
@@ -97,12 +103,14 @@ pub struct Entry {
     /// Builds the scene and sets `sim.state.play`. The `&str` is the rest of the scene name
     /// after `<key>/` (a level number, say), if any.
     pub build: fn(&mut Sim, Option<&str>) -> Result<()>,
+    /// Its own sounds and music (`Game::SOUNDS`).
+    pub sounds: &'static str,
     load: fn(ciborium::Value) -> Result<GameBox, String>,
 }
 
 /// A [`GAMES`] line for the game type `G`.
 pub const fn entry<G: Game>(about: &'static str, build: fn(&mut Sim, Option<&str>) -> Result<()>) -> Entry {
-    Entry { key: G::KEY, about, build, load: load_as::<G> }
+    Entry { key: G::KEY, about, build, sounds: G::SOUNDS, load: load_as::<G> }
 }
 
 fn load_as<G: Game>(v: ciborium::Value) -> Result<GameBox, String> {

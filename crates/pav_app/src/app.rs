@@ -78,6 +78,7 @@ impl Tunable for AppSettings {
 pub struct AudioSettings {
     pub master: f32,
     pub sfx: f32,
+    pub music: f32,
     pub footsteps: bool,
 }
 
@@ -85,6 +86,7 @@ impl Tunable for AudioSettings {
     fn visit(&mut self, v: &mut dyn ParamVisitor) {
         v.float("master", &mut self.master, 0.0, 2.0, "Master volume");
         v.float("sfx", &mut self.sfx, 0.0, 2.0, "Sound effects volume");
+        v.float("music", &mut self.music, 0.0, 2.0, "Music volume");
         v.bool("footsteps", &mut self.footsteps, "Footstep sounds");
     }
 }
@@ -293,7 +295,7 @@ impl App {
             watcher: None,
             editor: Editor::default(),
             audio: None,
-            audio_settings: AudioSettings { master: 0.8, sfx: 1.0, footsteps: true },
+            audio_settings: AudioSettings { master: 0.8, sfx: 1.0, music: 0.7, footsteps: true },
             config_push_tick: 0,
             latency: Latency::default(),
             director: CameraDirector::default(),
@@ -486,7 +488,8 @@ impl App {
             let st = UiInput::new(&self.egui_ctx, &window, gfx.device.limits().max_texture_dimension_2d as usize);
             Ok((st, String::new()))
         })?;
-        self.audio = stage("audio", || match pav_audio::AudioOut::start() {
+        let bank = std::sync::Arc::new(pav_audio::Bank::load(""));
+        self.audio = stage("audio", || match pav_audio::AudioOut::start(bank) {
             Ok(a) => {
                 let d = format!("{} @ {} Hz", a.device, a.sample_rate);
                 Ok((Some(a), d))
@@ -695,7 +698,15 @@ impl App {
         // The pad starts from the item the mouse was on (hover moves the focus).
         let ppp = self.egui_ctx.zoom_factor() * self.gfx.as_ref().map_or(1.0, |g| g.window.scale_factor() as f32);
         let mouse = self.input.mouse_active.then(|| egui::pos2(self.input.cursor.x / ppp, self.input.cursor.y / ppp));
+        let was = self.padnav.focused();
         let events = self.padnav.frame(&self.egui_ctx, &input, mouse);
+        if was.is_some()
+            && self.padnav.focused().is_some()
+            && was != self.padnav.focused()
+            && (!input.taps.is_empty() || input.stick.length() > 0.5)
+        {
+            self.blip("ui.move");
+        }
         self.pad_events.extend(events);
         // Menus have the pad: nothing reaches the game.
         let pad = &mut self.input.pad;
@@ -708,6 +719,7 @@ impl App {
 
     /// Circle or Esc: back a page in the pause menu, or close what is open.
     fn back(&mut self) {
+        self.blip("ui.back");
         let ui = &mut self.game_ui;
         if self.menu_open && self.menu_page != crate::menu::Page::Main {
             self.menu_page = crate::menu::Page::Main;
@@ -725,6 +737,29 @@ impl App {
         } else {
             self.set_menu(false);
         }
+    }
+
+    /// A menu's own sound.
+    fn blip(&self, name: &str) {
+        if let Some(a) = &self.audio {
+            a.play(name, Default::default());
+        }
+    }
+
+    /// What is heard all the time: the place's music (its calm part while a menu is open), the
+    /// room around it, and how loud. The player's 52in1 volumes multiply the game's own.
+    fn hear(&self, a: &pav_audio::AudioOut, frame: &pav_core::RenderFrame, studio: bool) {
+        let set = &self.audio_settings;
+        let hub = self.hub_settings.as_ref().map_or((1.0, 1.0), |h| (h.effects.clamp(0.0, 1.0), h.music.clamp(0.0, 1.0)));
+        a.volumes(pav_audio::Volumes {
+            master: set.master,
+            sfx: set.sfx * self.prefs.effects * hub.0,
+            music: set.music * self.prefs.music * hub.1,
+        });
+        let air = &frame.ambience;
+        a.space(pav_audio::Space { size: air.echo, wet: air.wet, ..Default::default() });
+        let track = air.music.as_deref().filter(|_| !studio && set.master > 0.0);
+        a.music(track, if self.menu_open { 0.0 } else { air.intensity });
     }
 
     fn toast(&mut self, msg: impl Into<String>) {
@@ -1057,8 +1092,7 @@ impl App {
         self.round_at = Some(now);
         host.pump();
         let (_, curr, _, _) = host.frames();
-        self.round_input =
-            round_frame(&mut self.round, host, &mut self.audio_settings, self.audio.as_ref(), &mut self.scene_name, &curr, dt);
+        self.round_input = round_frame(&mut self.round, host, &mut self.audio_settings, &mut self.scene_name, &curr, dt);
         self.round_input
     }
 
@@ -1531,10 +1565,9 @@ impl App {
                 if matches!(e, pav_core::SimEvent::Step { .. }) && !self.audio_settings.footsteps {
                     continue;
                 }
-                // The player's 52in1 effects volume multiplies the game's own.
-                let effects = self.prefs.effects * self.hub_settings.as_ref().map_or(1.0, |h| h.effects.clamp(0.0, 1.0));
-                a.play_event(e, &l, self.audio_settings.sfx * effects);
+                a.play_event(e, &l);
             }
+            self.hear(a, &curr, studio_active);
         }
         // The controller's extras: rumble, the light bar, R2's feel.
         {
@@ -1737,7 +1770,6 @@ impl App {
         let config_before = self.sim_config.clone();
         let app_before = self.app_settings.clone();
         let panel = &mut self.panel;
-        let master_before = self.audio_settings.master;
         let view_proj = self.rig.view_proj(w as f32 / h.max(1) as f32);
         let mut root = Root {
             sim: &mut self.sim_config,
@@ -2015,10 +2047,11 @@ impl App {
         if self.app_settings.vsync != app_before.vsync {
             gfx.set_vsync(self.app_settings.vsync);
         }
-        if self.audio_settings.master != master_before {
-            if let Some(a) = &self.audio {
-                a.set_master(self.audio_settings.master);
-            }
+        let clicked = |e: &egui::output::OutputEvent| matches!(e, egui::output::OutputEvent::Clicked(_));
+        if out.platform_output.events.iter().any(clicked)
+            && let Some(a) = &self.audio
+        {
+            a.play("ui.take", Default::default());
         }
         state.platform_output(&gfx.window, out.platform_output);
         let ppp = out.pixels_per_point;
@@ -2864,7 +2897,6 @@ fn round_frame(
     slot: &mut Option<crate::round::Round>,
     host: &SimHost,
     audio_settings: &mut AudioSettings,
-    audio: Option<&pav_audio::AudioOut>,
     scene_name: &mut String,
     curr: &pav_core::RenderFrame,
     dt: f32,
@@ -2913,11 +2945,8 @@ fn round_frame(
             round.finish_due = false;
         }
     }
-    if out.silent && audio_settings.master > 0.0 {
+    if out.silent {
         audio_settings.master = 0.0;
-        if let Some(a) = audio {
-            a.set_master(0.0);
-        }
     }
     out.input
 }

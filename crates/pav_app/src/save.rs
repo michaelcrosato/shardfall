@@ -275,8 +275,9 @@ pub struct Prefs {
     pub pad_style: pav_ui::glyph::PadStyle,
     /// The controller rumbles (52in1 scales it by the player's own vibration setting too).
     pub vibration: bool,
-    /// The game's own sound effects volume, 0 to 1 (52in1's effects volume multiplies it).
+    /// The game's own volumes, 0 to 1 (52in1's multiply them): effects and music.
     pub effects: f32,
+    pub music: f32,
     /// How big menus and the HUD are, on top of the screen's own scale: 0.85, 1 or 1.2.
     pub ui_size: f32,
     /// A DualSense in 52in1: the game's own Motion aim (turning the controller turns the aim).
@@ -300,6 +301,7 @@ impl Default for Prefs {
             pad_style: Default::default(),
             vibration: true,
             effects: 1.0,
+            music: 1.0,
             ui_size: 1.0,
             motion_aim: None,
             motion_sensitivity: Default::default(),

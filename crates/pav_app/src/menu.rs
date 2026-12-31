@@ -202,11 +202,13 @@ fn settings_page(
     choice(ui, w, &t!("settings.vibration"), &mut prefs.vibration, &on_off());
     dualsense_rows(ui, w, prefs, hub);
     voice_row(ui, w, prefs, hub);
-    ui.label(RichText::new(t!("settings.effects")).size(18.0));
-    let mut percent = (prefs.effects * 100.0).round();
-    ui.spacing_mut().slider_width = w - 80.0;
-    if ui.add(egui::Slider::new(&mut percent, 0.0..=100.0).step_by(10.0).suffix("%")).changed() {
-        prefs.effects = percent / 100.0;
+    for (label, volume) in [(t!("settings.effects"), &mut prefs.effects), (t!("settings.music"), &mut prefs.music)] {
+        ui.label(RichText::new(label).size(18.0));
+        let mut percent = (*volume * 100.0).round();
+        ui.spacing_mut().slider_width = w - 80.0;
+        if ui.add(egui::Slider::new(&mut percent, 0.0..=100.0).step_by(10.0).suffix("%")).changed() {
+            *volume = percent / 100.0;
+        }
     }
     ui.add_space(6.0);
     choice(

@@ -54,6 +54,9 @@ pub struct ThemeDef {
     /// Hazy air (volumetric light: torch halos, sunbeams) and how strongly lamps glow in it.
     pub haze: f32,
     pub halos: f32,
+    /// The music (a track of sound/music.toml), and how long the halls echo (0..1).
+    pub music: String,
+    pub echo: f32,
     /// Grass, weeds or seaweed in patches on the floor ("" = none): it sways and parts around
     /// whoever walks through (drawing only).
     pub grass: String,
@@ -231,6 +234,9 @@ pub struct Mood {
     pub haze: f32,
     #[serde(default)]
     pub halos: f32,
+    /// What is heard: a track, and how long the halls echo.
+    pub music: String,
+    pub echo: f32,
     /// The theme's colours for the roles its materials name (`$floor`, `$wall` …): the view
     /// tints the level's blocks with them.
     #[serde(default)]
@@ -283,6 +289,8 @@ impl LevelPlan {
             haze: t.haze,
             // In the dark, the torches' glow is most of what you see.
             halos: t.halos * (1.0 + dark * 0.8),
+            music: t.music.clone(),
+            echo: t.echo,
             palette: t.palette(),
         }
     }

@@ -22,6 +22,12 @@ distance = 9.5
 fov = 52.0
 height_offset = 2.4
 
+# What is heard: a calm evening, a little echo off the walls.
+[sound]
+music = "plaza"
+echo = 0.35
+wet = 0.45
+
 # Evening: a low warm sun from the south-west, a cool sky, haze for the light to slant through.
 [view]
 sky = "#5b4a6b"

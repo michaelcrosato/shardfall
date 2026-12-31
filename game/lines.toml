@@ -155,6 +155,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "settings.prompts.xbox" = "Xbox"
 "settings.vibration" = "Vibration"
 "settings.effects" = "Sound effects"
+"settings.music" = "Music"
 "settings.ui_size" = "Menu and HUD size"
 "settings.ui_size.small" = "Small"
 "settings.ui_size.medium" = "Medium"
