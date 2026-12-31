@@ -103,8 +103,15 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "bench",
-        help: "Measure simulation ticks per second.",
-        args: &[arg("ticks", "integer", "ticks to run (default 600)")],
+        help: "Measure ticks per second, or with frames= a drawn frame too; profile=true says where the time goes.",
+        args: &[
+            arg("ticks", "integer", "ticks to run (default 600)"),
+            arg("frames", "integer", "draw this many frames too, a tick before each"),
+            arg("profile", "boolean", "each phase's ms and calls per tick"),
+            arg("bot", "boolean", "the running game's bot plays"),
+            arg("width", "integer", "frame width (default 1280)"),
+            arg("height", "integer", "frame height (default 720)"),
+        ],
         run: t_bench,
     },
     Tool { name: "gpu", help: "Describe the GPU adapter used for captures.", args: &[], run: t_gpu },
@@ -1303,17 +1310,56 @@ fn t_capture(s: &mut Session, a: &Args) -> Result<Output> {
 }
 
 fn t_bench(s: &mut Session, a: &Args) -> Result<Output> {
-    let n = get_u64(a, "ticks", 600)?.max(1);
+    let frames = get_u64(a, "frames", 0)?;
+    let n = if frames > 0 { frames } else { get_u64(a, "ticks", 600)?.max(1) };
+    let profile = get_bool(a, "profile", false)?;
+    let mut bot = get_bool(a, "bot", false)?.then(crate::game_tools::BotPlayer::default);
+    let (w, h) = (get_u64(a, "width", 1280)?.clamp(16, 7680) as u32, get_u64(a, "height", 720)?.clamp(16, 4320) as u32);
+    if frames > 0 {
+        // The first frames compile pipelines and fill caches: not counted.
+        s.draw_frames(5, w, h, bot.as_mut())?;
+    }
+    if profile || frames > 0 {
+        pav_core::prof::start();
+    }
     let t = Instant::now();
-    s.step(n);
+    let mut drawn = None;
+    if frames > 0 {
+        drawn = Some(s.draw_frames(frames, w, h, bot.as_mut())?);
+    } else if let Some(bot) = &mut bot {
+        for _ in 0..n {
+            bot.step(s);
+        }
+        s.keep_events();
+        s.sync_camera();
+    } else {
+        s.step(n);
+    }
     let secs = t.elapsed().as_secs_f64();
-    Ok(Output::Json(json!({
+    let mut out = json!({
         "ticks": n,
         "seconds": (secs * 1000.0).round() / 1000.0,
         "ticks_per_second": (n as f64 / secs).round(),
         "realtime_factor": ((n as f64 / s.sim.config.tick_rate.hz() as f64) / secs * 10.0).round() / 10.0,
         "entities": s.sim.state.entities.len(),
-    })))
+    });
+    if profile || frames > 0 {
+        // ("a.b" is part of phase a, or of drawing: `draw.*`.)
+        let rows = pav_core::prof::stop();
+        let per = |x: f64| (x / n as f64 * 1000.0).round() / 1000.0;
+        let ms = |want: &str| rows.iter().filter(|r| r.0.starts_with(want)).map(|r| r.1).sum::<f64>();
+        out["ms_per_tick"] = json!(per(secs * 1000.0 - ms("draw.")));
+        if let Some(d) = drawn {
+            out["frame"] = json!({
+                "ms": per(ms("draw.")), "cpu_ms": per(ms("draw.") - ms("draw.gpu")), "size": [w, h],
+                "meshes": d.mesh_instances, "sdf": d.sdf_instances, "draw_calls": d.draw_calls, "triangles": d.triangles,
+                "lights": d.lights,
+            });
+        }
+        let rows = rows.iter().map(|(name, ms, calls)| (name.to_string(), json!([per(*ms), per(*calls as f64)])));
+        out["phases"] = rows.collect::<serde_json::Map<_, _>>().into();
+    }
+    Ok(Output::Json(out))
 }
 
 fn t_gpu(s: &mut Session, _: &Args) -> Result<Output> {

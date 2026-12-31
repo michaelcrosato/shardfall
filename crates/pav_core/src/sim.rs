@@ -18,6 +18,7 @@ use crate::history::{History, Replay};
 use crate::input::InputFrame;
 use crate::params::{ChoiceParam, ParamVisitor, Tunable, nested};
 use crate::physics::{EventCollector, PhysicsState, entity_tag};
+use crate::prof;
 use crate::projectile::{Projectiles, Target};
 use crate::puppet::PuppetDef;
 use crate::rng::Rng;
@@ -530,6 +531,7 @@ impl Sim {
             crate::prop_preview::StudioMode::World => {}
         }
         if self.history.enabled && self.config.history_seconds > 0.0 {
+            let _p = prof::scope("history");
             self.history.window = (self.config.history_seconds * self.config.tick_rate.hz() as f32) as u64;
             self.history.record(&self.state, input);
         }
@@ -549,18 +551,25 @@ impl Sim {
         // Behaviours set this tick's velocities of moving objects; characters then move
         // (rapier's controller carries them with kinematic platforms) and the physics step
         // advances everything together.
-        self.run_behaviors(dt);
+        {
+            let _p = prof::scope("behaviors");
+            self.run_behaviors(dt);
+        }
 
         // Getting in and out of vehicles.
         self.vehicle_interact(input);
 
         // The game decides what the hero and its monsters do this tick.
         let mut events = Vec::new();
+        let p = prof::scope("game_pre");
         let mut game_inputs = self.game_pre(input, dt, &mut events);
         game_inputs.extend(self.play_pre(input, dt, &mut events));
+        drop(p);
 
         // Characters.
-        let ids: Vec<EntityId> = self.state.entities.iter().filter(|e| e.character.is_some()).map(|e| e.id).collect();
+        let p = prof::scope("characters");
+        let ids: Vec<EntityId> =
+            self.state.entities.iter().filter(|e| e.character.as_ref().is_some_and(|c| !c.dormant)).map(|e| e.id).collect();
         let mut actions = Vec::new();
         let idle = InputFrame::default();
         let player_feet = self.player().and_then(|p| Some(p.pos - Vec3::Y * p.character.as_ref()?.height() * 0.5));
@@ -611,6 +620,7 @@ impl Sim {
                 &mut actions,
             );
         }
+        drop(p);
         for (id, home) in fallen {
             self.set_position(id, home);
         }
@@ -644,8 +654,10 @@ impl Sim {
         self.drive_vehicles(input, dt);
         self.zone_props(dt);
         let collector = EventCollector::default();
+        let p = prof::scope("physics");
         self.state.physics.step(&mut self.pipeline, &collector);
         self.sync_from_physics();
+        drop(p);
         self.seat_riders();
         let contacts = collector.contacts.into_inner().unwrap_or_default();
         if !contacts.is_empty() {
@@ -728,17 +740,22 @@ impl Sim {
             }
         }
 
+        let p = prof::scope("game_post");
         self.game_post(dt, raw_dt, &mut events);
         self.play_post(dt, &mut events);
         self.game_travel(&mut events);
+        drop(p);
 
         if let Some(p) = self.player() {
             self.state.focus = p.pos;
         }
+        let p = prof::scope("zones");
         self.update_zones(&mut events);
         self.measure_feel(input);
         self.update_room_tracking(&mut events);
+        drop(p);
         if self.state.tick.is_multiple_of(15) {
+            let _p = prof::scope("streaming");
             self.update_streaming(2);
         }
         self.state.tick += 1;

@@ -207,7 +207,8 @@ impl ArpgView {
                     band(&mut rim, e.pos + Vec3::Y * 0.035, e.radius * 0.88, e.radius, 0.0, std::f32::consts::TAU, 1.0);
                     decal(scene, rim, c, 1.1 * fade);
                     if particles {
-                        let key = 0x6000_0000_0000 + ((e.pos.x * 31.0) as i64 as u64) * 977 + (e.pos.z * 17.0) as i64 as u64;
+                        let at = [(e.pos.x * 31.0) as i32 as u32, (e.pos.z * 17.0) as i32 as u32];
+                        let key = 0x6000_0000_0000_0000 | (at[0] as u64 & 0x0fff_ffff) << 32 | at[1] as u64;
                         let carry = self.carry.entry(key).or_insert(0.0);
                         *carry += dt * if cold { 26.0 } else { 14.0 } * fade * (e.radius / 1.5).max(1.0);
                         let n = carry.floor();

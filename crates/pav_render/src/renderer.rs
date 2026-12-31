@@ -105,6 +105,8 @@ struct GpuMesh {
     vbuf: wgpu::Buffer,
     ibuf: wgpu::Buffer,
     index_count: u32,
+    /// The sphere round its vertices.
+    sphere: (Vec3, f32),
     /// Frame counter when last used (custom meshes are evicted when unused).
     last_used: u64,
 }
@@ -174,6 +176,11 @@ pub struct RenderStats {
     pub lights: usize,
     /// Procedural material rows in the scene's table (besides row 0, none).
     pub materials: usize,
+    /// Mesh and SDF instances in the scene that this frame didn't need (out of the picture).
+    pub culled: usize,
+    /// Depth passes drawn for shadows (the sun's, and the faces of shadow-casting lights where
+    /// something moved; the other faces keep last frame's).
+    pub shadow_passes: usize,
 }
 
 pub struct Renderer {
@@ -222,6 +229,51 @@ pub struct Renderer {
     pub max_shadow_lights: usize,
     /// The procedural material table (group 1, binding 2 of the mesh and SDF pipelines).
     materials: MaterialBuffer,
+    /// Draw everything, what is out of the picture too (to compare: the picture is the same).
+    pub draw_all: bool,
+    /// What each point-shadow face was last drawn from (`face_print`).
+    face_prints: Vec<u64>,
+}
+
+/// One mesh or SDF instance and the passes that draw it: bit 0 the scene, bit 1 the sun's
+/// shadow map, then six bits per shadow-casting light, one per face.
+#[derive(Clone, Copy)]
+struct Pick {
+    index: u32,
+    /// Its mesh, in this frame's list (0 for SDFs).
+    slot: u32,
+    passes: u32,
+}
+
+const IN_SCENE: u32 = 1;
+const IN_SUN: u32 = 2;
+/// The scene, the sun and every face of every shadow-casting light.
+const PASSES: usize = 2 + crate::shadows::MAX_SHADOW_LIGHTS * 6;
+
+/// Mixes words into a running fingerprint (FNV-1a over 32-bit words).
+fn mix(mut h: u64, words: &[u32]) -> u64 {
+    for w in words {
+        h = (h ^ *w as u64).wrapping_mul(0x0100_0000_01b3);
+        h ^= h >> 29;
+    }
+    h
+}
+
+/// A light's faces this frame: where it is, how far it reaches and each face's frustum.
+struct Caster {
+    pos: Vec3,
+    radius: f32,
+    faces: [crate::cull::Frustum; 6],
+}
+
+impl Caster {
+    /// The faces a sphere can shade, as `Pick::passes` bits for the light in `slot`.
+    fn bits(&self, slot: usize, center: Vec3, radius: f32) -> u32 {
+        if center.distance_squared(self.pos) > (self.radius + radius) * (self.radius + radius) {
+            return 0;
+        }
+        self.faces.iter().enumerate().filter(|(_, f)| f.sees(center, radius)).fold(0, |b, (f, _)| b | 4 << (slot * 6 + f))
+    }
 }
 
 /// The scene shader: the material library in front of scene.wgsl (it reads the globals that
@@ -840,6 +892,8 @@ impl Renderer {
             stats: RenderStats::default(),
             render_scale: 1.0,
             max_shadow_lights: crate::shadows::MAX_SHADOW_LIGHTS,
+            draw_all: false,
+            face_prints: vec![0; crate::shadows::MAX_SHADOW_LIGHTS * 6],
             materials,
         }
     }
@@ -892,7 +946,8 @@ impl Renderer {
             contents: bytemuck::cast_slice(&data.indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        self.meshes.insert(key, GpuMesh { vbuf, ibuf, index_count: data.indices.len() as u32, last_used: self.frame });
+        let sphere = key.bounding_sphere().unwrap_or_else(|| data.bounding_sphere());
+        self.meshes.insert(key, GpuMesh { vbuf, ibuf, index_count: data.indices.len() as u32, sphere, last_used: self.frame });
     }
 
     pub fn has_mesh(&self, key: MeshKey) -> bool {
@@ -1050,8 +1105,12 @@ impl Renderer {
         let view_proj = cam.proj * cam.view;
         let (light_vp, texel) = Self::light_matrix(scene);
         let sun_dir = scene.sun.direction.normalize_or(Vec3::NEG_Y);
-        // The lights nearest the point of interest, if there are too many.
-        let mut light_order: Vec<usize> = (0..scene.point_lights.len()).collect();
+        let sight = crate::cull::Sight::new(cam, scene.sun.shadows.then_some(sun_dir), scene.cutaway.focus).or_all(self.draw_all);
+        // The lights that reach into the picture; the nearest to the point of interest, if there
+        // are too many.
+        let mut light_order: Vec<usize> = (0..scene.point_lights.len())
+            .filter(|&i| sight.sees(scene.point_lights[i].position, scene.point_lights[i].radius))
+            .collect();
         if light_order.len() > MAX_POINT_LIGHTS {
             let focus = scene.cutaway.focus;
             let score = |i: usize| {
@@ -1106,11 +1165,22 @@ impl Renderer {
             d(a).total_cmp(&d(b))
         });
         casters.truncate(crate::shadows::MAX_SHADOW_LIGHTS.min(self.max_shadow_lights));
+        // Each light keeps the slot it had, so that a face where nothing moved keeps its picture
+        // when another light comes or goes.
+        let casters =
+            self.point_shadows.assign(&casters.iter().map(|&i| scene.point_lights[i].position).collect::<Vec<_>>(), &casters);
         let shadow_slots = casters.len();
         let mut mats: Vec<[[f32; 4]; 4]> = Vec::with_capacity(shadow_slots * 6);
+        let mut face_casters: Vec<Caster> = Vec::with_capacity(shadow_slots);
         for (slot, &i) in casters.iter().enumerate() {
             let l = &scene.point_lights[i];
-            for (f, (dir, m)) in crate::shadows::face_matrices(l.position, l.radius).into_iter().enumerate() {
+            let faces = crate::shadows::face_matrices(l.position, l.radius);
+            face_casters.push(Caster {
+                pos: l.position,
+                radius: l.radius,
+                faces: faces.map(|(_, m)| crate::cull::Frustum::new(m)),
+            });
+            for (f, (dir, m)) in faces.into_iter().enumerate() {
                 mats.push(mat(m));
                 let mut g = globals;
                 g.view_proj = mat(m);
@@ -1151,26 +1221,158 @@ impl Renderer {
             );
         }
 
-        // Instances, grouped by mesh.
-        let mut order: Vec<usize> =
-            (0..scene.meshes.len()).filter(|&i| self.meshes.contains_key(&scene.meshes[i].mesh)).collect();
-        order.sort_by_key(|&i| scene.meshes[i].mesh);
-        let mut gpu_meshes = Vec::with_capacity(order.len());
-        let mut batches: Vec<(MeshKey, u32, u32, u32, u32)> = Vec::new(); // key, start, end, shadow_start, shadow_end
-        // Shadow casters are the same instances; NO_SHADOW ones are skipped by a second ordering.
-        for &i in &order {
-            let m = &scene.meshes[i];
-            let idx = gpu_meshes.len() as u32;
-            gpu_meshes.push(GpuMeshInstance {
-                model: mat(m.transform),
-                color: m.color.extend(m.emissive).to_array(),
-                params: [m.style as u32, m.flags, m.group, self.materials.param(m.material)],
-                ext: m.ext.extend(0.0).to_array(),
-            });
-            match batches.last_mut() {
-                Some(b) if b.0 == m.mesh => b.2 = idx + 1,
-                _ => batches.push((m.mesh, idx, idx + 1, 0, 0)),
+        // What each pass draws: every instance's sphere against the camera, the sun's map and the
+        // faces of the shadow-casting lights.
+        let sun_map = crate::cull::Frustum::new(light_vp);
+        let passes_of = |center: Vec3, radius: f32, casts: bool| -> u32 {
+            if self.draw_all {
+                return if casts { u32::MAX } else { IN_SCENE };
             }
+            let mut bits = if sight.camera.sees(center, radius) { IN_SCENE } else { 0 };
+            if casts {
+                if sun_map.sees(center, radius) && sight.shades(center, radius) {
+                    bits |= IN_SUN;
+                }
+                for (slot, c) in face_casters.iter().enumerate() {
+                    bits |= c.bits(slot, center, radius);
+                }
+            }
+            bits
+        };
+        let no_shadow = crate::scene::flags::NO_SHADOW;
+        // This frame's meshes, in the order they are met: static geometry comes grouped by mesh,
+        // so looking the last one up again is rare.
+        let mut slots: Vec<MeshKey> = Vec::new();
+        let mut slot_of: HashMap<MeshKey, (u32, (Vec3, f32))> = HashMap::new();
+        let mut last: Option<(MeshKey, u32, (Vec3, f32))> = None;
+        let mut picks: Vec<Pick> = Vec::with_capacity(scene.meshes.len());
+        for (index, m) in scene.meshes.iter().enumerate() {
+            let (slot, sphere) = match last {
+                Some((key, slot, sphere)) if key == m.mesh => (slot, sphere),
+                _ => {
+                    let found = match slot_of.get(&m.mesh) {
+                        Some(x) => *x,
+                        None => {
+                            let Some(mesh) = self.meshes.get(&m.mesh).filter(|x| x.index_count > 0) else { continue };
+                            let x = (slots.len() as u32, mesh.sphere);
+                            slots.push(m.mesh);
+                            slot_of.insert(m.mesh, x);
+                            x
+                        }
+                    };
+                    last = Some((m.mesh, found.0, found.1));
+                    found
+                }
+            };
+            let (center, radius) = crate::cull::mesh_sphere(m, sphere);
+            let passes = passes_of(center, radius, m.flags & no_shadow == 0);
+            if passes != 0 {
+                picks.push(Pick { index: index as u32, slot, passes });
+            }
+        }
+        // Grouped by mesh (a stable counting sort).
+        let mut starts = vec![0u32; slots.len() + 1];
+        for p in &picks {
+            starts[p.slot as usize + 1] += 1;
+        }
+        for i in 0..slots.len() {
+            starts[i + 1] += starts[i];
+        }
+        let mut sorted = vec![Pick { index: 0, slot: 0, passes: 0 }; picks.len()];
+        for p in &picks {
+            sorted[starts[p.slot as usize] as usize] = *p;
+            starts[p.slot as usize] += 1;
+        }
+        let picks = sorted;
+        let sdf_picks: Vec<Pick> = scene
+            .sdfs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, s)| {
+                let (center, radius) = crate::cull::sdf_sphere(s);
+                let passes = passes_of(center, radius, s.flags & no_shadow == 0);
+                (passes != 0).then_some(Pick { index: index as u32, slot: 0, passes })
+            })
+            .collect();
+        let casts_dynamic = scene.dynamic.iter().any(|d| d.flags & no_shadow == 0 && !d.data.indices.is_empty());
+        let main_meshes = picks.iter().filter(|p| p.passes & IN_SCENE != 0).count();
+        let main_sdfs = sdf_picks.iter().filter(|p| p.passes & IN_SCENE != 0).count();
+
+        // The passes to draw: the scene, the sun, and each light's face where something changed
+        // since it was last drawn (a face keeps its depth from frame to frame).
+        let mut draws = vec![false; PASSES];
+        draws[0] = true;
+        draws[1] = scene.sun.shadows;
+        let mut prints = [0u64; PASSES - 2];
+        if shadow_slots > 0 {
+            for (slot, &i) in casters.iter().enumerate() {
+                let l = &scene.point_lights[i];
+                let at = [l.position.x.to_bits(), l.position.y.to_bits(), l.position.z.to_bits(), l.radius.to_bits()];
+                prints[slot * 6..slot * 6 + 6].fill(mix(0xcbf2_9ce4_8422_2325, &at));
+            }
+            // Leaves and grass move with the clock: their shadows follow eight times a second.
+            let clock = (scene.time * 8.0) as u32;
+            let swaying = crate::scene::flags::SWAY | crate::scene::flags::GRASS;
+            let mut add = |passes: u32, print: u64| {
+                let mut faces = passes >> 2;
+                while faces != 0 {
+                    let f = faces.trailing_zeros() as usize;
+                    faces &= faces - 1;
+                    if let Some(p) = prints.get_mut(f) {
+                        *p = mix(*p, &[print as u32, (print >> 32) as u32]);
+                    }
+                }
+            };
+            for p in picks.iter().filter(|p| p.passes >> 2 != 0) {
+                let m = &scene.meshes[p.index as usize];
+                let t: &[f32; 16] = m.transform.as_ref();
+                let moves = if m.flags & swaying != 0 { clock } else { 0 };
+                add(p.passes, mix(mix(p.slot as u64 + 1, bytemuck::cast_slice(t)), &[m.flags, moves]));
+            }
+            for p in sdf_picks.iter().filter(|p| p.passes >> 2 != 0) {
+                let s = &scene.sdfs[p.index as usize];
+                let at = [s.a.x, s.a.y, s.a.z, s.ra, s.b.x, s.b.y, s.b.z, s.rb];
+                let moves = if s.flags & swaying != 0 { clock } else { 0 };
+                add(p.passes, mix(mix(0, bytemuck::cast_slice(&at)), &[s.flags, moves]));
+            }
+            for f in 0..shadow_slots * 6 {
+                draws[2 + f] = casts_dynamic || self.face_prints[f] != prints[f];
+                self.face_prints[f] = if casts_dynamic { 0 } else { prints[f] };
+            }
+        }
+
+        // The instance buffers: each pass's own run, by mesh.
+        let mut gpu_meshes: Vec<GpuMeshInstance> = Vec::with_capacity(picks.len() * 2 + scene.dynamic.len());
+        let mut batches: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); PASSES]; // per pass: mesh slot, start, end
+        let mut gpu_sdfs: Vec<GpuSdfInstance> = Vec::with_capacity(sdf_picks.len() * 2);
+        let mut sdf_runs = vec![(0u32, 0u32); PASSES];
+        for pass in (0..PASSES).filter(|p| draws[*p]) {
+            let bit = 1u32 << pass;
+            for p in picks.iter().filter(|p| p.passes & bit != 0) {
+                let m = &scene.meshes[p.index as usize];
+                let at = gpu_meshes.len() as u32;
+                gpu_meshes.push(GpuMeshInstance {
+                    model: mat(m.transform),
+                    color: m.color.extend(m.emissive).to_array(),
+                    params: [m.style as u32, m.flags, m.group, self.materials.param(m.material)],
+                    ext: m.ext.extend(0.0).to_array(),
+                });
+                match batches[pass].last_mut() {
+                    Some(b) if b.0 == p.slot => b.2 = at + 1,
+                    _ => batches[pass].push((p.slot, at, at + 1)),
+                }
+            }
+            let start = gpu_sdfs.len() as u32;
+            for p in sdf_picks.iter().filter(|p| p.passes & bit != 0) {
+                let s = &scene.sdfs[p.index as usize];
+                gpu_sdfs.push(GpuSdfInstance {
+                    a: [s.a.x, s.a.y, s.a.z, s.ra],
+                    b: [s.b.x, s.b.y, s.b.z, s.rb],
+                    color: s.color.extend(s.emissive).to_array(),
+                    params: [s.style as u32, s.flags, s.group, self.materials.param(s.material)],
+                });
+            }
+            sdf_runs[pass] = (start, gpu_sdfs.len() as u32);
         }
         // Dynamic meshes: one instance each (identity transform), after the regular ones.
         let mut dyn_draws: Vec<(u32, u32, i32, u32, bool)> = Vec::new(); // first index, count, base vertex, instance, shadow
@@ -1193,7 +1395,7 @@ impl Renderer {
                     d.data.indices.len() as u32,
                     verts.len() as i32,
                     inst,
-                    d.flags & crate::scene::flags::NO_SHADOW == 0,
+                    d.flags & no_shadow == 0,
                 ));
                 verts.extend_from_slice(&d.data.vertices);
                 idx.extend_from_slice(&d.data.indices);
@@ -1203,47 +1405,24 @@ impl Renderer {
                 self.dyn_indices.write(&self.device, &self.queue, bytemuck::cast_slice(&idx));
             }
         }
-        let main_batches = batches.len() + dyn_draws.len();
-        let main_triangles =
-            batches.iter().map(|b| (b.2 - b.1) as usize * self.meshes[&b.0].index_count as usize / 3).sum::<usize>()
-                + dyn_draws.iter().map(|d| d.1 as usize / 3).sum::<usize>();
-        // Shadow-casting copies appended after the main list.
-        for b in batches.iter_mut() {
-            let start = gpu_meshes.len() as u32;
-            for k in b.1..b.2 {
-                let src = gpu_meshes[k as usize];
-                if src.params[1] & crate::scene::flags::NO_SHADOW == 0 {
-                    gpu_meshes.push(src);
-                }
-            }
-            b.3 = start;
-            b.4 = gpu_meshes.len() as u32;
-        }
-        self.mesh_instances.write(&self.device, &self.queue, bytemuck::cast_slice(&gpu_meshes));
-
-        let mut gpu_sdfs: Vec<GpuSdfInstance> = scene
-            .sdfs
+        let main_batches = batches[0].len() + dyn_draws.len();
+        let main_triangles = batches[0]
             .iter()
-            .map(|s| GpuSdfInstance {
-                a: [s.a.x, s.a.y, s.a.z, s.ra],
-                b: [s.b.x, s.b.y, s.b.z, s.rb],
-                color: s.color.extend(s.emissive).to_array(),
-                params: [s.style as u32, s.flags, s.group, self.materials.param(s.material)],
-            })
-            .collect();
-        let sdf_count = gpu_sdfs.len() as u32;
-        gpu_sdfs.extend(scene.sdfs.iter().filter(|s| s.flags & crate::scene::flags::NO_SHADOW == 0).map(|s| GpuSdfInstance {
-            a: [s.a.x, s.a.y, s.a.z, s.ra],
-            b: [s.b.x, s.b.y, s.b.z, s.rb],
-            color: [0.0; 4],
-            params: [0; 4],
-        }));
-        let sdf_shadow_end = gpu_sdfs.len() as u32;
+            .map(|b| (b.2 - b.1) as usize * self.meshes[&slots[b.0 as usize]].index_count as usize / 3)
+            .sum::<usize>()
+            + dyn_draws.iter().map(|d| d.1 as usize / 3).sum::<usize>();
+        self.mesh_instances.write(&self.device, &self.queue, bytemuck::cast_slice(&gpu_meshes));
         self.sdf_instances.write(&self.device, &self.queue, bytemuck::cast_slice(&gpu_sdfs));
 
         let mut quads = Vec::new();
         let mut gpu_glyphs: Vec<GpuGlyph> = Vec::new();
         for t in &scene.texts {
+            // (A letter is at most about its size wide; a block is anchored at its middle or left.)
+            let long = t.text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f32;
+            let lines = t.text.lines().count() as f32;
+            if !sight.sees(t.origin, t.size * (long + lines * 1.5)) {
+                continue;
+            }
             quads.clear();
             crate::text::layout(&self.atlas, t, &mut quads);
             let n = t.right.cross(t.up).normalize_or(Vec3::Y);
@@ -1269,17 +1448,15 @@ impl Renderer {
         // 0. Particles: birth and integration (compute).
         self.particles.prepare(encoder, &self.queue, cam, scene.time, &scene.particles);
 
-        // 1. Shadow passes: the sun, then six faces per shadow-casting point light.
-        let mut shadow_targets: Vec<(&wgpu::TextureView, &wgpu::BindGroup)> = Vec::new();
-        if scene.sun.shadows {
-            shadow_targets.push((&self.shadow_view, &self.shadow_bg));
+        // 1. Shadow passes: the sun, then the faces of shadow-casting point lights that changed.
+        let mut shadow_targets: Vec<(usize, &wgpu::TextureView, &wgpu::BindGroup)> = Vec::new();
+        if draws[1] {
+            shadow_targets.push((1, &self.shadow_view, &self.shadow_bg));
         }
-        for slot in 0..shadow_slots {
-            for f in 0..6 {
-                let i = slot * 6 + f;
-                shadow_targets.push((&self.point_shadows.layers[i], &self.point_shadows.faces[i].1));
-            }
+        for f in (0..shadow_slots * 6).filter(|f| draws[2 + f]) {
+            shadow_targets.push((2 + f, &self.point_shadows.layers[f], &self.point_shadows.faces[f].1));
         }
+        let shadow_passes = shadow_targets.len();
         if !scene.sun.shadows {
             // Keep the sun map cleared so nothing stale shadows the scene.
             encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1295,7 +1472,7 @@ impl Renderer {
                 multiview_mask: None,
             });
         }
-        for (view, bg) in shadow_targets {
+        for (which, view, bg) in shadow_targets {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
                 color_attachments: &[],
@@ -1311,14 +1488,12 @@ impl Renderer {
             pass.set_bind_group(0, bg, &[]);
             pass.set_pipeline(&self.mesh_shadow_pipeline);
             pass.set_vertex_buffer(1, self.mesh_instances.buf.slice(..));
-            for b in &batches {
-                let mesh = &self.meshes[&b.0];
-                if b.4 > b.3 && mesh.index_count > 0 {
-                    pass.set_vertex_buffer(0, mesh.vbuf.slice(..));
-                    pass.set_index_buffer(mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, b.3..b.4);
-                    draw_calls += 1;
-                }
+            for &(slot, start, end) in &batches[which] {
+                let mesh = &self.meshes[&slots[slot as usize]];
+                pass.set_vertex_buffer(0, mesh.vbuf.slice(..));
+                pass.set_index_buffer(mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.index_count, 0, start..end);
+                draw_calls += 1;
             }
             if !dyn_draws.is_empty() {
                 pass.set_vertex_buffer(0, self.dyn_vertices.buf.slice(..));
@@ -1330,10 +1505,11 @@ impl Renderer {
                     }
                 }
             }
-            if sdf_shadow_end > sdf_count {
+            let (start, end) = sdf_runs[which];
+            if end > start {
                 pass.set_pipeline(&self.sdf_shadow_pipeline);
                 pass.set_vertex_buffer(0, self.sdf_instances.buf.slice(..));
-                pass.draw(0..36, sdf_count..sdf_shadow_end);
+                pass.draw(0..36, start..end);
                 draw_calls += 1;
             }
         }
@@ -1377,14 +1553,11 @@ impl Renderer {
             pass.set_bind_group(1, &self.materials.bg, &[]);
             pass.set_pipeline(&self.mesh_pipeline);
             pass.set_vertex_buffer(1, self.mesh_instances.buf.slice(..));
-            for b in &batches {
-                let mesh = &self.meshes[&b.0];
-                if mesh.index_count == 0 {
-                    continue;
-                }
+            for &(slot, start, end) in &batches[0] {
+                let mesh = &self.meshes[&slots[slot as usize]];
                 pass.set_vertex_buffer(0, mesh.vbuf.slice(..));
                 pass.set_index_buffer(mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, b.1..b.2);
+                pass.draw_indexed(0..mesh.index_count, 0, start..end);
                 draw_calls += 1;
             }
             if !dyn_draws.is_empty() {
@@ -1395,10 +1568,11 @@ impl Renderer {
                     draw_calls += 1;
                 }
             }
-            if sdf_count > 0 {
+            let (start, end) = sdf_runs[0];
+            if end > start {
                 pass.set_pipeline(&self.sdf_pipeline);
                 pass.set_vertex_buffer(0, self.sdf_instances.buf.slice(..));
-                pass.draw(0..36, 0..sdf_count);
+                pass.draw(0..36, start..end);
                 draw_calls += 1;
             }
             if glyph_count > 0 {
@@ -1504,8 +1678,8 @@ impl Renderer {
         }
 
         self.stats = RenderStats {
-            mesh_instances: order.len(),
-            sdf_instances: sdf_count as usize,
+            mesh_instances: main_meshes,
+            sdf_instances: main_sdfs,
             glyphs: glyph_count as usize,
             draw_calls,
             meshes_loaded: self.meshes.len(),
@@ -1516,6 +1690,8 @@ impl Renderer {
             custom_meshes: self.meshes.keys().filter(|k| matches!(k, MeshKey::Custom(_))).count(),
             lights: n_lights,
             materials: self.materials.len.saturating_sub(1),
+            culled: scene.meshes.len() + scene.sdfs.len() - main_meshes - main_sdfs,
+            shadow_passes,
         };
     }
 }

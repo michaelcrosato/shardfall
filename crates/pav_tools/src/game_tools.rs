@@ -190,6 +190,18 @@ pub fn t_autoplay(s: &mut Session, a: &Args) -> Result<Output> {
     })))
 }
 
+/// Plays the running game's own bot tick by tick: Shardfall's (which remembers its route), or a
+/// hook game's. A scene without a game gets no input.
+#[derive(Default)]
+pub(crate) struct BotPlayer(pav_core::arpg::bot::Bot);
+
+impl BotPlayer {
+    pub fn step(&mut self, s: &mut Session) {
+        let input = if s.sim.state.game.is_some() { self.0.input(&s.sim) } else { s.sim.bot_input() };
+        s.sim.step(&input);
+    }
+}
+
 pub fn t_skills(_: &mut Session, a: &Args) -> Result<Output> {
     let d = data();
     let only = get_str(a, "key");

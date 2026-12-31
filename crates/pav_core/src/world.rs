@@ -26,6 +26,9 @@ pub const CORRIDOR_HALF: f32 = 3.0;
 const ROOM_GAP: f32 = 3.0;
 /// Rooms and the hub stay active within this distance of an interest point (m).
 const ROOM_RADIUS: f32 = 40.0;
+/// Soft bodies never sleep (every particle is worked out every tick), so a room of them wakes
+/// only once someone is near its walls.
+const SOFT_ROOM_RADIUS: f32 = 14.0;
 
 /// Corridor directions: east, north, west, south.
 const DIRS: [Facing; 4] = [Facing::East, Facing::North, Facing::West, Facing::South];
@@ -925,7 +928,9 @@ impl Sim {
             let near = points.iter().map(|p| slot.distance(*p)).fold(f32::MAX, f32::min);
             let key = RegionKey::Room(id);
             let active = self.state.statics.is_active(key);
-            if near < ROOM_RADIUS && !active {
+            let soft = slot.def.objects.iter().any(|o| o.soft.is_some());
+            let (wake, sleep) = if soft { (SOFT_ROOM_RADIUS, SOFT_ROOM_RADIUS + 8.0) } else { (ROOM_RADIUS, ROOM_RADIUS + 16.0) };
+            if near < wake && !active {
                 if !slot.built {
                     self.build_room(id);
                 } else {
@@ -933,7 +938,7 @@ impl Sim {
                     st.statics.activate(&mut st.physics, key);
                     self.wake_entities(key);
                 }
-            } else if near > ROOM_RADIUS + 16.0 && active {
+            } else if near > sleep && active {
                 self.sleep_region(key, None);
             }
         }

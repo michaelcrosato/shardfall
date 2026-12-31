@@ -14,9 +14,30 @@ pub struct Gpu {
     studio_mode: pav_core::prop_preview::StudioMode,
     /// Paints the game UI over captures (made on first use).
     overlay: Option<pav_ui::headless::Overlay>,
+    /// What `draw_frames` draws into.
+    bench: Option<pav_render::wgpu::Texture>,
 }
 
 impl Gpu {
+    /// A target for frames that are drawn only to be measured.
+    fn bench_target(&mut self, width: u32, height: u32) -> pav_render::wgpu::TextureView {
+        use pav_render::wgpu;
+        let fresh = self.bench.as_ref().is_none_or(|t| (t.width(), t.height()) != (width, height));
+        if fresh {
+            self.bench = Some(self.headless.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("bench"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: pav_render::capture::CAPTURE_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }));
+        }
+        self.bench.as_ref().unwrap().create_view(&Default::default())
+    }
+
     fn prepare_frame(&mut self, frame: &RenderFrame) {
         let studio_mode = frame.studio_mode();
         if self.studio_mode != studio_mode {
@@ -164,6 +185,7 @@ impl Session {
                 builder: ViewBuilder::new(),
                 studio_mode: pav_core::prop_preview::StudioMode::World,
                 overlay: None,
+                bench: None,
             });
         }
         Ok(self.gpu.as_mut().unwrap())
@@ -380,6 +402,57 @@ impl Session {
             |device, queue, encoder, target| overlay.paint(device, queue, encoder, target, (width, height), paint),
         )?;
         Ok((rgba, drawn))
+    }
+
+    /// Draws `n` frames as the window does, a tick before each, into a texture nobody reads.
+    /// While a profile runs (`pav_core::prof`) its scopes say what each stage cost: `draw.frame`
+    /// (the simulation's frame), `draw.build` (the view), `draw.encode` (the renderer's CPU
+    /// work) and `draw.gpu` (waiting for the GPU to finish).
+    pub(crate) fn draw_frames(
+        &mut self,
+        n: u64,
+        width: u32,
+        height: u32,
+        mut bot: Option<&mut crate::game_tools::BotPlayer>,
+    ) -> Result<pav_render::renderer::RenderStats> {
+        use pav_core::prof;
+        let mut prev = self.sim.frame();
+        self.gpu()?;
+        for _ in 0..n {
+            match bot.as_mut() {
+                Some(bot) => {
+                    bot.step(self);
+                    self.keep_events();
+                    self.sync_camera();
+                }
+                None => self.step(1),
+            }
+            let p = prof::scope("draw.frame");
+            let curr = self.sim.frame();
+            drop(p);
+            self.camera.update(curr.focus, curr.dt);
+            let view = self.view_for(&curr);
+            self.camera.max_reach = view.camera_reach();
+            let camera = self.camera.clone();
+            let events = std::mem::take(&mut self.events);
+            let gpu = self.gpu.as_mut().unwrap();
+            gpu.prepare_frame(&curr);
+            let p = prof::scope("draw.build");
+            gpu.builder.add_events(&events);
+            let scene = gpu.builder.build(&prev, &curr, 0.5, &camera, width as f32 / height as f32, &view, curr.focus);
+            drop(p);
+            let p = prof::scope("draw.encode");
+            let target = gpu.bench_target(width, height);
+            let mut encoder = gpu.headless.device.create_command_encoder(&Default::default());
+            gpu.renderer.render(&mut encoder, &scene, &target, pav_render::capture::CAPTURE_FORMAT, (width, height));
+            let commands = encoder.finish();
+            drop(p);
+            let _p = prof::scope("draw.gpu");
+            gpu.headless.queue.submit([commands]);
+            let _ = gpu.headless.device.poll(pav_render::wgpu::PollType::wait_indefinitely());
+            prev = curr;
+        }
+        Ok(self.gpu.as_ref().map(|g| g.renderer.stats).unwrap_or_default())
     }
 
     /// The game UI's reading without rendering (no GPU): what is on screen at `width` x

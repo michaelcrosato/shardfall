@@ -41,7 +41,7 @@ use crate::frame::SimEvent;
 use crate::input::{InputFrame, buttons};
 use crate::params::{ParamVisitor, Tunable};
 use crate::sim::Sim;
-use brain::{AGGRO_RANGE, Brain, PACK_RANGE, SkillOption};
+use brain::{AGGRO_RANGE, Brain, PACK_RANGE, SLEEP_RANGE, SkillOption};
 use combat::*;
 use data::{Behavior, data};
 use hero::Hero;
@@ -708,8 +708,23 @@ impl Game {
             }
         }
         let mut burst = Vec::new();
+        // (Fallen heroes count too: the camera is still on them.)
+        let ids_of = self.hero_id.into_iter().chain(self.party.iter().filter_map(|m| m.id));
+        let watched: Vec<Vec3> = ids_of.filter_map(|id| feet_of(sim, id)).map(|f| f.0).collect();
         for id in ids {
             let Some((feet, _)) = feet_of(sim, id) else { continue };
+            let a = &self.actors[&id];
+            let asleep = !a.dead
+                && a.cast.is_none()
+                && !a.brain.as_ref().is_some_and(|b| b.aggro)
+                && !watched.is_empty()
+                && watched.iter().all(|w| flat(*w - feet).length() > SLEEP_RANGE);
+            if let Some(ch) = sim.state.entities.get_mut(id).and_then(|e| e.character.as_mut()) {
+                ch.dormant = asleep;
+            }
+            if asleep {
+                continue;
+            }
             let target = nearest(feet);
             let hero = target.map(|k| heroes[k]);
             let flow = target.and_then(|k| flows[k].clone());

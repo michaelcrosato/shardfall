@@ -16,6 +16,7 @@ use pav_core::statics::Ladder;
 use pav_core::statics::{ChunkKey, block_flags};
 use pav_core::zones::{Label, LabelMode, Zone, ZoneKind};
 use pav_core::{Color, Look, RenderFrame, RenderObject, Shape, choice_enum};
+use pav_render::cull;
 use pav_render::mesh::{MeshData, Vertex};
 use pav_render::scene::{self as rs, MeshInstance, MeshKey, Scene, SdfInstance, Style, Tonemap};
 use pav_render::text::{Anchor, Text3d};
@@ -622,8 +623,8 @@ struct RegionCache {
     /// the hash of the place's palette (its blocks' material roles).
     materials: u64,
     palette: u64,
-    meshes: Vec<MeshInstance>,
-    sdfs: Vec<SdfInstance>,
+    /// What it draws, in cells of the ground: a cell out of the picture is skipped whole.
+    cells: Vec<Cell>,
     lights: Vec<rs::PointLight>,
     terrain: Option<(MeshKey, Arc<MeshData>)>,
     /// Generated meshes its baked props draw (every scene carries them).
@@ -631,6 +632,44 @@ struct RegionCache {
     /// Its baked props' own lights, made each frame since they flicker and pulse: the light,
     /// where it is, its phase.
     prop_lights: Vec<(LightDef, Vec3, f32)>,
+}
+
+/// Edge of a region's cells (m).
+const CELL: f32 = 8.0;
+
+/// The static instances whose middles share a square of ground (or that are too big for one:
+/// `None`), and the sphere round them all.
+struct Cell {
+    center: Vec3,
+    radius: f32,
+    meshes: Vec<MeshInstance>,
+    sdfs: Vec<SdfInstance>,
+}
+
+/// Sorts a region's instances into cells, each grouped by mesh.
+fn cells(meshes: Vec<MeshInstance>, sdfs: Vec<SdfInstance>) -> Vec<Cell> {
+    type Bin = (Vec<(MeshInstance, Vec3, f32)>, Vec<(SdfInstance, Vec3, f32)>);
+    let mut bins: BTreeMap<Option<(i32, i32)>, Bin> = BTreeMap::new();
+    let bin = |c: Vec3, r: f32| (r < CELL).then_some(((c.x / CELL).floor() as i32, (c.z / CELL).floor() as i32));
+    for m in meshes {
+        // (A generated mesh's size is its vertices': the renderer looks, so it is never skipped here.)
+        let (c, r) = m.mesh.bounding_sphere().map_or((Vec3::ZERO, f32::INFINITY), |s| cull::mesh_sphere(&m, s));
+        bins.entry(bin(c, r)).or_default().0.push((m, c, r));
+    }
+    for s in sdfs {
+        let (c, r) = cull::sdf_sphere(&s);
+        bins.entry(bin(c, r)).or_default().1.push((s, c, r));
+    }
+    let round = |(mut meshes, sdfs): Bin, whole: bool| {
+        meshes.sort_by_key(|m| m.0.mesh);
+        let spheres = || meshes.iter().map(|m| (m.1, m.2)).chain(sdfs.iter().map(|s| (s.1, s.2)));
+        let n = spheres().count().max(1) as f32;
+        let center = if whole { spheres().map(|s| s.0).sum::<Vec3>() / n } else { Vec3::ZERO };
+        let radius = if whole { spheres().map(|s| s.0.distance(center) + s.1).fold(0.0, f32::max) } else { f32::INFINITY };
+        let (meshes, sdfs) = (meshes.into_iter().map(|m| m.0).collect(), sdfs.into_iter().map(|s| s.0).collect());
+        Cell { center, radius, meshes, sdfs }
+    };
+    bins.into_iter().map(|(at, bin)| round(bin, at.is_some())).collect()
 }
 
 /// Keeps per-region instance caches and short-lived visual effects between frames.
@@ -660,49 +699,57 @@ pub struct ViewBuilder {
     /// Procedural materials in this view: stable rows, attached to every built scene. Shared
     /// while a frame is built, so assets drawn from game code (`assets::emit_asset`) use it too.
     materials: Arc<Mutex<MaterialTable>>,
+    /// Build everything, what is out of the picture too (to compare: the picture is the same).
+    pub draw_all: bool,
 }
 
-/// Shortest-arc interpolation of object poses between two frames (both sorted by id).
-pub fn interpolate(prev: &RenderFrame, curr: &RenderFrame, alpha: f32) -> Vec<RenderObject> {
-    if prev.live_edit_ticket != curr.live_edit_ticket || prev.studio_mode() != curr.studio_mode() {
-        return curr.objects.clone();
+/// Whether an object, its light, its particles or its shadow can be in the picture.
+fn in_sight(sight: &cull::Sight, o: &RenderObject, shared: &PuppetDef) -> bool {
+    // Fields that glow, emit or bend the air reach past the shape; so do a soft body's points,
+    // a guard's sight cone and what a vehicle leaves behind.
+    if o.soft.is_some() || o.cone.is_some() || o.vehicle.is_some() {
+        return true;
     }
-    let mut out = Vec::with_capacity(curr.objects.len());
-    let mut j = 0;
-    for o in &curr.objects {
-        while j < prev.objects.len() && prev.objects[j].id < o.id {
-            j += 1;
-        }
-        let mut obj = o.clone();
-        if let Some(p) = prev.objects.get(j).filter(|p| p.id == o.id) {
-            // Large jumps (teleports, respawns) are not smoothed.
-            if p.pos.distance_squared(o.pos) < 4.0 {
-                obj.pos = p.pos.lerp(o.pos, alpha);
-                obj.rot = p.rot.slerp(o.rot, alpha);
-                if let (Some(a), Some(b)) = (&p.soft, &mut obj.soft) {
-                    if a.points.len() == b.points.len() {
-                        for (q, pa) in b.points.iter_mut().zip(&a.points) {
-                            *q = pa.lerp(*q, alpha);
-                        }
-                    }
-                }
-                if let (Some(a), Some(b)) = (&p.puppet, &o.puppet) {
-                    obj.puppet = Some(PuppetFrame {
-                        state: a.state.lerp(&b.state, alpha),
-                        feet_offset: a.feet_offset + (b.feet_offset - a.feet_offset) * alpha,
-                        def: b.def.clone(),
-                        rig: match (&a.rig, &b.rig) {
-                            (Some(ra), Some(rb)) => Some(ra.lerp(rb, alpha)),
-                            _ => b.rig.clone(),
-                        },
-                        tint: b.tint,
-                    });
-                }
+    let v = &o.visual;
+    let light = v.light.as_ref().map_or(0.0, |l| l.radius * 1.5);
+    let around = if v.particles.is_some() || v.distortion.is_some() { 8.0 } else { 0.0 };
+    let body = match (&o.puppet, &o.prop) {
+        // A creature with its reach, a weapon at arm's length, a leap over the ground.
+        (Some(p), _) => 3.5 * p.def.as_deref().unwrap_or(shared).scale.max(1.0) + 1.0,
+        (None, Some(p)) => p.reach(),
+        (None, None) => v.shape.half_extents().length() + 1.0,
+    };
+    let r = body.max(light).max(around);
+    sight.matters(o.pos, r)
+}
+
+/// An object between two ticks: shortest-arc interpolation of its pose from `was`.
+pub fn between(was: Option<&RenderObject>, o: &RenderObject, alpha: f32) -> RenderObject {
+    let mut obj = o.clone();
+    // Large jumps (teleports, respawns) are not smoothed.
+    let Some(p) = was.filter(|p| p.pos.distance_squared(o.pos) < 4.0) else { return obj };
+    obj.pos = p.pos.lerp(o.pos, alpha);
+    obj.rot = p.rot.slerp(o.rot, alpha);
+    if let (Some(a), Some(b)) = (&p.soft, &mut obj.soft) {
+        if a.points.len() == b.points.len() {
+            for (q, pa) in b.points.iter_mut().zip(&a.points) {
+                *q = pa.lerp(*q, alpha);
             }
         }
-        out.push(obj);
     }
-    out
+    if let (Some(a), Some(b)) = (&p.puppet, &o.puppet) {
+        obj.puppet = Some(PuppetFrame {
+            state: a.state.lerp(&b.state, alpha),
+            feet_offset: a.feet_offset + (b.feet_offset - a.feet_offset) * alpha,
+            def: b.def.clone(),
+            rig: match (&a.rig, &b.rig) {
+                (Some(ra), Some(rb)) => Some(ra.lerp(rb, alpha)),
+                _ => b.rig.clone(),
+            },
+            tint: b.tint,
+        });
+    }
+    obj
 }
 
 impl ViewBuilder {
@@ -1146,6 +1193,9 @@ impl ViewBuilder {
             scene.filter.transition_center = screen_uv(&scene.camera, feet + Vec3::Y * 0.9);
         }
 
+        // What the picture can hold: the rest is not worked out.
+        let sight = cull::Sight::new(&scene.camera, scene.sun.shadows.then_some(scene.sun.direction), scene.cutaway.focus)
+            .or_all(self.draw_all);
         // Static geometry (cached per region version).
         self.static_cache.retain(|k, _| curr.statics.chunks.contains_key(k));
         let materials = lock(&self.materials).instance_generation();
@@ -1291,8 +1341,7 @@ impl ViewBuilder {
                         style: settings.style,
                         materials,
                         palette,
-                        meshes: list,
-                        sdfs,
+                        cells: cells(list, sdfs),
                         lights,
                         terrain,
                         custom,
@@ -1325,15 +1374,17 @@ impl ViewBuilder {
                 emit_label(&mut scene.texts, &label, rig);
             }
             let c = &self.static_cache[key];
-            scene.meshes.extend_from_slice(&c.meshes);
-            scene.sdfs.extend_from_slice(&c.sdfs);
-            scene.point_lights.extend_from_slice(&c.lights);
+            for cell in c.cells.iter().filter(|cell| cell.radius.is_infinite() || sight.matters(cell.center, cell.radius)) {
+                scene.meshes.extend_from_slice(&cell.meshes);
+                scene.sdfs.extend_from_slice(&cell.sdfs);
+            }
+            scene.point_lights.extend(c.lights.iter().filter(|l| sight.sees(l.position, l.radius)));
             for (mesh, data) in &c.custom {
                 if self.generated.sent.insert(*mesh) {
                     scene.custom_meshes.push((MeshKey::Custom(*mesh), data.clone()));
                 }
             }
-            for (def, pos, phase) in &c.prop_lights {
+            for (def, pos, phase) in c.prop_lights.iter().filter(|(def, pos, _)| sight.sees(*pos, def.radius * 1.5)) {
                 scene.point_lights.push(crate::fx::light(def, *pos, time, *phase));
             }
             if let Some((mk, data)) = &c.terrain {
@@ -1369,7 +1420,18 @@ impl ViewBuilder {
         let mut live = Vec::new();
         let mut puppets = Vec::new();
         let mut scenery = Vec::new();
-        for o in interpolate(prev, curr, alpha) {
+        let smooth = !(prev.live_edit_ticket != curr.live_edit_ticket || prev.studio_mode() != curr.studio_mode());
+        let mut before = 0;
+        for now_at in &curr.objects {
+            // (Both frames list objects by id.)
+            while smooth && prev.objects.get(before).is_some_and(|p| p.id < now_at.id) {
+                before += 1;
+            }
+            let was = prev.objects.get(before).filter(|p| smooth && p.id == now_at.id);
+            if !in_sight(&sight, now_at, &curr.puppet_def) && was.is_none_or(|p| !in_sight(&sight, p, &curr.puppet_def)) {
+                continue;
+            }
+            let o = between(was, now_at, alpha);
             let v = &o.visual;
             if o.puppet.is_some() {
                 puppets.push(o.id.0 + 2);

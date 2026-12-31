@@ -60,6 +60,18 @@ pub struct PropFrame {
     pub roles: BTreeMap<String, String>,
 }
 
+impl PropFrame {
+    /// How far from its origin anything of it reaches (m): its parts, its lights, and what its
+    /// emitters throw.
+    pub fn reach(&self) -> f32 {
+        let b = &self.parts.bounds;
+        let parts = b.min.abs().max(b.max.abs()).length() * self.scale;
+        let lights = self.parts.lights.iter().map(|l| (l.pos.length() + l.radius * 1.5) * self.scale).fold(0.0, f32::max);
+        let thrown = if self.parts.fx.is_empty() { 0.0 } else { parts + 8.0 };
+        parts.max(lights).max(thrown)
+    }
+}
+
 /// A palette: each key one of `props::doc::ROLES`, each colour `#rrggbb`.
 pub fn validate_roles(roles: &BTreeMap<String, String>) -> Result<(), String> {
     for (role, color) in roles {

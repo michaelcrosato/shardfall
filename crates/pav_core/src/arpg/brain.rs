@@ -10,6 +10,9 @@ use crate::rng::Rng;
 /// How far monsters notice the hero, and how close packmates must be to join in.
 pub const AGGRO_RANGE: f32 = 12.0;
 pub const PACK_RANGE: f32 = 9.0;
+/// Monsters that haven't noticed anyone sleep beyond this (well past every camera's edge, the
+/// widest screens and a couch's drawn-back camera included): no thinking, moving or animating.
+pub const SLEEP_RANGE: f32 = 34.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Brain {
