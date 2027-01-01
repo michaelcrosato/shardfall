@@ -5,6 +5,28 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## What an outside audit found, round five — 2027-01-01
+Astra again, on what came of round four: 19 findings, all reproduced, all held. Two were found here while it ran.
+- **Two zeros split a shared world.** A stick pushed almost straight up is -0.0 sideways on the copy it is pushed on and
+  +0.0 on the others: the hero looked to -180 and +180 degrees, a dodge from standing went two ways, and the worlds
+  parted for good. Every input is made plain where it enters the world (`InputFrame::plain`), for recordings too.
+- **Copies that differ become one again** (`net.rs`): a guest whose hash isn't the host's says so and is sent the host's
+  world as it stands, packed (90 KB in Shardfall, 7 in the starter), in pieces; it takes that up with the ticks run since.
+  A second or two, and nobody else notices. Until now it was a line in the log.
+- **Rewards and saves.** What a bounty for going down pays lay on the level one had left (in every build that had
+  them); the first bounty is no longer fulfilled by arriving; a save with a hero of whom little is left is told apart
+  from one who begins, and left alone.
+- **Rounds.** Versus goes on to its end and isn't over when somebody is deep; who left at the last moment isn't ranked; a
+  player not heard of for half a second stands still instead of running on; a trial that is lost never shows full marks.
+- **Who falls to a guardian gets up before its door** (`LevelState::threshold`): each retry was 43 seconds through empty halls.
+- **The screen.** A guest's map and names go by their own hero, not the first; a ring is compared with the ring it
+  replaces, the lesser one (`hero::slot_among`); what one puts down stays down; on a phone the kegs are aimed at where
+  they are the goal, and a find's name keeps to the screen.
+- **For agents.** Going back past a change of settings plays what was played with the settings of then, and its recording
+  matches; `player` and `input` answer in a game where nobody walks; `audio_capture` hears from where the player is;
+  `vary=` without seeds, fewer `players=` than play already and a slot given as a number are refused, refused and taken.
+- Left: the microphone (`docs/ESCALATIONS.md`).
+
 ## What an outside audit found, round four — 2027-01-01
 Astra played three campaigns, both templates and the network tests, and reported 18 faults, each with a reproduction. All 18
 held when checked; all are fixed, each with a test that fails without the fix.

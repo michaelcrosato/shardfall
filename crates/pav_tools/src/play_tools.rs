@@ -21,6 +21,10 @@ fn fill(sim: &mut Sim, n: u64, versus: Option<bool>) -> Result<()> {
     if n > seats as u64 {
         bail!("players={n}: this game seats {seats} in one world (`const SEATS`)");
     }
+    let now = sim.players().len() as u64;
+    if n > 0 && n < now {
+        bail!("players={n}: {now} play already, and nobody is sent away; `load` the scene anew for fewer");
+    }
     while (sim.players().len() as u64) < n {
         let free = (0..seats).find(|s| sim.players().iter().all(|p| p.seat != *s)).unwrap_or(seats);
         let before = sim.players().len();
@@ -109,6 +113,9 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
         }
         return Ok(Output::Json(reply));
     }
+    if a.contains_key("vary") {
+        bail!("vary= tries numbers on fresh runs: add bot=true seeds=N");
+    }
     if a.contains_key("choose") {
         let row = get_u64(a, "choose", 1)?;
         let mut f = pav_core::InputFrame::default();
@@ -142,7 +149,7 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
         s.keep_events();
         s.sync_camera();
     }
-    fill(&mut s.sim, get_u64(a, "players", 1)?, versus)?;
+    fill(&mut s.sim, get_u64(a, "players", 0)?, versus)?;
     if let Some(to) = get_str(a, "set") {
         let (key, at) = to.split_once('/').unwrap_or((to, ""));
         if !s.sim.enter_set(key, at) {

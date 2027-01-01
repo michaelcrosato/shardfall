@@ -112,6 +112,23 @@ impl Raw {
 }
 
 impl InputFrame {
+    /// The same with one zero. Numbers have two, and they are equal to each other: a stick's that is rounded away to the
+    /// left or up is -0, what comes over a network or out of a file is +0, and a hero who walks up by the one and the
+    /// other looks to -180 and +180 degrees, and dodges differently from there on.
+    pub fn plain(&self) -> Self {
+        let v = |v: Vec2| v + Vec2::ZERO;
+        let raw = Raw {
+            left: v(self.raw.left),
+            right: v(self.raw.right),
+            triggers: v(self.raw.triggers),
+            look: v(self.raw.look),
+            pointer: v(self.raw.pointer),
+            ..self.raw
+        };
+        let (move_dir, aim) = (v(self.move_dir), self.aim.map(|a| a + Vec3::ZERO));
+        Self { move_dir, vertical: self.vertical + 0.0, aim, raw, ..*self }
+    }
+
     /// Walks a character from where it stands toward a point, at a share of its top speed (0..1), and stands
     /// still there: what a game's `pre` returns for somebody it drives.
     pub fn toward(feet: Vec3, to: Vec3, pace: f32) -> Self {

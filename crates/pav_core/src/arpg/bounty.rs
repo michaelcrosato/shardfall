@@ -105,7 +105,8 @@ impl Game {
         }
         let d = data();
         let level = self.hero.level;
-        let Some(mut b) = self.hero.bounty.or_else(|| deal(&d, sim, &self.hero, None)) else { return };
+        // (The first is dealt when they have arrived: it isn't done by that.)
+        let Some(mut b) = self.hero.bounty else { return };
         if b.deed == deed {
             if deed == Deed::Crowd && !(0.0..=CROWD).contains(&(self.time - b.last)) {
                 b.done = 0;

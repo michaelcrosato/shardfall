@@ -81,3 +81,14 @@ fn a_bounty_can_be_had_where_the_hero_can_go() {
         assert_eq!(bounty(&sim).deed == Deed::Chest, stays);
     }
 }
+
+/// A new hero has one to do, and has done none by arriving.
+#[test]
+fn arriving_is_no_deed() {
+    for seed in 1..=12 {
+        let mut sim = Sim::new("level/1", seed).unwrap();
+        (0..60).for_each(|_| sim.step(&Default::default()));
+        let g = sim.state.game.as_ref().unwrap();
+        assert!(g.hero.bounty.is_some_and(|b| b.done == 0) && g.hero.bounties == 0 && g.loot.is_empty(), "seed {seed}");
+    }
+}

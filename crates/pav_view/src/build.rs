@@ -703,8 +703,8 @@ struct RegionCache {
     /// What it draws, in cells of the ground: a cell out of the picture is skipped whole.
     cells: Vec<Cell>,
     lights: Vec<rs::PointLight>,
-    /// What light doesn't go through.
-    walls: Arc<Vec<pav_render::walls::Wall>>,
+    /// What light doesn't go through, and a number for just these (a region's version starts anew with each world).
+    walls: (Arc<Vec<pav_render::walls::Wall>>, u64),
     terrain: Option<(MeshKey, Arc<MeshData>)>,
     /// Generated meshes its baked props draw (every scene carries them).
     custom: Vec<(u64, Arc<MeshData>)>,
@@ -714,7 +714,7 @@ struct RegionCache {
 }
 
 /// What stops light in a region: its blocks and solid decor that stand at least a metre high.
-fn walls_of(chunk: &pav_core::statics::StaticChunk) -> Vec<pav_render::walls::Wall> {
+fn walls_of(chunk: &pav_core::statics::StaticChunk) -> (Arc<Vec<pav_render::walls::Wall>>, u64) {
     let blocks = chunk.blocks.iter().filter(|b| b.alive && !b.has(block_flags::GHOST)).map(|b| (b.min, b.max));
     let decor = chunk.decor.iter().filter(|d| d.solid).map(|d| {
         let (m, he) = (glam::Mat3::from_quat(d.rot), d.shape.half_extents());
@@ -725,7 +725,10 @@ fn walls_of(chunk: &pav_core::statics::StaticChunk) -> Vec<pav_render::walls::Wa
         (d.pos - half, d.pos + half)
     });
     let all = blocks.chain(decor).filter(|(min, max)| max.y - min.y >= 1.0);
-    all.map(|(min, max)| pav_render::walls::Wall { min, max }).collect()
+    let all: Vec<_> = all.map(|(min, max)| pav_render::walls::Wall { min, max }).collect();
+    let mut print = std::hash::DefaultHasher::new();
+    all.iter().flat_map(|w| [w.min, w.max]).for_each(|v| v.to_array().map(f32::to_bits).hash(&mut print));
+    (Arc::new(all), print.finish())
 }
 
 /// Edge of a region's cells (m).
@@ -1496,7 +1499,7 @@ impl ViewBuilder {
                         palette,
                         cells: cells(list, sdfs),
                         lights,
-                        walls: Arc::new(walls_of(chunk)),
+                        walls: walls_of(chunk),
                         terrain,
                         custom,
                         prop_lights,
@@ -1539,11 +1542,11 @@ impl ViewBuilder {
                 emit_label(&mut scene.texts, &label, rig);
             }
             let c = &self.static_cache[key];
-            if !c.walls.is_empty() {
+            if !c.walls.0.is_empty() {
                 let mut print = std::hash::DefaultHasher::new();
-                (scene.walls.print, key, chunk.version).hash(&mut print);
+                (scene.walls.print, c.walls.1).hash(&mut print);
                 scene.walls.print = print.finish();
-                scene.walls.parts.push(c.walls.clone());
+                scene.walls.parts.push(c.walls.0.clone());
             }
             for cell in c.cells.iter().filter(|cell| cell.radius.is_infinite() || sight.matters(cell.center, cell.radius)) {
                 scene.meshes.extend_from_slice(&cell.meshes);
@@ -2500,6 +2503,23 @@ mod tests {
         builder.generated.begin_frame();
         builder.emit_prop(&mut scene, o, o.prop.as_ref().unwrap(), &ViewSettings::default(), 0.0, 0.0);
         scene
+    }
+
+    /// A level edited and loaded again: as many walls, drawn for the first time as the others were, are still others.
+    #[test]
+    fn walls_are_told_apart_by_where_they_stand() {
+        let wall = |x: f32| {
+            let mut sim = pav_core::Sim::new("empty", 1).unwrap();
+            let st = &mut sim.state;
+            let b = pav_core::statics::Block::new(Vec3::new(x, 0.0, -3.0), Vec3::new(x + 0.5, 3.0, 3.0), Color::WHITE);
+            st.statics.add(&mut st.physics, b);
+            let of = |c: &pav_core::statics::StaticChunk| (c.version, walls_of(c));
+            st.statics.chunks.values().map(|c| of(c)).find(|c| !c.1.0.is_empty()).unwrap()
+        };
+        let ((v1, one), (v2, other)) = (wall(1.0), wall(2.0));
+        assert_eq!((v1, one.0.len()), (v2, other.0.len()));
+        assert_ne!(one.1, other.1);
+        assert_eq!(one.1, wall(1.0).1.1);
     }
 
     #[test]

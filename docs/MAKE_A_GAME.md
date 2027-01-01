@@ -243,7 +243,7 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
   `scripts/build-windows.sh` (after `scripts/setup-linux.sh`).
 - **On 52in1:** copy `crates/pav_core/src/games/starter.hub.json`, change every line, and add `--hub FILE --model
   "THE MODEL THAT WROTE IT" --effort LEVEL`. With a `score()` your game plays rounds side by side
-  (`parallel`) and against the others' ghosts (`ghost`) with nothing else to write, and with `SEATS`
+  (`parallel`) and, where somebody walks, against the others' ghosts (`ghost`) with nothing else to write, and with `SEATS`
   in one world (`shared-world co-op 2-4`, `versus`, `same-screen co-op 2-4`);
   `scripts/hub-check.sh out/mygame.html` plays them in the hub's own harness. Covers:
   `page.py out/mygame.html --size 640x480 wait=2 shot=title.jpg`, then two of play. Putting it there is your

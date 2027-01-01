@@ -185,6 +185,10 @@ pub struct LevelState {
     pub safe: Vec3,
     #[serde(default)]
     pub footing: BTreeMap<EntityId, Vec3>,
+    /// Before the guardian's door, once somebody has been through it: who falls gets up there, not at the
+    /// start of a level that is empty by then.
+    #[serde(default)]
+    pub threshold: Option<Vec3>,
     /// The light each hero carries where it is dark.
     #[serde(default)]
     pub lanterns: BTreeMap<EntityId, EntityId>,
@@ -243,6 +247,7 @@ impl LevelState {
             seal: None,
             safe: Vec3::ZERO,
             footing: BTreeMap::new(),
+            threshold: None,
             lanterns: BTreeMap::new(),
             folded: BTreeMap::new(),
             time: 0.0,
@@ -252,6 +257,15 @@ impl LevelState {
             flow: None,
             flows: Vec::new(),
         }
+    }
+
+    /// The middle of the hall that leads to the exit's room.
+    fn before_the_guardian(&self) -> Option<Vec3> {
+        let l = &self.layout;
+        let before = *l.path.get(l.path.len().checked_sub(2)?)?;
+        let hall = l.corridors.iter().find(|c| c.rooms == (before, l.exit) || c.rooms == (l.exit, before))?;
+        let at = hall.rect.center();
+        Some(Vec3::new(at.x, self.safe.y, at.y))
     }
 
     /// The level's navigation grid (built once from its blocks and props).
@@ -430,6 +444,10 @@ pub(crate) fn update_level(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Ve
     }
     for i in 0..lv.features.len() {
         feature(g, sim, &mut lv, i, &heroes, dt, pulse, events);
+    }
+    if lv.boss.is_some() && lv.threshold.is_none() {
+        let inside = heroes.iter().any(|h| lv.layout.place_of(Vec2::new(h.1.x, h.1.z)) == Some(lv.layout.exit));
+        lv.threshold = inside.then(|| lv.before_the_guardian()).flatten();
     }
     // The boss: when it falls, the way down opens.
     if let Some(b) = lv.boss {
@@ -1004,6 +1022,7 @@ pub(crate) fn use_exit(g: &mut Game, omen: Option<String>) -> Result<(), String>
     g.hero.max_depth = g.hero.max_depth.max(next);
     g.inv_changed();
     g.travel = Some(Place::Level(next).code());
+    g.by_omen = omen.is_some();
     g.omen = omen.map(|key| (next, key));
     Ok(())
 }

@@ -331,7 +331,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "mechanic.molten_floor.hint" = "lava burns whoever stands in it"
 "mechanic.molten_floor.adjective" = "Molten"
 "mechanic.frozen_lake.name" = "Ice"
-"mechanic.frozen_lake.hint" = "ice: everyone slides; frozen foes shatter"
+"mechanic.frozen_lake.hint" = "everyone slides; frozen foes shatter"
 "mechanic.frozen_lake.adjective" = "Frozen"
 "mechanic.crumbling_halls.name" = "Crumbling floors"
 "mechanic.crumbling_halls.hint" = "the floor falls away behind you"

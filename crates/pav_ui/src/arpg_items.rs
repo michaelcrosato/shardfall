@@ -418,18 +418,9 @@ fn line(ui: &mut egui::Ui, v: f32, text: &str) {
     ui.label(RichText::new(text).color(c));
 }
 
-/// The worn item an item would replace.
+/// The worn item an item would replace, by the rule it is worn by (`hero::slot_among`).
 fn worn_for<'a>(inv: &'a InvView, d: &Data, it: &Item) -> Option<&'a Item> {
-    let slot = it.slot(d);
-    let candidates: Vec<&Item> = inv
-        .equipment
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| EquipSlot::from_index(*i).is_some_and(|e| e.slot() == slot))
-        .filter_map(|(_, e)| e.as_ref())
-        .collect();
-    // Rings: compare with the weaker (lower value) one.
-    candidates.into_iter().min_by_key(|i| i.value())
+    inv.equipment.get(pav_core::arpg::hero::slot_among(&inv.equipment, d, it).index())?.as_ref()
 }
 
 /// Paper doll positions (column, row) of the worn slots.
@@ -1791,7 +1782,8 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
             job.halign = egui::Align::Center;
             p.layout_job(job)
         });
-        let under = about.as_ref().map_or(0.0, |a| a.size().y + 2.0);
+        // (Above the line the plain way's name is on: side by side on a phone they would run into each other.)
+        let under = about.as_ref().map_or(0.0, |a| a.size().y + name.size().y + 2.0);
         // (A place farther off is named once the level has been, and where its name fits; so is the portal
         // one arrives by, which stands where the level's name is written.)
         let at = at - EVec2::new(0.0, under);
@@ -1822,7 +1814,7 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
                 SpotKind::Gate => t!("tools.gate.use"),
             };
             let text = pav_core::t_rich!("spot.hint", action = what);
-            let at = at + EVec2::new(0.0, 21.0 + under);
+            let at = at + EVec2::new(0.0, 21.0 + (under - 18.0).max(0.0));
             *spot_clicked |= prompt_button(ctx, egui::Id::new(("spot_use", i)), at, &text, Color32::from_white_alpha(235));
         }
     }

@@ -25,6 +25,9 @@ impl Writer {
     pub fn u64(&mut self, v: u64) {
         self.0.extend(v.to_le_bytes());
     }
+    pub fn bytes(&mut self, v: &[u8]) {
+        self.0.extend(v);
+    }
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -86,6 +89,12 @@ impl Reader {
         }
         self.at += N;
         out
+    }
+    /// All that is left.
+    pub fn rest(&mut self) -> Vec<u8> {
+        let rest = self.data.get(self.at..).unwrap_or(&[]).to_vec();
+        self.at = self.data.len();
+        rest
     }
     pub fn u8(&mut self) -> u8 {
         self.take::<1>()[0]

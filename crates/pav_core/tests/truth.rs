@@ -230,3 +230,50 @@ fn what_was_tuned_later_stays_after_going_back_and_is_recorded() {
     assert_eq!(sim.config.movement.speed, 2.0);
     assert_eq!(replay(&sim).state_hash(), sim.state_hash());
 }
+
+/// Numbers have two zeros, equal to each other. A copy of the world that has been told the one and a copy that has been
+/// told the other are one world: a hero who walks straight up by either dodges the same way.
+#[test]
+fn two_zeros_make_one_world() {
+    let play = |zero: f32| {
+        let mut sim = Sim::new("level/1", 11).unwrap();
+        let down = InputFrame { move_dir: glam::Vec2::Y, ..Default::default() };
+        let up = InputFrame { move_dir: glam::Vec2::new(zero, -0.95), ..Default::default() };
+        let still = InputFrame { move_dir: glam::Vec2::splat(zero), ..Default::default() };
+        // (Round from looking down, and then a dodge from standing: that goes where he looks.)
+        let dodge = InputFrame { pressed: pav_core::input::buttons::DODGE, held: pav_core::input::buttons::DODGE, ..still };
+        (0..20).for_each(|_| sim.step(&down));
+        (0..40).for_each(|_| sim.step(&up));
+        (0..5).for_each(|_| sim.step(&still));
+        sim.step(&dodge);
+        let mut bot = pav_core::arpg::bot::Bot::default();
+        for _ in 0..600 {
+            let input = bot.input(&sim);
+            sim.step(&input);
+        }
+        sim.state_hash()
+    };
+    assert_eq!(play(0.0), play(-0.0));
+}
+
+/// Back to before the settings were changed: what was played then is played as it was, and a recording from there on
+/// comes to the same.
+#[test]
+fn going_back_past_a_change_of_settings_is_recorded_as_it_was() {
+    for back in [31, 20, 45] {
+        let mut sim = Sim::new("starter", 3).unwrap();
+        let walk = InputFrame { move_dir: glam::Vec2::new(0.0, -1.0), ..Default::default() };
+        (0..40).for_each(|_| sim.step(&walk));
+        let there = |sim: &Sim| sim.feet(sim.state.player.unwrap()).unwrap();
+        sim.config.movement.speed *= 2.0;
+        let fast = sim.config.movement.speed;
+        (0..10).for_each(|_| sim.step(&walk));
+        assert!(sim.rewind_to(back));
+        sim.commit_rewind();
+        assert_eq!(sim.config.movement.speed, fast, "from here on it is as tuned");
+        let here = there(&sim);
+        (0..15).for_each(|_| sim.step(&walk));
+        let again = replay(&sim);
+        assert_eq!(again.state_hash(), sim.state_hash(), "back to {back}, {here}");
+    }
+}

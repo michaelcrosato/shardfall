@@ -138,6 +138,18 @@ impl Default for Hero {
     }
 }
 
+/// Where an item goes among what is worn. A ring: on the empty hand, else in place of the lesser one, which is also the
+/// one it is compared with.
+pub fn slot_among(worn: &[Option<Item>], d: &Data, item: &Item) -> EquipSlot {
+    match item.slot(d) {
+        Slot::Ring => {
+            let worth = |s: EquipSlot| worn.get(s.index()).and_then(|i| i.as_ref()).map_or(0, |i| i.value() + 1);
+            if worth(EquipSlot::Ring2) < worth(EquipSlot::Ring1) { EquipSlot::Ring2 } else { EquipSlot::Ring1 }
+        }
+        s => EquipSlot::ALL.iter().copied().find(|e| e.slot() == s).unwrap_or(EquipSlot::Weapon),
+    }
+}
+
 impl Hero {
     /// A new hero of a playable character: level 1 in their starting kit (weapon, worn gear,
     /// skill bar).
@@ -405,18 +417,9 @@ impl Hero {
         self.inventory.len() >= INVENTORY_SIZE
     }
 
-    /// Where an item would go when equipped (rings: the empty hand first).
+    /// Where an item would go when equipped (`slot_among`).
     pub fn slot_for(&self, d: &Data, item: &Item) -> EquipSlot {
-        match item.slot(d) {
-            Slot::Ring => {
-                if self.equipment[EquipSlot::Ring1.index()].is_none() || self.equipment[EquipSlot::Ring2.index()].is_some() {
-                    EquipSlot::Ring1
-                } else {
-                    EquipSlot::Ring2
-                }
-            }
-            s => EquipSlot::ALL.iter().copied().find(|e| e.slot() == s).unwrap_or(EquipSlot::Weapon),
-        }
+        slot_among(&self.equipment, d, item)
     }
 
     /// Wears an item from the bag. Returns an error message when it can't.

@@ -6,7 +6,6 @@
 use egui::{Pos2, Rect, Shape};
 use glam::Mat4;
 use pav_core::InputFrame;
-use pav_core::arpg::combat::Team;
 use pav_core::arpg::{GameCmd, GameFrame};
 use pav_core::frame::HudFrame;
 use pav_core::input::buttons;
@@ -304,7 +303,7 @@ impl Headless {
         use crate::touch::Control as C;
         self.touch.down(0, at, ctx.layer_id_at(at));
         self.touch.up(0, at, false);
-        let hero = game.and_then(|g| Some((g, g.actors.iter().find(|a| a.team == Team::Hero)?.feet, 0.0)));
+        let hero = game.and_then(|g| Some((g, g.my_hero()?.feet, 0.0)));
         let it = self.touch.intent(hero, |v| glam::Vec2::new(v.x, -v.y), false);
         for c in &it.ui {
             match c {

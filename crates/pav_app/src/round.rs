@@ -402,7 +402,7 @@ impl Round {
             if let Some(at) = curr.player.and_then(shown) {
                 hub::drawn(info.me, at);
             }
-            let place = curr.game.as_ref().map(|g| g.place.code()).unwrap_or(0);
+            let place = curr.place;
             for (id, g) in &self.ghosts {
                 if let Some((_, p)) = g.shown.as_ref().filter(|s| s.0 == place) {
                     hub::drawn(*id, p.pos);

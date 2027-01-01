@@ -427,7 +427,8 @@ pub fn t_game_cmd(s: &mut Session, a: &Args) -> Result<Output> {
         "auto_loot" => GameCmd::AutoLoot(get_u64(a, "rarity", 1)? as u8),
         "sort" => GameCmd::Sort,
         "bar" => {
-            let slot = get_str(a, "slot").and_then(|x| x.parse::<u8>().ok()).ok_or_else(|| anyhow!("slot 0-5 is required"))?;
+            let slot = a.get("slot").and_then(|x| x.as_u64().or_else(|| x.as_str()?.parse().ok())).filter(|s| *s < 6);
+            let slot = slot.ok_or_else(|| anyhow!("slot 0-5 is required"))? as u8;
             let k = get_str(a, "skill").ok_or_else(|| anyhow!("skill is required"))?;
             GameCmd::Bar(slot, d.skill_id(k).ok_or_else(|| anyhow!(d.no_skill(k)))?)
         }

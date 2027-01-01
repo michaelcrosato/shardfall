@@ -252,6 +252,8 @@ pub struct App {
     pointing: pav_ui::pointing::Pointing,
     /// Ticks a check still wants the game's bot to play (`hub::wanted`).
     bot_left: Option<u64>,
+    /// Shardfall's, for that.
+    hero_bot: pav_core::arpg::bot::Bot,
     on_button: bool,
     /// Where a finger tapped such a game's world last.
     tapped: Option<egui::Pos2>,
@@ -382,6 +384,7 @@ impl App {
             game_choice: None,
             pointing: Default::default(),
             bot_left: None,
+            hero_bot: Default::default(),
             on_button: false,
             tapped: None,
             game_pause: None,
@@ -2288,18 +2291,30 @@ impl App {
             self.bot_left = Some((more * curr.config.tick_rate.hz() as f32) as u64);
         }
         if let Some(left) = self.bot_left {
+            let mut hero = std::mem::take(&mut self.hero_bot);
             let did = host.query(move |sim| {
                 let (began, mut did) = (Instant::now(), 0);
                 loop {
-                    let (outcome, ticks) = sim.run_bot((left - did).min(120));
+                    let some = (left - did).min(120);
+                    // (Shardfall has a bot of its own, who remembers where it was going.)
+                    let (outcome, ticks) = if sim.state.game.is_some() {
+                        for _ in 0..some {
+                            let input = hero.input(sim);
+                            sim.step(&input);
+                        }
+                        (Default::default(), some)
+                    } else {
+                        sim.run_bot(some)
+                    };
                     did += ticks;
                     let over = outcome != pav_core::games::Outcome::Playing;
                     if over || did >= left || began.elapsed().as_millis() > 60 {
-                        return (did, over || did >= left, outcome, sim.time());
+                        return (did, over || did >= left, outcome, sim.time(), hero);
                     }
                 }
             });
-            if let Some((did, done, outcome, time)) = did {
+            if let Some((did, done, outcome, time, hero)) = did {
+                self.hero_bot = hero;
                 self.bot_left = (!done).then_some(left - did);
                 if done {
                     crate::hub::played(&serde_json::json!({ "outcome": outcome, "time": (time * 10.0).round() / 10.0 }));

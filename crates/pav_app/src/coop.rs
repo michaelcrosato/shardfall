@@ -38,6 +38,8 @@ pub struct Coop {
     pub versus: bool,
     /// The scene of the page's own game (`pav_core::games`); none: Shardfall.
     game: Option<String>,
+    /// Who has left, at once: their hero goes with the next tick, and there may be none.
+    gone: std::collections::BTreeSet<u32>,
 }
 
 impl Coop {
@@ -50,7 +52,19 @@ impl Coop {
             true => Side::Host(Host::new(seats.clone(), me)),
             false => Side::Guest(Box::new(Guest::new(seats.clone(), me))),
         };
-        Self { seats, me, host: info.host, side: Some(side), hero: None, finished: false, said: 0.0, versus: info.versus(), game }
+        let versus = info.versus();
+        Self {
+            seats,
+            me,
+            host: info.host,
+            side: Some(side),
+            hero: None,
+            finished: false,
+            said: 0.0,
+            versus,
+            game,
+            gone: Default::default(),
+        }
     }
 
     /// Who plays which character, in seat order (the same on every copy).
@@ -113,6 +127,7 @@ impl Coop {
 
     /// A player left (the hub's `leave`): the host takes their hero out at the next tick.
     pub fn leave(&mut self, id: u32) {
+        self.gone.insert(id);
         if let Some(Side::Host(h)) = &mut self.side {
             h.leave(id);
         }
@@ -208,13 +223,15 @@ impl Coop {
                 None => (sim.scores(), sim.outcome() == pav_core::games::Outcome::Won),
             })
             .unwrap_or_default();
-        report(&scores, won, self.versus)
+        let here: Vec<_> = scores.into_iter().filter(|s| !self.gone.contains(&s.0)).collect();
+        report(&here, won, self.versus)
     }
 
     /// The host: the round is decided before its time. In Shardfall the party is deep enough to
     /// win; a game of the hook says so itself.
     pub fn decided(&self, depth: u32, over: bool) -> bool {
-        self.is_host() && if self.game.is_some() { over } else { depth >= GOAL_DEPTH }
+        // (Against each other it is who has slain the most when time is up, wherever they are.)
+        self.is_host() && if self.game.is_some() { over } else { depth >= GOAL_DEPTH && !self.versus }
     }
 }
 
@@ -242,6 +259,17 @@ fn report(scores: &[(u32, f64)], won: bool, versus: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Side by side it is done when it is deep enough; against each other it goes on until time is up.
+    #[test]
+    fn a_race_is_not_over_because_somebody_is_deep() {
+        let info = |play: &str| {
+            let text = r##"{"me":0,"players":[{"id":0,"name":"A","color":"#fff"},{"id":1,"name":"B","color":"#fff"}],"host":0,"isHost":true,"mode":"shared-world","play":"PLAY","round":1,"seed":9,"limitMs":480000}"##;
+            serde_json::from_str::<Info>(&text.replace("PLAY", play)).unwrap()
+        };
+        let over = |play: &str| [GOAL_DEPTH - 1, GOAL_DEPTH].map(|d| Coop::new(&info(play), None).decided(d, false));
+        assert_eq!((over("co-op"), over("versus")), ([false, true], [false, false]));
+    }
 
     #[test]
     fn co_op_is_one_place_and_versus_ranks_by_kills() {

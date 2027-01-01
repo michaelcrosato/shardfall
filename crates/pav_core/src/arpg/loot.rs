@@ -19,6 +19,9 @@ pub struct GroundItem {
     pub vel: Vec3,
     pub rest: bool,
     pub age: f32,
+    /// The hero who put it down and is still beside it: walking over it doesn't pick it up again.
+    #[serde(default)]
+    pub left_by: Option<crate::entity::EntityId>,
 }
 
 /// A pile of gold (picked up by walking near; it flies to you).
@@ -108,7 +111,7 @@ impl Game {
         }
         let (pos, vel) = pop(sim, at);
         events.push(SimEvent::Loot { pos: at, rarity: item.rarity as u8 });
-        self.loot.push(GroundItem { item, pos, vel, rest: false, age: 0.0 });
+        self.loot.push(GroundItem { item, pos, vel, rest: false, age: 0.0, left_by: None });
         self.inv_changed();
     }
 
@@ -190,6 +193,11 @@ impl Game {
             events.push(SimEvent::Coin { pos: gold_at });
             self.inv_changed();
         }
+        // What they put down themselves stays there until they have gone from it.
+        if let (Some(h), Some(id)) = (hero, self.hero_id) {
+            let left = |g: &&mut GroundItem| g.left_by == Some(id) && flat(g.pos - h).length() > LOOT_REACH + 0.6;
+            self.loot.iter_mut().filter(left).for_each(|g| g.left_by = None);
+        }
         // Auto-loot: walk over it (items at least as rare as the filter).
         if let Some(h) = hero.filter(|_| !self.auto_loot_off) {
             let min = self.auto_loot;
@@ -197,7 +205,11 @@ impl Game {
                 .loot
                 .iter()
                 .filter(|g| {
-                    g.rest && g.item.rarity >= min && flat(g.pos - h).length() < LOOT_REACH && (g.pos.y - h.y).abs() < 1.5
+                    g.rest
+                        && g.left_by != self.hero_id
+                        && g.item.rarity >= min
+                        && flat(g.pos - h).length() < LOOT_REACH
+                        && (g.pos.y - h.y).abs() < 1.5
                 })
                 .map(|g| g.item.id)
                 .collect();

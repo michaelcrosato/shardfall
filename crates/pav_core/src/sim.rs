@@ -794,6 +794,7 @@ impl Sim {
 
     /// Advances one fixed tick, recording the input for rewind and replays.
     pub fn step(&mut self, input: &InputFrame) {
+        let input = &input.plain();
         let dt = self.dt();
         match self.studio_mode() {
             crate::prop_preview::StudioMode::Animation => {
@@ -820,7 +821,7 @@ impl Sim {
         if history {
             self.history.window = (self.config.history_seconds * self.config.tick_rate.hz() as f32) as u64;
             if self.history.stale || self.history.snapshots.is_empty() {
-                self.history.keep(&self.state, self.overrides());
+                self.history.keep(&self.state, &self.config, self.overrides());
             }
             self.history.inputs.push_back((self.state.tick, *input));
         }
@@ -842,7 +843,7 @@ impl Sim {
         }
         if history && self.history.due(self.state.tick) {
             let _p = prof::scope("history");
-            self.history.keep(&self.state, self.overrides());
+            self.history.keep(&self.state, &self.config, self.overrides());
         }
     }
 
@@ -858,6 +859,7 @@ impl Sim {
         let changed: ParamMap = settings(&self.config).into_iter().filter(|(k, v)| before.get(k) != Some(v)).collect();
         self.seen = Some(self.config.clone());
         self.tuned.extend(changed.clone());
+        self.history.sets.push_back((self.state.tick, changed.clone()));
         self.record(Act::Set(changed));
     }
 
@@ -1231,17 +1233,26 @@ impl Sim {
 
     // ------------------------------------------------------------------ time travel
 
-    /// Shows the world as it was at `target` (restore + re-simulate). The recorded future is
-    /// kept until `commit_rewind`, so scrubbing forward again works. False when that is further
-    /// back than is kept.
+    /// Shows the world as it was at `target` (restore + re-simulate, each tick with the settings it was played with).
+    /// From there on they are as tuned now. The recorded future is kept until `commit_rewind`, so scrubbing forward
+    /// again works. False when that is further back than is kept.
     pub fn rewind_to(&mut self, target: u64) -> bool {
         let Some(snap) = self.history.snapshots.iter().rev().find(|s| s.tick <= target).cloned() else { return false };
         let mut acts = self.history.acts.clone();
         acts.retain(|(t, _)| (snap.tick..=target).contains(t));
+        let (mut sets, begun) = (self.history.sets.clone(), snap.tick);
+        sets.retain(|(t, _)| (begun..target).contains(t));
+        let now = self.tuning();
         self.restore(snap);
+        if let Some((_, then)) = self.history.configs.iter().rev().find(|c| c.0 == begun) {
+            self.config = then.clone();
+        }
         self.replaying = true;
         while self.state.tick < target {
             let Some(input) = self.history.input_at(self.state.tick) else { break };
+            while let Some((_, set)) = sets.pop_front_if(|(t, _)| *t <= self.state.tick) {
+                self.retune(&set);
+            }
             while let Some((_, a)) = acts.pop_front_if(|(t, _)| *t <= self.state.tick) {
                 self.act(&a);
             }
@@ -1252,7 +1263,23 @@ impl Sim {
             self.act(&a);
         }
         self.replaying = false;
+        let then = self.tuning();
+        for (key, value) in now.into_iter().filter(|(k, v)| then.get(k) != Some(v)) {
+            // (What the place has set stays; outside it, it is the new.)
+            match self.state.world.saved_params.get_mut(&key) {
+                Some(outside) => *outside = value,
+                None => self.retune(&BTreeMap::from([(key, value)])),
+            }
+        }
+        self.seen = self.seen.is_some().then(|| self.config.clone());
         true
+    }
+
+    /// The settings as they are tuned, without what the place the player is in has changed of them.
+    fn tuning(&self) -> ParamMap {
+        let mut all = settings(&self.config);
+        all.extend(self.state.world.saved_params.clone());
+        all
     }
 
     /// Starts a new timeline from the current tick (drops the recorded future).
@@ -1273,6 +1300,7 @@ impl Sim {
         });
         let stay: ParamMap = later.flatten().filter_map(|k| Some((k.clone(), now.get(k)?.clone()))).collect();
         if !stay.is_empty() {
+            self.history.sets.push_back((t, stay.clone()));
             r.acts.push((keep, Act::Set(stay)));
         }
         self.recording = r;

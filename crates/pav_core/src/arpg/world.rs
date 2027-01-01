@@ -186,7 +186,7 @@ impl Mechanic {
             Mechanic::Windways => "the wind carries everyone",
             Mechanic::Totems => "totems shield nearby monsters",
             Mechanic::MoltenFloor => "lava burns whoever stands in it",
-            Mechanic::FrozenLake => "ice: everyone slides; frozen foes shatter",
+            Mechanic::FrozenLake => "everyone slides; frozen foes shatter",
             Mechanic::CrumblingHalls => "the floor falls away behind you",
             Mechanic::LightlessDeep => "light the wells",
             Mechanic::CursedVaults => "open a chest, survive its keepers",

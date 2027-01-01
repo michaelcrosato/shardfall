@@ -154,3 +154,21 @@ fn a_recording_knows_who_is_against_whom() {
     assert_eq!(s.sim.state_hash(), hash);
     std::fs::remove_file(path).ok();
 }
+
+/// The tools that ask about a walker answer in a game where nobody walks, and a number that wouldn't be tried is refused.
+#[test]
+fn the_tools_say_when_something_does_not_apply() {
+    let mut s = Session::new("pairs", 1).unwrap();
+    assert_eq!(call(&mut s, "player", json!({})).unwrap()["points"], true);
+    assert_eq!(call(&mut s, "input", json!({"move": [1, 0], "ticks": 30})).unwrap()["tick"], 30);
+    let mut s = Session::new("starter", 1).unwrap();
+    let e = call(&mut s, "play", json!({"bot": true, "vary": "lives=0"})).unwrap_err().to_string();
+    assert!(e.contains("seeds="), "{e}");
+    call(&mut s, "play", json!({"players": 3})).unwrap();
+    assert!(call(&mut s, "play", json!({"players": 1})).is_err(), "nobody is sent away");
+    assert!(call(&mut s, "play", json!({"ticks": 5})).is_ok());
+    let mut s = Session::new("town", 1).unwrap();
+    for slot in [json!(1), json!("1")] {
+        call(&mut s, "game_cmd", json!({"do": "bar", "slot": slot, "skill": "slash"})).unwrap();
+    }
+}
