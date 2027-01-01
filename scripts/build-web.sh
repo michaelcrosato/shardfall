@@ -7,8 +7,8 @@
 #   the game's line book (`pav lines`) and fonts (assets/fonts) for its languages; --hub FILE,
 #   --model NAME and --effort LEVEL make the AI Hub's page (docs/AI_HUB.md).
 #   --quick is for trying things: about 15 seconds after an edit (a minute or two the first time), twice the size.
-# Needs: rustup target add wasm32-unknown-unknown
-#        cargo install wasm-bindgen-cli --version <the wasm-bindgen version in Cargo.lock>
+# Installs by itself what it lacks: the browser target (rust-toolchain.toml) and the wasm-bindgen that
+# Cargo.lock asks for (into .cache/wasm-bindgen, a minute, once).
 set -euo pipefail
 caller=$PWD
 cd "$(dirname "$0")/.."
@@ -33,6 +33,14 @@ done
 if ((${#pack[@]})) && ! $single; then
 	echo "build-web.sh: ${pack[*]} needs --single-file" >&2
 	exit 2
+fi
+# The glue's tool must be the library's own version, or it refuses the wasm after all the compiling.
+need=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+own=$PWD/.cache/wasm-bindgen
+[[ $(wasm-bindgen --version 2>/dev/null) == "wasm-bindgen $need" ]] || PATH=$own/bin:$PATH
+if [[ $(wasm-bindgen --version 2>/dev/null) != "wasm-bindgen $need" ]]; then
+	echo "build-web.sh: installing wasm-bindgen $need into .cache/wasm-bindgen (once)" >&2
+	env -u CARGO_TARGET_DIR cargo install -q --locked --force --root "$own" wasm-bindgen-cli --version "$need"
 fi
 cargo build --locked --profile $profile --target wasm32-unknown-unknown -p pav_app
 wasm=${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/shardfall.wasm

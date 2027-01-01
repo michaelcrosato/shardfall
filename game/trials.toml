@@ -30,7 +30,7 @@
 #   crumble, ice   rooms whose floor falls away behind the hero, or slides
 #   hero      where the hero starts; way = the points of the way to the mark (the last one),
 #             which `reach` measures and the tests' player walks
-#   foes      { family = one of these at random, at, n, level, rarity, awake, spread }, or
+#   foes      { family = one of these at random, at, n, level, rarity, awake, asleep, spread }, or
 #             { boss = "hollow_king", at }; waves = { every, n, level, from, family } keep coming
 #   kegs, totems, gold   [[x, z], ...]
 #   spikes [[x, z, phase]]   lava [[x, z, radius]]   gates [[x, z, x2, z2]]
@@ -62,7 +62,7 @@ theme = "ashen_halls"
 rooms = [[-11, -11, 11, 11]]
 hero = [0, 6]
 foes = [
-  { family = ["bonecrusher", "ashdrake", "ghoul"], at = [0, -4], n = 1, level = 7, rarity = "rare", awake = true },
+  { family = ["bonecrusher", "ashdrake", "ghoul"], at = [0, -4], n = 1, level = 4, rarity = "rare", awake = true },
   { family = ["ghoul", "spitter"], at = [0, -7], n = 2, level = 7, awake = true },
 ]
 
@@ -118,7 +118,7 @@ theme = "bone_crypts"
 rooms = [[-11, -11, 11, 11]]
 hero = [0, 8]
 kegs = [[0, -4], [-2.4, -5.6], [2.4, -5.6]]
-foes = [{ family = ["ghoul"], at = [0, -4.6], n = 10, level = 6, awake = false, spread = 0.7 }]
+foes = [{ family = ["ghoul"], at = [0, -4.6], n = 10, level = 6, asleep = true, spread = 0.9 }]
 
 [[trial]]
 id = "spike-run"

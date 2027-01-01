@@ -7,7 +7,8 @@ caches, saved heroes or executables; `git init` if you want to track your change
 
 ## Which route
 - **Make a new game on the engine:** read `docs/MAKE_A_GAME.md` whole. It is the only page
-  you need to start; it begins from the starter game (`crates/pav_core/src/games/`).
+  you need: what each answer costs, two small games to start from (`starter`, somebody walks;
+  `pairs`, the player points and takes), the hook, the page.
 - **Work on the engine or on Shardfall:** read `docs/DOCTRINE.md`, `AGENTS.md` and
   `docs/PROGRESS.md` (Claude Code loads them through `CLAUDE.md`); `docs/DESIGN.md` and
   `docs/GAME.md` when the work touches the design.
@@ -16,9 +17,9 @@ Prompts to give the receiving agent:
 
 > Make a game: read START_HERE.md and docs/MAKE_A_GAME.md, install the Linux packages and
 > build the `pav` CLI. Then make *(your idea, e.g. "a top-down maze where you collect five
-> keys and escape while ghosts patrol")* on the engine, starting from the starter game. Give
-> it a bot that wins and the tests from the guide, check it with the capture tools, tell me
-> how to play it, and end with the engine feedback the guide asks for.
+> keys and escape while ghosts patrol")* on the engine, starting from the template nearest to
+> it. Give it a bot that wins and the tests from the guide, check it with the capture tools,
+> tell me how to play it, and end with the engine feedback the guide asks for.
 
 > Work on the engine: read START_HERE.md, then follow AGENTS.md. *(the task)*
 
@@ -26,13 +27,9 @@ Agents in auto modes may refuse to unpack an archive or run its scripts unless t
 says to; say so in the prompt when you hand over an archive.
 
 ## Linux setup
-Use a Linux machine with Rust installed through rustup. `rust-toolchain.toml` selects
-Rust 1.98.1 automatically. The first build needs network access to download the
-toolchain and dependencies; `Cargo.lock` pins the dependency versions.
-
-On Debian / Ubuntu, install the native build and runtime dependencies below. If
-already running as root, omit `sudo`. On a managed machine, ask its administrator
-to install missing packages.
+Rust through rustup: `rust-toolchain.toml` brings Rust 1.98.1 and the browser's target by
+itself, `Cargo.lock` pins the rest (the first build needs the network). On Debian / Ubuntu,
+without `sudo` when already root:
 
 ```sh
 sudo apt-get update
@@ -41,22 +38,22 @@ sudo apt-get install -y build-essential pkg-config libasound2-dev libudev-dev \
   libxcursor1 libxrandr2 libxi6
 ```
 
-Simulation tools need no display or GPU. Screenshot tools use Vulkan and can use
-Mesa lavapipe (software rendering) on a machine without a GPU. Keep builds on disk
-and limit parallel jobs on machines with little RAM.
+Nothing needs a display or a GPU: pictures come from the graphics card when there is one, else
+from Mesa lavapipe (software). With little RAM, put `CARGO_BUILD_JOBS=4` in front of the builds;
+otherwise don't, it makes them slow.
 
-## Build and inspect headlessly
+## Build and look, headless
 
 ```sh
-CARGO_BUILD_JOBS=4 cargo build --locked -p pav_tools --bin pav
+cargo build --locked -p pav_tools --bin pav        # a minute or two the first time, then 6 seconds
 ./target/debug/pav help
 ./target/debug/pav play scene=starter bot=true seeds=5
 ./target/debug/pav capture scene=world ticks=60 width=640 height=360 out=out/pavilion.png
 ```
 
-`starter` is the starter game; `world` is the pavilion of demo rooms; `town` is Shardfall's
-town; `arena` is the wave arena; `lab` is the Menagerie; `level/1` starts the descent. A room
-key such as `drift` loads that demo by itself. `pav repl` keeps a session across commands:
+`starter` and `pairs` are the templates; `world` is the pavilion of demo rooms; `town` is
+Shardfall's town; `arena` is the wave arena; `lab` is the Menagerie; `level/1` starts the descent.
+A room key such as `drift` loads that demo by itself. `pav repl` keeps a session across commands:
 
 ```sh
 printf 'load scene=world\ngoto room=drift\ncapture width=640 height=360 out=out/drift.png\n' | ./target/debug/pav repl
@@ -70,21 +67,15 @@ every tool. `.mcp.json` exposes the same CLI as the `shardfall` MCP server; run 
 build` above before starting an MCP client, because a first build takes longer than clients
 wait for a server.
 
-## Run the game window
-
-```sh
-CARGO_BUILD_JOBS=4 cargo build --locked -p pav_app
-./target/debug/shardfall --scene starter # the starter game
-./target/debug/shardfall --scene world   # tech demo
-./target/debug/shardfall --scene town    # Shardfall
-```
-
-Without a graphical desktop, use `xvfb-run -a` around the game command, or use the
-headless capture tools above. The demo's F2 menu jumps between rooms. Startup
-settings and hero saves are written next to the game executable.
-
-For Windows cross-compilation and Wine checks, `scripts/setup-linux.sh` installs the
-additional tools and `scripts/build-windows.sh` builds the executables.
+## The browser page, the window, Windows
+- **One HTML file that runs from `file://`:** `scripts/build-web.sh --single-file --scene <key> --out
+  out/game.html` (`--quick` while trying things). `python3 -P scripts/page.py out/game.html` plays
+  it in headless Chromium and says what it saw (Playwright: it tells how to install it).
+- **The window:** `cargo run -p pav_app -- --scene starter` (or `world`, `town`); without a
+  graphical desktop put `xvfb-run -a` in front. F2 jumps between the demo's rooms. Startup
+  settings and hero saves are written next to the executable.
+- **Windows:** `scripts/setup-linux.sh` installs the cross-compiler and Wine, and
+  `scripts/build-windows.sh` builds the executable.
 
 ## The studios (live editing in the window)
 - **Objects:** `scripts/asset-studio.sh`, with `.mcp.studio.json` for the LLM: `assets`,

@@ -1221,6 +1221,43 @@ pub struct RayHit {
 }
 
 impl Sim {
+    /// A camera over a character's shoulder: `back` metres behind its head and `side` to the right of it, nearer
+    /// where a wall is in the way, looking along `yaw` and `pitch` (radians, as `Camera::look`). Where it aims:
+    /// `sim.raycast(c.eye, c.ahead(), 60.0, None)`.
+    pub fn over_shoulder(&self, id: EntityId, yaw: f32, pitch: f32, back: f32, side: f32) -> crate::games::screen::Camera {
+        use crate::games::screen::Camera;
+        let tall = self.state.entities.get(id).and_then(|e| e.character.as_ref()).map_or(1.8, |c| c.height());
+        let head = self.feet(id).unwrap_or_default() + Vec3::Y * (tall - 0.2);
+        let ahead = Camera::look(head, yaw, pitch).ahead();
+        let walls = QueryFilter::default().exclude_sensors().groups(crate::physics::WALLS);
+        let out = |from: Vec3, way: Vec3, far: f32| {
+            let hit = self.state.physics.query_filtered(walls).cast_ray(&Ray::new(from, way), far + 0.2, true);
+            from + way * hit.map_or(far, |(_, t)| (t - 0.2).clamp(0.0, far))
+        };
+        let beside = out(head, Vec3::new(yaw.cos(), 0.0, yaw.sin()) * side.signum(), side.abs());
+        let eye = out(beside, -ahead, back);
+        Camera { fov: 65.0, ..Camera::new(eye, eye + ahead * (back + 6.0)) }
+    }
+
+    /// Where a body has room, as near to `feet` as there is a place: standing free of walls, on a floor, and seen
+    /// from `from` (so not behind one). `from` itself where nothing else is.
+    pub fn room_beside(&self, from: Vec3, feet: Vec3) -> Vec3 {
+        let walls = QueryFilter::default().exclude_sensors().groups(crate::physics::WALLS);
+        let qp = self.state.physics.query_filtered(walls);
+        let body = SharedShape::capsule_y(0.5, crate::character::RADIUS);
+        let fits = |p: Vec3| {
+            let middle = p + Vec3::Y * (0.5 + crate::character::RADIUS + 0.1);
+            let way = p - from;
+            let seen = way.length() < 1e-3
+                || qp.cast_ray(&Ray::new(from + Vec3::Y * 0.9, way.normalize()), way.length(), true).is_none();
+            seen && qp.intersect_shape(Pose::from_translation(middle), body.as_ref()).next().is_none()
+                && qp.cast_ray(&Ray::new(middle, Vec3::NEG_Y), 2.2, true).is_some()
+        };
+        let round = (0..5).flat_map(|k| (0..8).map(move |i| (k as f32 * 0.5, i as f32 * std::f32::consts::FRAC_PI_4)));
+        let places = round.map(|(r, a)| feet + Vec3::new(a.cos(), 0.0, a.sin()) * r);
+        places.into_iter().find(|p| fits(*p)).unwrap_or(from)
+    }
+
     /// Casts a ray against everything except the player (and `exclude`).
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max: f32, exclude: Option<EntityId>) -> Option<RayHit> {
         let mut filter = QueryFilter::default().exclude_sensors();

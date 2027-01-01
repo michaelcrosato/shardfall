@@ -13,6 +13,10 @@ primary_device = "keyboard_mouse"   # or "gamepad"
 # height = 8                   # room volume height (m): above it you are outside (raise for flying)
 entrance = { at = [5, 9], facing = "south" }   # a gap cell in the outer wall, and the way out
 
+# (A game's own level, `crates/pav_core/src/games/<key>.toml`, needs none: it begins at the legend's
+# `marker = "player"`.)
+# player = false                # nobody walks here: a battle seen from above, a board
+
 # Optional: camera defaults while inside (camera parameter names).
 [camera]
 # tilt = 70.0

@@ -51,6 +51,13 @@ for or worked around, most first, and where it stands (2026-12-31):
 | Models of the game's own in every build | **done** (2027-01-01): `Game::MODELS`, `GAME/<key>/<name>` |
 | A browser check that isn't a frame a second, with flags that work | **done** (2027-01-01): `scripts/page.py` |
 | Engine source read to find what to call | **done** (2027-01-01): `pav api` |
+| A first-person or shoulder camera: one's own head in the picture, walls cut away, what is in hand | **done** (2027-01-01): `Camera::look`, `sim.over_shoulder`, `Screen::hold` |
+| Voices (ten of 24 wrote a formant synth) | **done** (2027-01-01): `wave = "voice"`, `SimEvent::speak` |
+| A motion clip played by hand on a character, without guessing flags | **done** (2027-01-01): `sim.play_clip(id, clip, Motion::Once)` |
+| Crowds: bodies that lock or fling each other, and cost a frame | **done** (2027-01-01): circles that give way (`character::weave`), a tenth of the cost |
+| A flash of one's own colour and size; things that last a moment; shots that don't stun | **done** (2027-01-01): `SimEvent::burst`, `Spawn::lasting`, `knockback: 0.0` |
+| Balancing by a rebuild per number | **done** (2027-01-01): `play bot=true seeds=10 vary="bow.cost=40,50,60"` |
+| Playing a page in real time to see its end | **done** (2027-01-01): `page.py .. bot=300 shot` |
 | Split screen | waiting |
 | A build after every edit: minutes on few cores | **done** (2026-12-31): incremental, seconds |
 | Music that follows the game, a bot that can steer a boat | **done** (2026-12-31): `Game::ambience`, `Sim::stick_to` |
@@ -74,6 +81,20 @@ run it in software), 10 for pages (three minutes each), 15 for builds and tests,
 of engine source were read, a third of them to get a click into a game, which ended in a patch of `pav_app`.
 What came of it is in the table above; the numbers now: a page 10 seconds after an edit, a browser check 7,
 twenty bot games one, no source to read for a click. To be run again.
+
+**The second time** (2027-01-01, after the work above; another fresh agent of that model, the same brief): 71
+minutes, 315,000 tokens, 98 calls. No faster by the clock, which says little: another session had the machine at a
+load of 40 to 126 on 32 threads, so a rule's edit took it 30 to 180 seconds instead of 6. What its timeline says:
+6 minutes were its own, the game was playable after 9 and won by its bot after 11; then an hour went into
+- **a fault of ours**: raiders on a narrow road flung each other off it or locked up at the bend, and half the
+  bot's runs never ended. It read `character.rs` and took their colliders out of the world. (Crowds are circles now
+  that give way to one another; its game runs without that, 20 of 20.)
+- **balancing**: ten rounds of edit, build, sweep and test. (`vary=` plays six settings on ten seeds in under a second.)
+- **the page in real time**, twice ten minutes, for a picture of the eighth wave and the end. (`bot=` takes 20 seconds.)
+
+It read 174 KB of source instead of 246, and 58 KB from `api`. Its other points are fixed too: the pause button over
+a game's corner on touch, the pad starting on whatever came first, `room_check` passing over broken models, a run's
+score in a sweep, `page.py` finding its Playwright.
 
 ## Tally of the first test game
 | Asked for | Games | Impact | Status |

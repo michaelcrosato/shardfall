@@ -5,7 +5,7 @@ usage: python3 -P scripts/page.py PAGE.html [STEP ...] [--phone] [--size 1280x72
                                   [--out DIR] [--soft]        (-P, not -I: Playwright is a user package)
 
 It runs on the graphics card at full speed, as a player's browser does (without one, or with --soft, on
-SwiftShader: a frame a second). Steps run in order; places are in the page's pixels, the ones `read` gives:
+SwiftShader, coarser and slower). Steps run in order; places are in the page's pixels, the ones `read` gives:
   wait=S            seconds
   click=X,Y         the mouse            move=X,Y   only moves it
   tap=X,Y           a finger             drag=X,Y,X2,Y2[,S]   a finger slides, over S seconds (0.3)
@@ -14,6 +14,7 @@ SwiftShader: a frame a second). Steps run in order; places are in the page's pix
                     L3 R3 Up Down Left Right; several at once with +
   stick=X,Y[:S]     its left stick, right and down (look=X,Y[:S] the right one), held S seconds (0.5)
   say=TEXT          clicks the words TEXT on the screen (taps them, with --phone)
+  bot=S             the game's own bot plays S seconds of it in a moment (a later wave, the end), then goes on
   read              the words on the screen, with their places
   shot[=NAME]       a picture
   fps               two seconds' frame rate
@@ -29,12 +30,24 @@ page never drew, or an error was logged.
 """
 import argparse
 import json
+import os
 import pathlib
 import sys
 import time
 
-from playwright.sync_api import TimeoutError as Late
-from playwright.sync_api import sync_playwright
+try:
+    from playwright.sync_api import TimeoutError as Late
+    from playwright.sync_api import sync_playwright
+except ModuleNotFoundError:
+    # A checkout's own Python may have it (.env.sh), sourced or not, and so may the checkout this is a worktree of.
+    here = pathlib.Path(__file__).resolve().parent.parent
+    git = here / ".git"
+    main = pathlib.Path(git.read_text().split(": ", 1)[1].strip()).parents[2] if git.is_file() else here
+    own = next((p for p in (d / ".cache/setup/venv/bin/python3" for d in (here, main)) if p.exists()), None)
+    if own and pathlib.Path(sys.prefix) != own.parent.parent:
+        os.execv(own, [str(own), "-P", *sys.argv])
+    sys.exit("page.py needs Playwright and its Chromium:\n"
+             "  python3 -m pip install --user playwright && python3 -m playwright install chromium")
 
 ANY = ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"]
 CARD = [*ANY, "--enable-features=Vulkan", "--use-angle=vulkan"]
@@ -161,6 +174,8 @@ class Page:
             x, y = found[0]["at"]
             self.press(x + 6, y + 8)
             return {"at": [x, y]}
+        elif name == "bot":
+            return self.page.evaluate(f"shardfallHub.play({float(value)})")
         elif name == "read":
             return [[w["text"], *map(int, w["at"])] for w in self.read()]
         elif name == "shot":

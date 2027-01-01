@@ -52,6 +52,14 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         }
         let n = get_u64(a, "seeds", 1)?.clamp(1, 200);
         let scene = s.sim.state.scene.clone();
+        if let Some(vary) = get_str(a, "vary") {
+            let tuned = s.sim.tuned();
+            let players = get_u64(a, "players", 1)?;
+            return vary_game(key, &scene, vary, n, ticks, hz, |sim| {
+                sim.retune(&tuned);
+                fill(sim, players, versus)
+            });
+        }
         let (mut runs, mut not_won) = (Vec::new(), Vec::new());
         let (mut wins, mut ends) = (0, std::collections::BTreeSet::new());
         let (tuned, players) = (s.sim.tuned(), get_u64(a, "players", 1)?);
@@ -62,8 +70,10 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         })?;
         for games::Run { seed, outcome, ticks: played, mut sim } in played {
             ends.insert((played, sim.play().map(|g| g.status(&sim).to_string())));
-            runs.push(match versus {
-                Some(true) => json!([seed, outcome, round2(played as f64 / hz), sim.scores()]),
+            let score = sim.play().and_then(|g| g.score(&sim)).map(|s| s.1);
+            runs.push(match (versus, score) {
+                (Some(true), _) => json!([seed, outcome, round2(played as f64 / hz), sim.scores()]),
+                (_, Some(words)) => json!([seed, outcome, round2(played as f64 / hz), words]),
                 _ => json!([seed, outcome, round2(played as f64 / hz)]),
             });
             if outcome == Outcome::Won {
@@ -76,7 +86,7 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         let mut reply = json!({
             "game": key,
             "wins": format!("{wins}/{n}"),
-            "cols": if versus == Some(true) { "seed outcome seconds [seat, score]" } else { "seed outcome seconds" },
+            "cols": if versus == Some(true) { "seed outcome seconds [seat, score]" } else { "seed outcome seconds score" },
             "runs": runs,
             "not_won": not_won,
         });
@@ -136,6 +146,14 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         s.keep_events();
         s.sync_camera();
         played = Some(round2(t as f64 / hz));
+    } else if a.contains_key("ticks") {
+        // (So many, with nothing pressed: what happens to somebody who does nothing.)
+        let on = |s: &mut Session| {
+            s.sim.step(&pav_core::InputFrame::default());
+            s.keep_events();
+        };
+        (0..ticks).for_each(|_| on(s));
+        s.sync_camera();
     }
     // Several: how each stands.
     let scores = (s.sim.players().len() > 1).then(|| s.sim.scores());
@@ -152,6 +170,95 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         "score": g.score(&s.sim),
         "status": g.status(&s.sim),
     })))
+}
+
+/// Plays every setting of some of the level's numbers on every seed: what each does to the game, in one answer.
+fn vary_game(
+    key: &str,
+    scene: &str,
+    vary: &str,
+    seeds: u64,
+    ticks: u64,
+    hz: f64,
+    begin: impl Fn(&mut pav_core::Sim) -> Result<()> + Sync,
+) -> Result<Output> {
+    let path = format!("crates/pav_core/src/games/{key}.toml");
+    let Some(text) = games::repo_file(&path) else { bail!("vary= needs {path}") };
+    let table: toml::Table = toml::from_str(&text)?;
+    // Every combination of `path=value,value; path=value`.
+    let mut all: Vec<Vec<(String, toml::Value)>> = vec![Vec::new()];
+    for one in vary.split(';').map(str::trim).filter(|v| !v.is_empty()) {
+        let Some((name, values)) = one.split_once('=') else { bail!("vary={one}: write name=value,value") };
+        let values = values.split(',').map(|v| {
+            let v = v.trim();
+            toml::from_str::<toml::Table>(&format!("v = {v}")).map_or_else(|_| v.into(), |mut t| t.remove("v").unwrap())
+        });
+        let values: Vec<toml::Value> = values.collect();
+        all = all
+            .iter()
+            .flat_map(|was| values.iter().map(|v| [&was[..], &[(name.trim().to_owned(), v.clone())]].concat()))
+            .collect();
+    }
+    if all.len() > 24 {
+        bail!("vary= asks for {} settings: 24 at most", all.len());
+    }
+    let mut rows = Vec::new();
+    for set in all {
+        let mut level = table.clone();
+        for (name, value) in &set {
+            let game = level.entry("game").or_insert_with(|| toml::Value::Table(Default::default()));
+            put(game, name, value.clone()).map_err(|e| anyhow::anyhow!("vary={name}: {e}"))?;
+        }
+        let played = games::with_level(key, &toml::to_string(&level)?, || games::sweep(scene, 1..=seeds, ticks, &begin));
+        let Some(played) = played else { bail!("vary=: {key} doesn't read its level with `level_text({key:?}, ..)`") };
+        let mut played = played?;
+        let wins = played.iter().filter(|r| r.outcome == Outcome::Won).count();
+        played.sort_by_key(|r| r.ticks);
+        let secs = |i: usize| round2(played[i].ticks as f64 / hz);
+        let words: std::collections::BTreeMap<String, usize> =
+            played.iter().filter_map(|r| r.sim.play()?.score(&r.sim)).fold(Default::default(), |mut all, s| {
+                *all.entry(s.1).or_default() += 1;
+                all
+            });
+        let mut words: Vec<_> = words.into_iter().collect();
+        words.sort_by_key(|w| std::cmp::Reverse(w.1));
+        let with = set.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(" ");
+        let last = played.len() - 1;
+        rows.push(json!([
+            with,
+            format!("{wins}/{seeds}"),
+            [secs(0), secs(last / 2), secs(last)],
+            words.into_iter().take(4).map(|(w, n)| if n > 1 { format!("{n}x {w}") } else { w }).collect::<Vec<_>>(),
+        ]));
+    }
+    Ok(Output::Json(json!({ "game": key, "cols": "with wins [least, middle, most seconds] scores", "rows": rows })))
+}
+
+/// Puts a value at `a.b.2.c` of a table (a number counts in a list).
+fn put(at: &mut toml::Value, path: &str, value: toml::Value) -> Result<()> {
+    let (first, rest) = path.split_once('.').map_or((path, None), |(a, b)| (a, Some(b)));
+    let next = match at {
+        toml::Value::Array(list) => {
+            let n = list.len();
+            first
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| list.get_mut(i))
+                .ok_or_else(|| anyhow::anyhow!("{first}: a list of {n}, from 0"))?
+        }
+        toml::Value::Table(t) => t.entry(first).or_insert_with(|| match rest {
+            Some(_) => toml::Value::Table(Default::default()),
+            None => value.clone(),
+        }),
+        _ => bail!("{first}: nothing inside a plain value"),
+    };
+    match rest {
+        Some(rest) => put(next, rest, value),
+        None => {
+            *next = value;
+            Ok(())
+        }
+    }
 }
 
 fn round2(x: f64) -> f64 {

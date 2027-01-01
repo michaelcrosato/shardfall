@@ -16,6 +16,11 @@ pub const BITS: InteractionGroups =
 pub const WALKERS: InteractionGroups =
     InteractionGroups { memberships: Group::GROUP_32.complement(), filter: Group::ALL, test_mode: InteractionTestMode::And };
 
+/// What a character's own moves are worked out against: everything but such bits and other characters
+/// (who are upright and round: `character::weave`).
+pub const WALLS: InteractionGroups =
+    InteractionGroups { memberships: Group::GROUP_32.complement(), filter: Group::GROUP_32, test_mode: InteractionTestMode::And };
+
 pub fn entity_tag(id: u32) -> u128 {
     TAG_ENTITY | id as u128
 }

@@ -166,6 +166,11 @@ impl Bot {
                 return f;
             }
             if let Some(lv) = lv {
+                // (On a trial's stage there is nowhere to go on to: after the nearest foe, round what hides it.)
+                if let Some(d) = g.trial.as_ref().filter(|t| t.from == 0).and_then(|_| self.seek(sim, g, lv, me)) {
+                    f.move_dir = Vec2::new(d.x, d.z);
+                    return f;
+                }
                 return self.walk_level(sim, g, lv, me, f);
             }
             if let Some(goal) = self.goal {
@@ -355,6 +360,16 @@ impl Bot {
             }
             _ => None,
         }
+    }
+
+    /// The way to the nearest foe, by the grid.
+    fn seek(&mut self, sim: &Sim, g: &super::Game, lv: &super::mechanics::LevelState, me: Vec3) -> Option<Vec3> {
+        let foes = g.actors.iter().filter(|(_, a)| a.team == Team::Monster && !a.dead && a.tricks.under.is_none());
+        let near = foes.filter_map(|(id, _)| feet_of(sim, *id)).map(|(p, _)| p);
+        let to = near.min_by(|a, b| flat(*a - me).length().total_cmp(&flat(*b - me).length()))?;
+        let (way, _) = self.walk_grid(sim, lv)?.path_near(me, to);
+        let next = way.into_iter().find(|p| flat(*p - me).length() > 0.7)?;
+        Some(steer(sim, me, flat(next - me).normalize_or_zero(), flat(next - me).length().min(1.2)))
     }
 
     /// Nothing to fight: pick up what dropped nearby (what the loot filter would take), like

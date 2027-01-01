@@ -401,6 +401,11 @@
       read: () => new Promise((done) => { bridge.reader = done; }),
       asked: () => !!bridge.reader,
       tell: (json) => { const done = bridge.reader; bridge.reader = null; if (done) done(JSON.parse(json)); },
+      // For checks: the bot of a game of `pav_core::games` plays on for so many seconds of it, as fast as the
+      // page goes; then how it stands. (Not while 52in1 plays a round.)
+      play: (seconds) => new Promise((done) => { bridge.ahead = { seconds, done }; }),
+      wanted: () => { const a = bridge.ahead; const s = a && !a.taken ? a.seconds : 0; if (a) a.taken = true; return s; },
+      played: (json) => { const a = bridge.ahead; bridge.ahead = null; if (a) a.done(JSON.parse(json)); },
       // A shout cast War Cry (the game says so once it went off): counted for checks.
       roared: () => { bridge.roars++; },
       // For checks: the shouts the page heard, taken by the game or not (seconds since it began

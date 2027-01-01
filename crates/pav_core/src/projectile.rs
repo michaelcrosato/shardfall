@@ -18,6 +18,8 @@ pub struct Projectile {
     /// Seconds left.
     pub life: f32,
     pub color: Color,
+    /// How hard it throws whom it hits back, stunned for a moment and safe from shots for 0.6 s. 0: one whom
+    /// nobody plays only flinches, and every shot counts (a tower's arrows).
     pub knockback: f32,
     pub gravity: f32,
     /// The emitter (or character) that fired it; it never hits its owner.

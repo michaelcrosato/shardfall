@@ -58,6 +58,13 @@ pub fn carried(i: &InputFrame) -> InputFrame {
 }
 
 impl crate::sim::SimState {
+    /// Whether somebody plays this character.
+    pub(crate) fn played(&self, id: EntityId) -> bool {
+        self.player == Some(id)
+            || self.players.others.iter().any(|p| p.id == id)
+            || self.game.iter().any(|g| g.party.iter().any(|m| m.id == Some(id)))
+    }
+
     /// Those who play together with `id`, when it is a player's (none where one plays alone).
     pub(crate) fn fellows(&self, id: EntityId) -> Vec<EntityId> {
         let others = self.players.others.iter().map(|p| p.id);

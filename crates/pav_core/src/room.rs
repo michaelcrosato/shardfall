@@ -37,6 +37,19 @@ pub struct Entrance {
     pub facing: Facing,
 }
 
+impl Default for Entrance {
+    /// None given (`is_none`).
+    fn default() -> Self {
+        Self { at: [-1, -1], facing: Facing::South }
+    }
+}
+
+impl Entrance {
+    pub fn is_none(&self) -> bool {
+        self.at == [-1, -1]
+    }
+}
+
 /// An object placed freely in the room (position in layout space: x = column, z = row).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ObjectDef {
@@ -358,6 +371,8 @@ pub struct RoomDef {
     /// cancels its courses. Raise it for rooms you fly in.
     #[serde(default = "room_height")]
     pub height: f32,
+    /// The way in from the corridor. A game's level does without: it begins at its `player` marker.
+    #[serde(default, skip_serializing_if = "Entrance::is_none")]
     pub entrance: Entrance,
     pub layout: Layout,
     /// Free-placed text (positions in layout space).
@@ -476,7 +491,7 @@ impl NpcDef {
 
 impl RoomDef {
     pub fn parse(text: &str) -> Result<RoomDef, String> {
-        let mut def: RoomDef = toml::from_str(text).map_err(|e| e.to_string())?;
+        let mut def: RoomDef = toml::from_str(text).map_err(|e| explain(text, &e))?;
         // A library prop stands still unless the file says otherwise; other objects fall.
         if def.objects.iter().any(|o| o.asset.is_some() && o.body == BodyKind::Dynamic) {
             let raw: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
@@ -532,7 +547,14 @@ impl RoomDef {
             return Err("layout has no map rows".into());
         }
         let [c, r] = self.entrance.at;
-        if c < 0 || r < 0 || c >= w || r >= h {
+        if self.entrance.is_none() {
+            let begins = self.layout.legend.values().any(|t| t.marker.as_deref() == Some("player"));
+            if self.player && !begins {
+                return Err("where does one begin? Give a character of the map `marker = \"player\"` in its legend (a room of \
+                     the halls has `entrance = { at = [5, 9], facing = \"south\" }`, a gap in its outer wall)"
+                    .into());
+            }
+        } else if c < 0 || r < 0 || c >= w || r >= h {
             return Err(format!("entrance {:?} is outside the {w}x{h} map", self.entrance.at));
         }
         let mut missing = Vec::new();
@@ -592,8 +614,28 @@ impl RoomDef {
 
     /// Player start for a standalone room: the "player" marker, else just inside the entrance.
     pub fn local_start(&self) -> Vec3 {
+        if self.entrance.is_none() {
+            let (w, h) = self.layout.extent();
+            return Vec3::new(w as f32 * 0.5, 0.0, h as f32 * 0.5);
+        }
         let [c, r] = self.entrance.at;
         Vec3::new(c as f32 + 0.5, 0.0, r as f32 + 0.5) - self.entrance.facing.dir() * 1.5
+    }
+}
+
+/// What is wrong with a level's text, and how the template has the field it is about.
+fn explain(text: &str, e: &toml::de::Error) -> String {
+    let line = e.span().and_then(|s| text.get(..s.start)).map(|before| {
+        let from = before.rfind('\n').map_or(0, |i| i + 1);
+        text[from..].lines().next().unwrap_or("")
+    });
+    let named = e.message().split('`').nth(1).filter(|_| e.message().starts_with("missing field"));
+    let key = named.or_else(|| line?.split_once('=').map(|(k, _)| k.trim())).unwrap_or("");
+    let says = |l: &str| l.trim_start_matches('#').trim_start().split_once('=').is_some_and(|(k, _)| k.trim() == key);
+    let template = crate::games::repo_file("rooms/_template.toml").unwrap_or_default();
+    match template.lines().find(|l| !key.is_empty() && says(l)) {
+        Some(l) => format!("{e}rooms/_template.toml has: {}", l.trim_start_matches('#').trim()),
+        None => e.to_string(),
     }
 }
 
@@ -652,6 +694,11 @@ pub fn parse_all(sources: &[RoomSource]) -> (Vec<(String, RoomDef)>, Vec<(String
     let mut bad = Vec::new();
     for s in sources {
         match RoomDef::parse(&s.text) {
+            Ok(d) if d.entrance.is_none() && !s.key.starts_with('_') => bad.push((
+                s.key.clone(),
+                "no entrance: a room of the halls needs the gap in its wall, `entrance = { at = [5, 9], facing = \"south\" }`"
+                    .into(),
+            )),
             Ok(d) => ok.push((s.key.clone(), d)),
             Err(e) => bad.push((s.key.clone(), e)),
         }

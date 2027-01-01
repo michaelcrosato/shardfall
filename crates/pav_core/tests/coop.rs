@@ -308,6 +308,15 @@ mod for_everyone {
         sim.run(20, &InputFrame::default());
         let g = game(&sim);
         assert_eq!((g.hero.kills, g.party[0].hero.kills), (0, 1), "hers, not the one's who struck");
+        // Also when the fire goes out in the tick that fells it, and a weaker poison goes on.
+        let foe = sim.spawn_monster("ghoul", 1, Rarity::Normal, at, 8).unwrap();
+        let a = sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap();
+        a.life = 0.01;
+        a.ailments.ignite = Dot { dps: 90.0, time: 0.001, source: Some(ids[0]) };
+        a.ailments.poison = vec![dot(3.0, 1)];
+        sim.run(2, &InputFrame::default());
+        let g = game(&sim);
+        assert_eq!((g.hero.kills, g.party[0].hero.kills), (1, 1));
     }
 
     #[test]

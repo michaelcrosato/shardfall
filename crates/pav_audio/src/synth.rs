@@ -5,6 +5,8 @@
 
 use serde::Deserialize;
 
+use crate::voice::{Throat, spelled};
+
 /// Samples a second of every rendered sound (the mixer plays them at the output's own rate).
 pub const RATE: f32 = 24_000.0;
 
@@ -21,6 +23,8 @@ pub enum Wave {
     Fm,
     /// A plucked string (Karplus-Strong): harp, lute. `damp` 0 rings, 1 is a thud.
     Pluck,
+    /// A throat (`voice`): `say` spells it, `size`, `breath` and `growl` are whose it is.
+    Voice,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
@@ -48,7 +52,7 @@ impl Ramp {
         }
     }
     /// At `k` (0..1) of the way, in even steps of pitch.
-    fn at(&self, k: f32) -> f32 {
+    pub(crate) fn at(&self, k: f32) -> f32 {
         let (a, b) = self.ends();
         if a == b { a } else { a.max(1.0) * (b.max(1.0) / a.max(1.0)).powf(k.clamp(0.0, 1.0)) }
     }
@@ -90,6 +94,14 @@ pub struct Layer {
     pub ring: f32,
     /// -1 left .. 1 right.
     pub pan: f32,
+    /// Voice: the sounds it makes one after another (vowels a e i o u; h s f m n l r w y, and b d k that pop).
+    pub say: String,
+    /// The throat: 1 a man's, 0.85 a woman's, 0.7 a child's, 1.5 an ogre's.
+    pub size: f32,
+    /// 0 a clear voice .. 1 a whisper.
+    pub breath: f32,
+    /// 0 smooth .. 1 a beast's.
+    pub growl: f32,
 }
 
 impl Default for Layer {
@@ -116,6 +128,10 @@ impl Default for Layer {
             cutoff: Ramp::One(9_000.0),
             ring: 0.0,
             pan: 0.0,
+            say: "a".into(),
+            size: 1.0,
+            breath: 0.1,
+            growl: 0.0,
         }
     }
 }
@@ -165,6 +181,8 @@ pub struct Render {
     svf: [f32; 2],
     noise: u32,
     string: Vec<f32>,
+    throat: Throat,
+    say: Vec<(f32, u8)>,
     at: usize,
     pub left: Vec<f32>,
     pub right: Vec<f32>,
@@ -178,7 +196,7 @@ fn noise(s: &mut u32) -> f32 {
 }
 
 /// Takes the corner off a saw's or square's jump, which would whistle otherwise (polyBLEP).
-fn corner(phase: f32, step: f32) -> f32 {
+pub(crate) fn corner(phase: f32, step: f32) -> f32 {
     if phase < step {
         let t = phase / step;
         t + t - t * t - 1.0
@@ -219,6 +237,8 @@ impl Render {
             svf: [0.0; 2],
             noise: 1,
             string: Vec::new(),
+            throat: Throat::default(),
+            say: Vec::new(),
             at: 0,
             left,
             right,
@@ -251,6 +271,9 @@ impl Render {
             let mean = s.iter().sum::<f32>() / len as f32;
             s.iter_mut().for_each(|v| *v = (*v - mean) * 1.8);
             self.string = s;
+        }
+        if l.wave == Wave::Voice {
+            (self.throat, self.say) = (Throat::default(), spelled(&l.say));
         }
         self.noise = n;
     }
@@ -290,6 +313,9 @@ impl Render {
                     freq *= ((t * l.vibrato[0] * std::f32::consts::TAU).sin() * l.vibrato[1] * on / 1200.0).exp2();
                 }
                 let cut = l.cutoff.at(t / secs.max(1e-3)).min(RATE * 0.45);
+                if l.wave == Wave::Voice {
+                    self.throat.shape(&self.say, t / secs.max(1e-3), l.size, l.breath);
+                }
                 g = (std::f32::consts::PI * cut / RATE).tan();
                 q = 2.0 - 1.9 * l.ring.clamp(0.0, 1.0);
             }
@@ -297,6 +323,7 @@ impl Render {
             let mut raw = 0.0;
             match l.wave {
                 Wave::Noise => raw = noise(&mut self.noise),
+                Wave::Voice => raw = self.throat.next(step, l.growl, noise(&mut self.noise)),
                 Wave::Pluck => {
                     let len = self.string.len();
                     let k = i % len;

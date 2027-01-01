@@ -248,6 +248,8 @@ pub struct App {
     /// What its screen offers to take (`pav_ui::pointing`), and whether the mouse went down on one of those:
     /// then it isn't held over the world behind.
     pointing: pav_ui::pointing::Pointing,
+    /// Ticks a check still wants the game's bot to play (`hub::wanted`).
+    bot_left: Option<u64>,
     on_button: bool,
     /// Where a finger tapped such a game's world last.
     tapped: Option<egui::Pos2>,
@@ -376,6 +378,7 @@ impl App {
             unsaved: false,
             game_choice: None,
             pointing: Default::default(),
+            bot_left: None,
             on_button: false,
             tapped: None,
             game_pause: None,
@@ -1485,6 +1488,9 @@ impl App {
         let offers = own.filter(|s| game_input && !self.menu_open && !(s.menu.is_some() && alone));
         let (mut taken, mut over) = (0, 0);
         let points = offers.is_some_and(|s| s.points);
+        if own.is_none() && self.pointing.any() {
+            self.pointing = Default::default();
+        }
         if let Some(s) = offers {
             use pav_core::input::buttons as b;
             use pav_ui::pointing::Hit;
@@ -1507,7 +1513,7 @@ impl App {
                     (held, pressed) = (held | b::PRIMARY, pressed | b::PRIMARY);
                 }
             }
-            if let Some((h, bits)) = q.by_key(s, pressed) {
+            if let Some((h, bits)) = q.by_key(s, pressed, |name| self.input.typed(name)) {
                 hit = Some(h);
                 (held, pressed) = (held & !bits, pressed & !bits);
             }
@@ -1700,7 +1706,8 @@ impl App {
         self.rig.own = own(&curr).filter(|_| !studio_active).map(|c| own(&prev).map_or(c, |p| p.toward(&c, alpha)));
         self.builder.now = self.started.elapsed().as_secs_f64();
         let events: Vec<_> = std::mem::take(&mut *host.shared.events.lock().unwrap());
-        let events = if studio_active { Vec::new() } else { events };
+        // (What happens while a check has the bot run on is no one's to see or hear.)
+        let events = if studio_active || self.bot_left.is_some() { Vec::new() } else { events };
         self.builder.add_events(&events);
         match &curr.game {
             Some(g) if self.keeper.due(g, self.started.elapsed().as_secs_f64()) => {
@@ -2265,6 +2272,30 @@ impl App {
         let ppp = out.pixels_per_point;
         if crate::hub::asked() {
             crate::hub::tell(&pav_ui::headless::words(&out.shapes, self.egui_ctx.zoom_factor()));
+        }
+        // A check has the game's bot play on: some of it every frame, for the page to stay alive.
+        let more = crate::hub::wanted();
+        if more > 0.0 && !crate::hub::active() {
+            self.bot_left = Some((more * curr.config.tick_rate.hz() as f32) as u64);
+        }
+        if let Some(left) = self.bot_left {
+            let did = host.query(move |sim| {
+                let (began, mut did) = (Instant::now(), 0);
+                loop {
+                    let (outcome, ticks) = sim.run_bot((left - did).min(120));
+                    did += ticks;
+                    let over = outcome != pav_core::games::Outcome::Playing;
+                    if over || did >= left || began.elapsed().as_millis() > 60 {
+                        return (did, over || did >= left, outcome, sim.time());
+                    }
+                }
+            });
+            if let Some((did, done, outcome, time)) = did {
+                self.bot_left = (!done).then_some(left - did);
+                if done {
+                    crate::hub::played(&serde_json::json!({ "outcome": outcome, "time": (time * 10.0).round() / 10.0 }));
+                }
+            }
         }
         let prims = self.egui_ctx.tessellate(out.shapes, ppp);
         let mut textures = out.textures_delta;

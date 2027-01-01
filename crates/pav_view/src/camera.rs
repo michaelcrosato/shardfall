@@ -173,6 +173,18 @@ impl CameraRig {
         (fh * t.sin() + Vec3::Y * t.cos()).normalize()
     }
 
+    /// What the picture is about, for shadows and fog to centre on: the focus it follows, or for a game's own
+    /// camera what that looks at (through somebody's eyes, a little ahead), no further than the ground.
+    pub fn center(&self) -> Vec3 {
+        let Some(c) = &self.own else { return self.target };
+        let far = (c.at - c.eye).length();
+        let far = if (1.5..60.0).contains(&far) { far } else { 8.0 };
+        let ahead = self.forward();
+        let over = c.eye.y - self.target.y;
+        let down = if ahead.y < -0.05 && over > 0.0 { over / -ahead.y } else { f32::INFINITY };
+        c.eye + ahead * far.min(down.max(1.0))
+    }
+
     pub fn look_at(&self) -> Vec3 {
         self.target + Vec3::Y * self.current().height_offset
     }

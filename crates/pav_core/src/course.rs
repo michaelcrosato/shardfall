@@ -200,7 +200,14 @@ impl Sim {
     ) {
         let stun = self.config.movement.hit_stun;
         let is_player = self.state.player == Some(id);
+        let light = knockback <= 0.0 && !respawn && !self.plays(id);
         let Some(ch) = self.state.entities.get_mut(id).and_then(|e| e.character.as_mut()) else { return };
+        if light {
+            // (Only said so: it goes on, and the next shot finds it as well.)
+            ch.anim.hit(dir, 0.4);
+            events.push(SimEvent::Hit { pos: at, strength: 0.0, target: Some(id) });
+            return;
+        }
         if ch.invuln > 0.0 {
             return;
         }

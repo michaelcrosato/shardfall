@@ -29,6 +29,7 @@ pub fn sounds_for(ev: &SimEvent) -> Vec<(String, f32, f32)> {
     let one = |name: &str, gain: f32, pitch: f32| vec![(name.to_string(), gain, pitch)];
     match ev {
         SimEvent::Sound { name, gain, pitch, .. } => one(name, *gain, *pitch),
+        SimEvent::Speak { voice, .. } => one(voice, 1.0, 1.0),
         SimEvent::Jump { .. } => one("jump", 1.0, 1.0),
         SimEvent::Land { speed, .. } => one("land", (speed / 14.0).clamp(0.15, 1.0), 1.0),
         SimEvent::Step { .. } => one("step", 1.0, 1.0),
@@ -90,14 +91,14 @@ pub fn sounds_for(ev: &SimEvent) -> Vec<(String, f32, f32)> {
         // (A game of `pav_core::games` that starts anew makes its own.)
         SimEvent::Travel { place: u32::MAX } => Vec::new(),
         SimEvent::Travel { .. } => one("travel", 1.0, 1.0),
-        SimEvent::Spawned { .. } | SimEvent::ExitRoom { .. } => Vec::new(),
+        SimEvent::Spawned { .. } | SimEvent::ExitRoom { .. } | SimEvent::Burst { .. } => Vec::new(),
     }
 }
 
 /// Where an event is heard from (None: everywhere alike).
 pub fn event_pos(ev: &SimEvent) -> Option<Vec3> {
     match ev {
-        SimEvent::Sound { pos, .. } => *pos,
+        SimEvent::Sound { pos, .. } | SimEvent::Speak { pos, .. } => *pos,
         SimEvent::Jump { pos }
         | SimEvent::Land { pos, .. }
         | SimEvent::Step { pos }

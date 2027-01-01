@@ -21,6 +21,7 @@ command, a REPL line and an MCP tool.
 | the level, its `[game]` numbers, your models | `pav play scene=<key>`, `pav capture ..` | no build at all |
 | the rules | `cargo build -p pav_tools --bin pav`, then the same | 6 seconds |
 | anything: does it still play? | `pav play scene=<key> bot=true seeds=20` | a second (seeds run side by side) |
+| a number of the rules, several at once | the same with `vary="bow.cost=40,50,60; lives=8,12"` | a second or two, no build: `[game]` of the level as if it said so |
 | a click, a button, a menu | `pav ui click=[x,y]`, `pav play take=..` | nothing (the same code as the window's) |
 | the page | `scripts/build-web.sh --single-file --quick ..` | 10 seconds (the first time 1-2 minutes) |
 | the page in a browser | `python3 -P scripts/page.py out/mygame.html ..` | 7 seconds, at full speed |
@@ -79,7 +80,6 @@ printf 'load scene=starter\ninput move=[1,0] ticks=60\nplay\ncapture out=out/b.p
   the level: `pav params`). The player's hands are empty; `"bombs.weapon" = "bombs"` gives the
   engine's own.
 - `[game]`: your rules' numbers, free-form; your `build` reads them (`def.game`).
-- `entrance` is required by the format, and not used with a `player` marker or `player = false`.
 
 To see a whole level from above: `camera preset=top`, `set path=camera.distance value=30`, `capture`.
 
@@ -150,14 +150,23 @@ s.camera = Some(Camera { fov: 70.0, ..Camera::new(eye, looked_at) }); // instead
 ```
 - **Taken** comes in `pre`: `match input.raw.taken { 1 => self.send(), n @ 100.. => self.chosen = Some(n as usize -
   100), _ => {} }`, and a menu's row as `input.raw.choice` (1 the first). `raw.over` is what is pointed at.
-  The engine draws buttons and their `key`'s glyph, finds clicks and taps, keeps them on the screen; with a pad
-  the stick goes from one to the next and Cross takes (`first()`: it starts there). `shut` ones
-  can't be taken. A bot takes one alike: `input.raw.taken = 2`.
+  The engine draws buttons and their `key`'s glyph (an action, or a key: `"1"`, `"q"`), finds clicks and taps,
+  keeps them on the screen and clear of a touch screen's pause button; with a pad the stick goes from one to the
+  next and Cross takes (it starts at `first()`, or nearest the middle). `shut` ones can't be taken. A bot takes
+  one alike: `input.raw.taken = 2`.
 - A click on nothing in particular: `input.just(buttons::PRIMARY)`, with `input.aim` the point of the ground.
 - `sim.pop(at, "+2", "#ffd25a")`: a word that floats up and fades. `sim.say("Wave 3")`: centre top for a while.
-- `s.mouse_look = true`: first person, the mouse turns `raw.look`. `s.own_menu = true` hands you Esc and
-  Options as `raw.menu`. `input.raw` also has the sticks and triggers as pushed. `move_dir` is already
-  turned by your camera.
+- **First person:** keep `yaw` and `pitch`, turn them in `pre` (`self.yaw += input.raw.look.x; self.pitch =
+  (self.pitch + input.raw.look.y).clamp(-1.4, 1.4)`), and in `screen`:
+  ```rust
+  s.mouse_look = true;                                        // the mouse, the right stick, or a finger on the right half
+  s.camera = Some(Camera::look(eye, self.yaw, self.pitch));   // eye: sim.feet(player) + Vec3::Y * 1.6
+  s.hold("LIB/core/sword", Vec3::new(0.3, -0.25, 0.6), Vec3::new(-8.0, 20.0 + 60.0 * self.swing, 10.0)); // in view
+  ```
+  One's own body isn't seen, only its shadow. A shot: `sim.raycast(c.eye, c.ahead(), 60.0, None)`.
+- **Over the shoulder:** the same yaw and pitch, `s.camera = Some(sim.over_shoulder(player, yaw, pitch, 2.6, 0.6))`.
+- `s.own_menu = true` hands you Esc and Options as `raw.menu`. `input.raw` also has the sticks and triggers as
+  pushed. `move_dir` is already turned by your camera.
 - **Start again, next level:** `sim.play_scene(None)` or `sim.play_scene(Some("2"))` in `pre` or
   `post` builds `<key>` or `<key>/2` at the end of the tick; what `keep` returns goes with it.
 - **Another place beside the level** (a cellar, a shop): `sim.add_set("cellar", def)` in `build`, then
@@ -174,14 +183,15 @@ s.camera = Some(Camera { fov: 70.0, ..Camera::new(eye, looked_at) }); // instead
 | Pickups, scenery | `sim.put(asset, at, yaw)`, or a plain shape: `sim.spawn(Spawn::new("gem", pos).visual(Visual::new(shape, Color::hex("#7fe3ff"))).behavior(Behavior::Spin { speed }))`; `sim.despawn(id)` |
 | Moving platforms, emitters | `Behavior::Move`, `Rotate`, `Emitter`, `Spawner`, or `[[object]]` in the level |
 | Vehicles | `vehicle = { kind = "car" }` (`"boat"`, `"helicopter"`) on an `[[object]]`, or `sim.spawn_vehicle(..)`. E gets in and out, `sim.enter_vehicle(who, id)` seats them. A bot holds `sim.stick_to(id, point)`; `sim.drive_to(id, point, pace)` is a rival's driver |
-| Shots | `sim.state.projectiles.spawn(Projectile { pos, vel, radius, life, color, knockback, gravity, owner, team, damage })`, stopped by walls; `Team::Enemy` shots hit characters (a `Hit` event), `Team::Player` shots things with `health` |
+| Shots | `sim.state.projectiles.spawn(Projectile { pos, vel, radius, life, color, knockback, gravity, owner, team, damage })`, stopped by walls; `Team::Enemy` shots hit characters (a `Hit` event; with `knockback: 0.0` nobody is thrown or stunned and every shot counts), `Team::Player` shots things with `health` |
 | Pathfinding | `nav::NavGrid::for_room(sim)` (the level's walkable grid); `grid.path(from, to)`; `grid.flow(goal, reach)` steers many chasers at once |
-| Effects | push `SimEvent`s: `Coin`, `Pickup`, `Hit`, `Explosion`, `Shot`, `Land`...: seen and heard |
+| Effects | push `SimEvent`s: `Coin`, `Pickup`, `Hit`, `Explosion`, `Shot`, `Land`...: seen and heard. In a colour and size of yours, silent: `SimEvent::burst(pos, "#ffcc66", 0.8)`. A thing for a moment: `Spawn::new(..).visual(..).lasting(0.3)` |
 | Sounds | `events.push(SimEvent::sound("name", pos))`, of `sound/sounds.toml` or your `SOUNDS` (`[sound.NAME]`, the same format). `audio_capture sound=NAME picture=out/s.png` shows it |
+| Voices | `events.push(SimEvent::speak("voice.woman", "Who goes there?", pos))`: a murmur with the line's rhythm and melody, in any language (`man`, `woman`, `child`, `old`, `ogre`, `imp`, or a sound of yours with `wave = "voice"`); show the words with `s.label`. Cries and grunts: a sound whose layer has `say = "rau", growl = 0.8` |
 | Music | the level's `[sound] music = "depths"` (`sound/music.toml`), or your own `[music.NAME]` in `SOUNDS`: bars of notes, parts that come in by `intensity` |
 | Colours | `Color::hex("#7fe3ff")`, `Color::mix(a, b, 0.5)` gives hex for a screen or a look |
 | Looks | the level's `[view]`; `pav look` lists looks and filters |
-| Animation | characters animate by themselves; motion clips: `pav assets shelf=clip`, then `clips = ["SET/Clip"]` on an `[[npc]]` |
+| Animation | characters animate by themselves. One of 437 motion clips (`pav assets kind=clip find=wave`): `sim.play_clip(id, "SET/Clip", Motion::Once)`, `Gesture` (arms only, it walks on), `Loop`, `Hold` (stays down); it says how long it takes. In the level: `clips = ["SET/Clip"]` on an `[[npc]]` |
 
 ## Several players in one world
 `const SEATS: u32 = 4`, and your rules go over `sim.players()` (each one's `seat`, character `id` and
@@ -221,7 +231,7 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 | Same every time? | `record_save path=out/r.json` (`matches`: it plays it again at once); `rewind`, `snapshot_save`/`snapshot_load` |
 | Is it fast? | `pav bench scene=<key> ticks=1200` |
 | Does it still pass? | `cargo test -p pav_core --test <key>`, `cargo clippy -p pav_core --all-targets -- -D warnings`, `cargo fmt --all` |
-| The page, once | `python3 -P scripts/page.py out/mygame.html wait=2 read say="Next wave" shot fps`, and with `--phone tap=420,200`: clicks, taps, keys, pad, the words on the screen, pictures, frames a second, errors |
+| The page, once | `python3 -P scripts/page.py out/mygame.html wait=2 read say="Next wave" bot=200 shot bot=600 read shot fps`, and with `--phone tap=420,200`: clicks, taps, keys, pad, the words on the screen, pictures, frames a second, errors; `bot=S` has your bot play S seconds of it in a moment (a later wave, the end) |
 
 ## Ship it
 - **Browser, one file:** `scripts/build-web.sh --single-file --scene <key> --title "My Game"

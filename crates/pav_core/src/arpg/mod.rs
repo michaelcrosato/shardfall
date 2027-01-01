@@ -44,7 +44,7 @@ use crate::frame::{Ambience, SimEvent};
 use crate::input::{InputFrame, buttons};
 use crate::params::{ParamVisitor, Tunable};
 use crate::sim::Sim;
-use brain::{AGGRO_RANGE, Brain, PACK_RANGE, SLEEP_RANGE, SkillOption};
+use brain::{AGGRO_RANGE, Brain, PACK_RANGE, SLEEP_RANGE, SkillOption, WAKE_RANGE};
 use combat::*;
 use data::{Behavior, data};
 use hero::Hero;
@@ -741,11 +741,21 @@ impl Game {
             let Some((feet, _)) = feet_of(sim, *id) else { continue };
             let Some((hf, _)) = nearest(feet).map(|k| heroes[k]) else { continue };
             let a = &self.actors[id];
-            if !a.dead && a.tricks.under.is_none() && !a.brain.as_ref().unwrap().aggro && flat(hf - feet).length() < AGGRO_RANGE {
+            let b = a.brain.as_ref().unwrap();
+            let range = if b.asleep { WAKE_RANGE } else { AGGRO_RANGE };
+            if !a.dead && a.tricks.under.is_none() && !b.aggro && flat(hf - feet).length() < range {
                 woke.push((a.pack, feet));
             }
         }
+        self.sleepers(sim, &ids);
+        // (One of them calls out.)
+        let mut called = Vec::new();
         for (pack, at) in woke {
+            if !called.contains(&pack) {
+                called.push(pack);
+                let one = ids.iter().find(|id| self.actors[id].pack == pack && self.actors[id].boss.is_none());
+                events.extend(one.and_then(|id| self.cry(sim, *id, 0.8, 1.0)));
+            }
             for id in &ids {
                 let Some((feet, _)) = feet_of(sim, *id) else { continue };
                 let a = self.actors.get_mut(id).unwrap();
@@ -780,6 +790,14 @@ impl Game {
                 ch.dormant = asleep;
             }
             if asleep {
+                continue;
+            }
+            // One in a wall (born or thrown there) falls for ever and stays where it is: out beside it.
+            let falls = sim.state.entities.get(id).and_then(|e| e.character.as_ref()).map_or(0.0, |c| c.air_time);
+            if falls > 1.2 && feet.y > -1.5 && !self.actors[&id].dead {
+                let open = self.level.as_ref().and_then(|l| l.nav.as_ref()).and_then(|n| Some(n.center(n.nearest_open(feet)?)));
+                let home = self.actors[&id].brain.as_ref().unwrap().home;
+                sim.set_position(id, open.unwrap_or(home) + Vec3::Y * 0.05);
                 continue;
             }
             let target = nearest(feet);
@@ -1211,27 +1229,20 @@ impl Game {
         if ail.shock.1 <= 0.0 {
             ail.shock.0 = 0.0;
         }
+        // What eats at it most is what fells it, and whoever laid that on gets the kill (also in the tick it
+        // burns out).
         let mut dot = 0.0;
-        for x in [&mut ail.bleed, &mut ail.ignite] {
-            if x.time > 0.0 {
-                dot += x.dps * dt;
-                x.time -= dt;
-            }
-        }
-        for p in &mut ail.poison {
-            dot += p.dps * dt;
-            p.time -= dt;
-        }
-        ail.poison.retain(|p| p.time > 0.0);
-        // What eats at it most is what fells it, and whoever laid that on gets the kill.
         let mut eats: Vec<(EntityId, f32)> = Vec::new();
-        for x in [&ail.ignite, &ail.bleed].into_iter().chain(&ail.poison).filter(|x| x.time > 0.0) {
+        for x in [&mut ail.ignite, &mut ail.bleed].into_iter().chain(&mut ail.poison).filter(|x| x.time > 0.0) {
+            dot += x.dps * dt;
+            x.time -= dt;
             let Some(by) = x.source else { continue };
             match eats.iter_mut().find(|e| e.0 == by) {
                 Some(e) => e.1 += x.dps,
                 None => eats.push((by, x.dps)),
             }
         }
+        ail.poison.retain(|p| p.time > 0.0);
         let killer = eats.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a }).map(|e| e.0);
         a.life -= dot * a.sheet.taken;
         a.life = (a.life + a.sheet.life_regen * dt).min(a.sheet.life_max);
@@ -1411,6 +1422,10 @@ impl Game {
             element: dmg.main_element() as u8,
             crit: dmg.crit,
         });
+        // A blow that hurts is heard from who takes it.
+        if team == Team::Hero && !killed && total >= life_max * 0.07 {
+            events.push(self.groan(target, "hurt", feet));
+        }
         if killed {
             // A crushing blow bursts it apart.
             if team == Team::Monster && (dmg.crit || total >= life_max * 0.6 || shattered) {
@@ -1544,6 +1559,67 @@ impl Game {
         }
     }
 
+    /// Who sleeps and is struck wakes, and those lying round who is awake do.
+    fn sleepers(&mut self, sim: &mut Sim, ids: &[EntityId]) {
+        let asleep: Vec<EntityId> =
+            ids.iter().copied().filter(|id| self.actors[id].brain.as_ref().is_some_and(|b| b.asleep)).collect();
+        if asleep.is_empty() {
+            return;
+        }
+        let up: Vec<(u32, Vec3)> = ids
+            .iter()
+            .filter(|id| self.actors[id].brain.as_ref().is_some_and(|b| b.aggro) && !self.actors[id].dead)
+            .filter_map(|id| Some((self.actors[id].pack, feet_of(sim, *id)?.0)))
+            .collect();
+        for id in asleep {
+            let Some((feet, _)) = feet_of(sim, id) else { continue };
+            let a = self.actors.get_mut(&id).unwrap();
+            let pack = a.pack;
+            let b = a.brain.as_mut().unwrap();
+            if a.dead || b.aggro || up.iter().any(|u| u.0 == pack && flat(u.1 - feet).length() < WAKE_RANGE) {
+                (b.asleep, b.aggro) = (false, true);
+                sim.stop_clip(id);
+            }
+        }
+    }
+
+    /// Puts one to sleep where it stands: it lies down, when it has two legs.
+    pub(crate) fn lull(&mut self, sim: &mut Sim, id: EntityId) {
+        let Some(b) = self.actors.get_mut(&id).and_then(|a| a.brain.as_mut()) else { return };
+        (b.asleep, b.aggro) = (true, false);
+        let who = sim.state.entities.get(id).and_then(|e| e.character.as_ref()).and_then(|c| c.puppet.as_ref());
+        if who.is_some_and(|p| p.body == crate::puppet::BodyPlan::Biped) {
+            sim.play_clip(id, brain::SLEEPING, crate::clips::Motion::Loop);
+        }
+    }
+
+    /// A monster's cry, by its kind (`cry.spider.skitterer` in sound/sounds.toml, or what is nearest to it there):
+    /// the larger the deeper, and no two alike.
+    fn cry(&self, sim: &Sim, id: EntityId, loud: f32, high: f32) -> Option<SimEvent> {
+        let a = self.actors.get(&id).filter(|a| a.team == Team::Monster)?;
+        let (feet, height) = feet_of(sim, id)?;
+        let body = sim.state.entities.get(id)?.character.as_ref()?.puppet.as_ref().map_or(Default::default(), |p| p.body);
+        let name = match &a.boss {
+            Some(b) => format!("cry.boss.{}", b.key),
+            None => format!("cry.{}.{}", format!("{body:?}").to_lowercase(), a.family),
+        };
+        // (Nobody has the same throat: a few semitones either way.)
+        let own = ((id.0.wrapping_mul(2_654_435_761) >> 24) as f32 / 255.0 - 0.5) * 0.24;
+        let pitch = high * (1.0 + own) * if a.boss.is_some() { 1.0 } else { (0.45 / a.radius.max(0.2)).sqrt().clamp(0.7, 1.3) };
+        Some(SimEvent::Sound { name: name.into(), pos: Some(feet + Vec3::Y * height * 0.8), gain: loud, pitch })
+    }
+
+    /// What is heard of a hero in pain (`hurt`, `death`): `hurt.ysolde`.
+    fn groan(&self, id: EntityId, what: &str, feet: Vec3) -> SimEvent {
+        let who = if Some(id) == self.hero_id {
+            Some(&self.hero)
+        } else {
+            self.party.iter().find(|m| m.id == Some(id)).map(|m| &m.hero)
+        };
+        let name = format!("{what}.{}", who.map_or("", |h| h.character.as_str()));
+        SimEvent::Sound { name: name.into(), pos: Some(feet + Vec3::Y * 1.5), gain: 1.0, pitch: 1.0 }
+    }
+
     /// Something died: rewards for the hero, or the hero is down.
     pub(crate) fn kill(&mut self, sim: &mut Sim, id: EntityId, events: &mut Vec<SimEvent>) {
         let Some((feet, _)) = feet_of(sim, id) else { return };
@@ -1563,6 +1639,12 @@ impl Game {
         let (raised, hoard, powder) =
             (a.tricks.raised, a.has_power(powers::PowerKind::Hoard), a.power(powers::PowerKind::Powder));
         events.push(SimEvent::Slain { pos: feet, size: radius });
+        // (Not all of a pack at once.)
+        if team == Team::Monster && (was_boss || !id.0.is_multiple_of(3)) {
+            events.extend(self.cry(sim, id, if was_boss { 1.3 } else { 0.9 }, 0.86));
+        } else if team == Team::Hero {
+            events.push(self.groan(id, "death", feet));
+        }
         if let Some(p) = burst {
             self.death_burst(sim, team, feet, life_max / rarity.life_mult(), p);
         }

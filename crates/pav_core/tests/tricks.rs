@@ -264,3 +264,81 @@ fn a_lit_bomb_stays_where_it_was() {
     assert_eq!(g.place, pav_core::arpg::Place::Town);
     assert!(g.charges.is_empty() && g.fallen.is_empty());
 }
+
+/// Who sleeps lies there, whoever walks by at a distance; a step beside them, a blow or a mate who is up wakes them.
+#[test]
+fn a_sleeping_pack_lies_there_until_it_is_woken() {
+    let mut sim = Sim::new("trial/powder-nap", 3).unwrap();
+    let pack: Vec<EntityId> = game(&sim).actors.iter().filter(|(_, a)| a.team == Team::Monster).map(|(id, _)| *id).collect();
+    let asleep = |sim: &Sim| {
+        let of = |id: &&EntityId| game(sim).actors[*id].brain.as_ref().is_some_and(|b| b.asleep);
+        pack.iter().filter(of).count()
+    };
+    let at: Vec<Vec3> = pack.iter().map(|id| sim.feet(*id).unwrap()).collect();
+    sim.run(120, &InputFrame::default());
+    assert_eq!(asleep(&sim), pack.len());
+    assert!(pack.iter().zip(&at).all(|(id, at)| near(sim.feet(*id).unwrap(), *at) < 0.3), "none has stirred");
+    // Nine metres off it sleeps on, where one awake would have come.
+    stand(&mut sim, at[0] + Vec3::Z * 9.0);
+    sim.run(60, &InputFrame::default());
+    assert_eq!(asleep(&sim), pack.len());
+    // One is struck: up it gets, and those beside it, and so on.
+    blow(&mut sim, pack[0], 1.0);
+    sim.run(90, &InputFrame::default());
+    assert_eq!(asleep(&sim), 0);
+}
+
+/// A brood is called where a hero can see it, not from rooms away without end.
+#[test]
+fn a_brood_is_called_in_sight_of_a_hero() {
+    let mut sim = arena();
+    let caller = spawn(&mut sim, "ghoul", Vec3::new(0.0, 0.1, -9.0));
+    let a = sim.state.game.as_mut().unwrap().actors.get_mut(&caller).unwrap();
+    a.powers.push(pav_core::arpg::powers::Power { kind: pav_core::arpg::powers::PowerKind::Summon, a: 3.0, b: 1.0 });
+    a.brain.as_mut().unwrap().aggro = true;
+    let brood = |sim: &Sim| game(sim).actors.values().filter(|a| a.master == Some(caller)).count();
+    let hero = hero(&sim);
+    sim.set_position(hero, Vec3::new(0.0, 0.1, 9.0));
+    for _ in 0..180 {
+        sim.set_position(caller, Vec3::new(0.0, 0.1, -9.0));
+        sim.run(1, &InputFrame::default());
+    }
+    assert_eq!(brood(&sim), 0, "18 m off");
+    sim.set_position(hero, Vec3::new(0.0, 0.1, 2.0));
+    sim.run(90, &InputFrame::default());
+    assert!(brood(&sim) >= 3);
+}
+
+/// A brood whose mother stands by a wall is born on this side of it, and one that is in a wall after all gets out.
+#[test]
+fn nobody_stays_in_a_wall() {
+    let mut sim = Sim::new("level/12", 11).unwrap();
+    sim.run(5, &InputFrame::default());
+    // Round every start there is a wall within a few metres: wherever one is asked for, there is room.
+    let me = sim.feet(hero(&sim)).unwrap();
+    for i in 0..64 {
+        let a = i as f32 * 0.7;
+        let want = me + Vec3::new(a.cos(), 0.0, a.sin()) * (1.0 + i as f32 * 0.2);
+        let at = sim.room_beside(me, want);
+        assert!(at == me || sim.raycast(me + Vec3::Y * 0.9, at - me, (at - me).length(), None).is_none(), "behind a wall: {at}");
+        for way in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            assert!(sim.raycast(at + Vec3::Y * 0.9, way, 0.25, None).is_none(), "against a wall: {at}");
+        }
+    }
+    // Put into a pillar or a wall, it comes out.
+    let wall = (1..60).map(|i| me + Vec3::X * i as f32 * 0.5).find(|p| sim.room_beside(me, *p) != *p).expect("a wall");
+    let stuck = spawn(&mut sim, "ghoul", wall);
+    sim.set_position(stuck, wall + Vec3::X * 0.3);
+    sim.state.game.as_mut().unwrap().actors.get_mut(&stuck).unwrap().brain.as_mut().unwrap().aggro = true;
+    let hero = hero(&sim);
+    for _ in 0..180 {
+        // (Nobody is to die of this.)
+        for id in [hero, stuck] {
+            let a = sim.state.game.as_mut().unwrap().actors.get_mut(&id).unwrap();
+            (a.sheet.life_max, a.life) = (1.0e5, 1.0e5);
+        }
+        sim.run(1, &InputFrame::default());
+    }
+    let ch = sim.state.entities.get(stuck).unwrap().character.as_ref().unwrap();
+    assert!(ch.air_time < 0.5 && ch.grounded, "falls for {} s", ch.air_time);
+}

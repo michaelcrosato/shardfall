@@ -217,6 +217,18 @@ pub enum SimEvent {
         gain: f32,
         pitch: f32,
     },
+    /// A flash and sparks in a colour of a game's own (`SimEvent::burst`).
+    Burst {
+        pos: Vec3,
+        color: crate::color::Color,
+        size: f32,
+    },
+    /// Somebody says a line (`SimEvent::speak`): a murmur in their voice, a sound with a layer of `wave = "voice"`.
+    Speak {
+        voice: std::borrow::Cow<'static, str>,
+        text: String,
+        pos: Option<Vec3>,
+    },
 }
 
 impl SimEvent {
@@ -233,6 +245,19 @@ impl SimEvent {
     /// Plays the sound `name` at `pos`.
     pub fn sound(name: &'static str, pos: Vec3) -> Self {
         Self::Sound { name: name.into(), pos: Some(pos), gain: 1.0, pitch: 1.0 }
+    }
+
+    /// A flash and sparks at `pos` in a colour of your own, about `size` metres wide, with a light as strong: a shot
+    /// that lands (0.3), a tower that goes up (1.5). Nothing is heard: push a sound of yours with it.
+    pub fn burst(pos: Vec3, color: &str, size: f32) -> Self {
+        Self::Burst { pos, color: crate::color::Color::hex(color), size }
+    }
+
+    /// Says `text` at `pos` in `voice` (`voice.man`, `voice.woman`, `voice.child`, `voice.ogre`, or a sound of your
+    /// own with a layer of `wave = "voice"`): a murmur with the rhythm and melody of the line, no words one makes
+    /// out, in any language. Show the words yourself (`Screen::label`, `Sim::say`).
+    pub fn speak(voice: &'static str, text: impl Into<String>, pos: Vec3) -> Self {
+        Self::Speak { voice: voice.into(), text: text.into(), pos: Some(pos) }
     }
 }
 

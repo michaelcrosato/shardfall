@@ -86,7 +86,7 @@ crates/
               whatever crosses the waterline, splashes, blasts and rain; drawn as a dynamic mesh),
               assets.rs (`emit_asset`: a library asset drawn from game state each frame),
               interpolation between ticks, visual settings (ViewSettings)
-  pav_audio   sound from text: synth.rs (layers: waves, plucked strings, FM, filters; rendered
+  pav_audio   sound from text: synth.rs (layers: waves, plucked strings, FM, a voice, filters; rendered
               once per take and kept), bank.rs (sound/sounds.toml and music.toml, a game's own on
               top), music.rs (the notation), mixer.rs (voices, the sequencer, reverb, volumes,
               ducking, limit), events.rs (which sound a simulation event makes), listen.rs

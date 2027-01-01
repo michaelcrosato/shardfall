@@ -82,8 +82,10 @@ pub struct Foes {
     pub n: u32,
     pub level: u32,
     pub rarity: Option<Rarity>,
-    /// Hunting the hero from the start (else asleep until they come close).
+    /// Hunting the hero from the start (else once they see them).
     pub awake: bool,
+    /// Lying asleep, until somebody is beside them or strikes one.
+    pub asleep: bool,
     /// Metres between them (0: a loose pack).
     pub spread: f32,
 }
@@ -524,6 +526,9 @@ fn spawn_group(sim: &mut Sim, g: &mut Game, fam: &str, f: &Foes, at: Vec3) {
             && let Some(b) = g.actors.get_mut(&id).and_then(|a| a.brain.as_mut())
         {
             b.aggro = f.awake;
+            if f.asleep {
+                g.lull(sim, id);
+            }
         }
     }
 }

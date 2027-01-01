@@ -643,7 +643,7 @@ pub fn transition_loop(time: f32, secs: f32) -> f32 {
     }
 }
 
-fn v3(c: Color) -> Vec3 {
+pub(crate) fn v3(c: Color) -> Vec3 {
     Vec3::from(c.0)
 }
 
@@ -672,6 +672,11 @@ enum EffectKind {
         radius: f32,
     },
     Dust,
+    /// A flash in a colour, this wide (`SimEvent::burst`; its sparks are particles).
+    Flash {
+        color: Vec3,
+        size: f32,
+    },
     /// A burst of small spheres in a colour (hits, splashes, respawns).
     Burst {
         color: [f32; 3],
@@ -871,6 +876,11 @@ impl ViewBuilder {
                 SimEvent::Explosion { pos, radius } => {
                     self.effects.push(Effect { kind: EffectKind::Explosion { radius: *radius }, pos: *pos, start: self.now })
                 }
+                SimEvent::Burst { pos, color, size } => self.effects.push(Effect {
+                    kind: EffectKind::Flash { color: v3(*color), size: *size },
+                    pos: *pos,
+                    start: self.now,
+                }),
                 SimEvent::Land { pos, speed } if *speed > 6.0 => {
                     self.effects.push(Effect { kind: EffectKind::Dust, pos: *pos, start: self.now })
                 }
@@ -950,6 +960,25 @@ impl ViewBuilder {
                             s.group = 0xfff1;
                             scene.sdfs.push(s);
                         }
+                    }
+                }
+                EffectKind::Flash { color, size } => {
+                    let long = 0.12 + 0.08 * size.min(2.0);
+                    if t < long {
+                        let fade = 1.0 - t / long;
+                        let mut s = SdfInstance::sphere(e.pos, size * 0.32 * (0.5 + 0.5 * fade) * fade.sqrt(), color);
+                        s.style = Style::Unlit;
+                        s.emissive = 1.2 * fade;
+                        s.flags = rs::flags::NO_SHADOW | rs::flags::NO_CUT;
+                        s.group = 0xfff2;
+                        scene.sdfs.push(s);
+                        scene.point_lights.push(rs::PointLight {
+                            position: e.pos + Vec3::Y * 0.3,
+                            color: color * 2.2 * fade,
+                            radius: 1.2 + size * 2.2,
+                            shadows: false,
+                            halo: false,
+                        });
                     }
                 }
                 EffectKind::Burst { color, up } => {
@@ -1219,7 +1248,7 @@ impl ViewBuilder {
         scene.sun.color = tint(&l.sun_color, Vec3::new(1.0, 0.95, 0.86)) * l.sun_intensity;
         scene.sun.shadows = l.shadows;
         scene.sun.shadow_radius = l.shadow_radius;
-        scene.sun.shadow_center = rig.target;
+        scene.sun.shadow_center = rig.center();
         scene.ambient.sky = tint(&l.sky_color, scene.ambient.sky) * l.ambient;
         scene.ambient.ground = tint(&l.ground_color, scene.ambient.ground) * l.ambient;
         scene.clear_color = v3(Color::try_hex(&settings.sky).unwrap_or(Color::hex("#8fb8d8")));
@@ -1255,17 +1284,28 @@ impl ViewBuilder {
             .and_then(|id| curr.objects.iter().find(|o| o.id == id))
             .and_then(|o| o.puppet.as_ref().map(|p| focus - Vec3::Y * p.feet_offset))
             .unwrap_or(focus);
+        // A game's own camera opens the walls only from above: through somebody's eyes or over a shoulder a house
+        // has its roof, and what stands in front is what one looks at.
+        let eye = scene.camera.eye;
+        let (above, apart) = match rig.own {
+            Some(_) => (eye.y > feet.y + c.cut_above, eye.distance(feet + Vec3::Y * 0.9) > 1.2),
+            None => (true, true),
+        };
         scene.cutaway = rs::Cutaway {
             focus: feet + Vec3::Y * 0.9,
             // The pavilion's plaza is open sky: nothing over the player to hide, and the rift
             // into Shardfall stands taller than the cut.
-            height_cut: c.height_cut && curr.focus_is_player && curr.hud.plaza.is_none(),
+            height_cut: c.height_cut && above && curr.focus_is_player && curr.hud.plaza.is_none(),
             cut_height: feet.y + c.cut_above,
             cut_radius: c.cut_radius,
-            fade: c.fade && curr.focus_is_player,
+            fade: c.fade && apart && curr.focus_is_player,
             fade_radius: c.fade_radius,
             // Low cameras look through walls: cut away everything in front of the player.
-            front_cut: if c.front_cut && curr.focus_is_player && rig.current().tilt < c.front_cut_below { 0.9 } else { 0.0 },
+            front_cut: if c.front_cut && rig.own.is_none() && curr.focus_is_player && rig.current().tilt < c.front_cut_below {
+                0.9
+            } else {
+                0.0
+            },
             // Kerbs, steps and wall stubs up to this height stay too: walls cut down to a
             // floor plan, rather than a hole into the sky.
             keep_below: feet.y + 0.25,
@@ -1514,7 +1554,7 @@ impl ViewBuilder {
         let env_end = (scene.meshes.len(), scene.sdfs.len(), scene.dynamic.len());
         scene.fog = rs::Fog {
             enabled: settings.fog,
-            center: rig.target,
+            center: rig.center(),
             start: settings.fog_start,
             end: settings.fog_end,
             color: scene.clear_color,
@@ -1571,7 +1611,16 @@ impl ViewBuilder {
             match &o.puppet {
                 Some(p) => {
                     let def = p.def.as_deref().unwrap_or(&curr.puppet_def);
+                    let (sdfs, meshes) = (scene.sdfs.len(), scene.meshes.len());
                     emit_puppet(&mut scene, def, &o, p, cam_fwd, settings.style);
+                    // Through its own eyes nobody sees themselves, but for their shadow.
+                    let from = scene.camera.eye - (o.pos - Vec3::Y * p.feet_offset);
+                    let tall = 2.0 * p.feet_offset;
+                    if rig.own.is_some() && from.x.hypot(from.z) < 0.5 && (0.0..tall + 0.5).contains(&from.y) {
+                        scene.sdfs[sdfs..].iter_mut().for_each(|s| s.flags |= rs::flags::ONLY_SHADOW);
+                        scene.meshes[meshes..].iter_mut().for_each(|m| m.flags |= rs::flags::ONLY_SHADOW);
+                        continue;
+                    }
                     // A small hitbox (bullet hell) shows as a glowing dot of its true size over
                     // the head: hits test a vertical column of that radius.
                     let hitbox = curr.config.movement.hitbox;
@@ -1632,6 +1681,7 @@ impl ViewBuilder {
             scene.sdfs.push(sd);
         }
         self.emit_effects(&mut scene);
+        emit_held(&mut scene, prev, curr, alpha);
         scenery.sort_unstable();
         mark_objects(&mut scene, env_end, &scenery);
         if settings.style == StyleOverride::PerObject {
@@ -1926,6 +1976,41 @@ fn emit_puppet(scene: &mut Scene, def: &PuppetDef, o: &RenderObject, p: &PuppetF
             group: o.id.0 + 2,
             material: 0,
         });
+    }
+}
+
+/// What a game holds in view (`Screen::hold`): drawn near and small, which looks the same and goes into no wall.
+fn emit_held(scene: &mut Scene, prev: &RenderFrame, curr: &RenderFrame, alpha: f32) {
+    const NEAR: f32 = 0.25;
+    let held = |f: &'_ RenderFrame| f.hud.screen.as_ref().map(|s| s.held.clone()).unwrap_or_default();
+    let (was, now) = (held(prev), held(curr));
+    let (eye, ahead) = (scene.camera.eye, scene.camera.forward);
+    let up = scene.camera.view.row(1).truncate();
+    let right = ahead.cross(up);
+    // (A model's front is +z, its +x then lies on the left.)
+    let frame = Quat::from_mat3(&glam::Mat3::from_cols(-right, up, ahead));
+    for (i, h) in now.iter().enumerate() {
+        let (at, turn) = match was.get(i).filter(|w| w.asset == h.asset) {
+            Some(w) => (w.at.lerp(h.at, alpha), w.turn.lerp(h.turn, alpha)),
+            None => (h.at, h.turn),
+        };
+        let t = turn * std::f32::consts::PI / 180.0;
+        let rot = frame * Quat::from_rotation_y(-t.x) * Quat::from_rotation_x(-t.y) * Quat::from_rotation_z(t.z);
+        let grip = pav_core::props::resolve_parts(&h.asset, 0).ok().and_then(|p| p.sockets.get("grip").map(|s| s.pos));
+        let pos = eye + (right * at.x + up * at.y + ahead * at.z - rot * grip.unwrap_or_default()) * NEAR;
+        let (sdfs, meshes) = (scene.sdfs.len(), scene.meshes.len());
+        let place = crate::assets::Placement { pos, rot, scale: NEAR, id: 0x7e00 + i as u32 };
+        if let Err(e) = crate::assets::emit_asset(scene, &h.asset, place, 0, &Default::default()) {
+            static SAID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+            let mut said = SAID.lock().unwrap();
+            if said.as_deref() != Some(e.as_str()) {
+                log::warn!("Screen::hold: {e}");
+                *said = Some(e);
+            }
+        }
+        let alone = rs::flags::NO_SHADOW | rs::flags::NO_CUT;
+        scene.sdfs[sdfs..].iter_mut().for_each(|s| s.flags |= alone);
+        scene.meshes[meshes..].iter_mut().for_each(|m| m.flags |= alone);
     }
 }
 

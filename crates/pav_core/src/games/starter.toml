@@ -5,7 +5,6 @@
 
 name = "Starter"
 about = "Collect every shard while slimes chase you."
-entrance = { at = [8, 12], facing = "south" }   # required by the format; the `P` marker is the start
 
 # The rules' numbers (starter.rs `Rules`). Running from the repository, `pav` reads this file at
 # each `load`: edit, then `load scene=starter` or `play bot=true seeds=10`, no rebuild.

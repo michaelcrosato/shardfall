@@ -435,6 +435,9 @@ pub struct Spawn {
     pub hazard: Option<Hazard>,
     #[serde(default)]
     pub soft: Option<crate::softbody::SoftDef>,
+    /// Gone by itself after so many seconds (`lasting`).
+    #[serde(default)]
+    pub lasting: Option<f32>,
 }
 
 fn quat_identity() -> Quat {
@@ -465,6 +468,7 @@ impl Spawn {
             region: None,
             hazard: None,
             soft: None,
+            lasting: None,
         }
     }
     /// What it looks like: a plain shape.
@@ -491,6 +495,11 @@ impl Spawn {
     /// What it does by itself: spin, go to and fro, give off things.
     pub fn behavior(mut self, b: Behavior) -> Self {
         self.behavior = b;
+        self
+    }
+    /// Gone by itself after so many seconds: a flash, a splinter, a puff.
+    pub fn lasting(mut self, seconds: f32) -> Self {
+        self.lasting = Some(seconds);
         self
     }
     pub fn restitution(mut self, r: f32) -> Self {

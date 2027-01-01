@@ -39,6 +39,30 @@ pub const QUICK: u8 = 32;
 /// loop's final key without changing how that clip plays in the game.
 pub const CLAMP: u8 = 128;
 
+/// How a clip goes on a character (`Sim::play_clip`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    /// Once; then it moves by itself again.
+    Once,
+    /// Once, with the chest, head and arms only: it can walk meanwhile.
+    Gesture,
+    /// Round and round, until another clip or `Sim::stop_clip`.
+    Loop,
+    /// Once, and held at its end: fallen, sitting.
+    Hold,
+}
+
+impl Motion {
+    pub(crate) fn flags(self) -> u8 {
+        match self {
+            Motion::Once => ONCE | QUICK,
+            Motion::Gesture => ONCE | QUICK | UPPER,
+            Motion::Loop => 0,
+            Motion::Hold => CLAMP | QUICK,
+        }
+    }
+}
+
 /// Seconds a clip takes to fade in or out.
 pub const FADE: f32 = 0.25;
 
@@ -840,6 +864,11 @@ impl ClipLib {
     pub fn name_of(&self, id: u32) -> Option<String> {
         let (i, name) = self.by_id.get(&id)?;
         Some(format!("{}/{name}", self.sets[*i].set))
+    }
+
+    /// Every clip there is, as `SET/Clip`.
+    pub fn names(&self) -> Vec<String> {
+        self.sets.iter().flat_map(|s| s.clips.keys().map(move |c| format!("{}/{c}", s.set))).collect()
     }
 
     /// `SET/Clip`, or a bare `Clip` name (the first set that has it), case-insensitive.

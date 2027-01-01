@@ -95,6 +95,13 @@ struct Deck {
     leaving: bool,
 }
 
+/// A line being said: whose voice, and its syllables to come, each so many output frames after now.
+struct Talk {
+    voice: Arc<str>,
+    left: VecDeque<(f64, Key, Play)>,
+    wet: f32,
+}
+
 const BLOCK: usize = 64;
 const MOST: usize = 72;
 
@@ -109,6 +116,7 @@ pub struct Mixer {
     voices: Vec<Voice>,
     decks: Vec<Deck>,
     decks_made: u32,
+    talks: Vec<Talk>,
     intensity: f32,
     toward: f32,
     reverb: Reverb,
@@ -130,6 +138,7 @@ impl Mixer {
             voices: Vec::new(),
             decks: Vec::new(),
             decks_made: 0,
+            talks: Vec::new(),
             intensity: 0.0,
             toward: 0.0,
             reverb: Reverb::new(rate),
@@ -156,6 +165,7 @@ impl Mixer {
         self.bank = bank;
         self.takes.clear();
         self.jobs.clear();
+        self.talks.clear();
         self.warm();
     }
 
@@ -227,6 +237,65 @@ impl Mixer {
             wet: s.wet,
             part: None,
         });
+    }
+
+    /// Says a line in a voice (a sound with a `voice` layer): a murmur, its rhythm and melody from the text.
+    /// Who speaks again stops what they were saying.
+    pub fn speak(&mut self, name: &str, text: &str, p: Play) {
+        let bank = self.bank.clone();
+        let Some((name, s)) = bank.sound(name).filter(|(_, s)| s.layers.iter().any(|l| l.wave == crate::synth::Wave::Voice))
+        else {
+            log::warn!("no voice '{name}': a sound with a layer of `wave = \"voice\"` (sound/sounds.toml, `voice`)");
+            return;
+        };
+        self.talks.retain(|t| *t.voice != *name);
+        self.voices.retain(|v| v.sound.strip_prefix(name).is_none_or(|rest| !rest.starts_with('~')));
+        let beat = self.rate as f64 / s.pace.clamp(1.0, 20.0) as f64;
+        let mut at = (p.delay.max(0.0) + 0.05) as f64 * self.rate as f64;
+        let mut left = VecDeque::new();
+        for syl in crate::voice::syllables(text) {
+            at += syl.after as f64 * beat;
+            // (Long or short by a few steps, so what was said once is there for the next time.)
+            let long = (syl.long * 6.0).round() / 6.0;
+            let hold = (long as f64 * beat / self.rate as f64 * 100.0) as u32;
+            let key = Key { sound: format!("{name}~{}", syl.say).into(), take: 0, freq: 0, hold };
+            self.later(key.clone(), &crate::voice::saying(s, &syl.say));
+            left.push_back((
+                at,
+                key,
+                Play { gain: p.gain * syl.loud * s.volume, pitch: p.pitch * syl.pitch, pan: p.pan, delay: 0.0 },
+            ));
+            at += long as f64 * beat;
+        }
+        self.talks.push(Talk { voice: name.into(), left, wet: s.wet });
+    }
+
+    /// Starts the syllables that are due within `frames`.
+    fn talk(&mut self, frames: usize) {
+        let bank = self.bank.clone();
+        let mut talks = std::mem::take(&mut self.talks);
+        for t in &mut talks {
+            t.left.iter_mut().for_each(|s| s.0 -= frames as f64);
+            while let Some((at, key, p)) = t.left.pop_front_if(|s| s.0 <= 0.0) {
+                let Some((_, s)) = bank.sound(&t.voice) else { break };
+                let said = key.sound.rsplit('~').next().unwrap_or("a").to_owned();
+                let take = self.take(&key, &crate::voice::saying(s, &said));
+                let a = (p.pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+                let gain = p.gain * std::f32::consts::SQRT_2;
+                self.add(Voice {
+                    take,
+                    sound: key.sound,
+                    at: 0.0,
+                    step: (RATE / self.rate * p.pitch) as f64,
+                    wait: (at + frames as f64).max(0.0) as u64,
+                    gain: [a.cos() * gain, a.sin() * gain],
+                    wet: t.wet,
+                    part: None,
+                });
+            }
+        }
+        talks.retain(|t| !t.left.is_empty());
+        self.talks = talks;
     }
 
     fn add(&mut self, v: Voice) {
@@ -398,6 +467,7 @@ impl Mixer {
             }
         }
         self.sequence(n);
+        self.talk(n);
         let mut fx = [[0.0f32; BLOCK]; 2];
         let mut tune = [[0.0f32; BLOCK]; 2];
         let mut send = [0.0f32; BLOCK];

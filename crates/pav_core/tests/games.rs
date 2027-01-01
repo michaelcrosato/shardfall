@@ -3,7 +3,9 @@
 //! the rest of the simulation. Copy these tests for a new game.
 
 use glam::Vec3;
+use pav_core::clips::Motion;
 use pav_core::games::{GAMES, Outcome, sweep};
+use pav_core::room::RoomDef;
 use pav_core::{InputFrame, Sim, SimState};
 
 #[test]
@@ -343,4 +345,119 @@ fn a_levels_settings_can_be_tables() {
     let paths = room("[view]\nbloom = 0.5\n\"light.sun_elevation\" = 38.0");
     assert_eq!(room("[view]\nbloom = 0.5\n[view.light]\nsun_elevation = 38.0"), paths);
     assert_eq!(paths.len(), 2);
+}
+
+/// A mistake in a level says what was meant: the template's own line for that field.
+#[test]
+fn a_level_with_a_mistake_is_told_the_right_form() {
+    let level = |top: &str, cell: &str| {
+        let text = format!("{top}\n[layout]\n[[layout.layer]]\ny = 0\nmap = \"S.\"\n[layout.legend.S]\n{cell}\n");
+        RoomDef::parse(&text).map(|_| ()).unwrap_err()
+    };
+    let e = level("entrance = [2, 2]", "marker = \"player\"");
+    assert!(e.contains("entrance = { at = [5, 9], facing = \"south\" }"), "{e}");
+    let e = level("", "marker = \"player\"\nblocks = [{ y0 = -0.5, y1 = \"0\" }]");
+    assert!(e.contains("_template.toml has: blocks = [{"), "{e}");
+    let e = level("", "blocks = [{ y0 = -0.5, y1 = 0 }]");
+    assert!(e.contains("marker = \"player\""), "nowhere to begin: {e}");
+    // With a start, or with nobody to start, a level needs no way in.
+    for top in ["", "player = false"] {
+        let cell = if top.is_empty() { "marker = \"player\"" } else { "marker = \"stone\"" };
+        let text = format!("{top}\n[layout]\n[[layout.layer]]\ny = 0\nmap = \"S.\"\n[layout.legend.S]\n{cell}\n");
+        RoomDef::parse(&text).unwrap();
+    }
+}
+
+/// A clip on a character: once and on by itself, held at its end, round and round; an unknown one is refused.
+#[test]
+fn a_game_plays_clips_on_its_characters() {
+    let mut sim = Sim::new("starter", 1).unwrap();
+    let at = sim.feet(sim.state.player.unwrap()).unwrap() + Vec3::new(1.5, 0.0, 0.0);
+    let id = sim.spawn_npc("guide", at, 0.0, Default::default(), None, None);
+    let playing = |sim: &Sim| {
+        let a = &sim.state.entities.get(id).unwrap().character.as_ref().unwrap().anim;
+        (a.clip != 0, a.clip_w)
+    };
+    let idle = InputFrame::default();
+    let secs = sim.play_clip(id, "CMU/Wave_Hello", Motion::Once).unwrap();
+    assert!((0.3..12.0).contains(&secs), "{secs} s");
+    sim.run(12, &idle);
+    assert_eq!(playing(&sim), (true, 1.0));
+    sim.run((secs * 60.0) as u64 + 20, &idle);
+    assert_eq!(playing(&sim), (false, 0.0), "over, and on as before");
+    for how in [Motion::Hold, Motion::Loop] {
+        sim.play_clip(id, "CMU/Wave_Hello", how).unwrap();
+        sim.run((secs * 60.0) as u64 * 2 + 60, &idle);
+        assert_eq!(playing(&sim), (true, 1.0), "{how:?}");
+        sim.stop_clip(id);
+        sim.run(30, &idle);
+        assert_eq!(playing(&sim), (false, 0.0));
+    }
+    assert_eq!(sim.play_clip(id, "NOBODY/HasThis", Motion::Once), None);
+    assert_eq!(sim.play_clip(pav_core::EntityId(9999), "CMU/Wave_Hello", Motion::Once), None);
+}
+
+/// Over the shoulder: behind and beside the head, and no further than a wall leaves room for.
+#[test]
+fn a_camera_over_the_shoulder_stays_out_of_walls() {
+    let mut sim = Sim::new("starter", 1).unwrap();
+    sim.run(5, &InputFrame::default());
+    let me = sim.state.player.unwrap();
+    let eye = |sim: &Sim, yaw: f32| sim.over_shoulder(me, yaw, 0.0, 2.6, 0.6).eye - sim.feet(me).unwrap();
+    // Looking north (-z): south of the head, and east of it.
+    let at = eye(&sim, 0.0);
+    assert!((at - Vec3::new(0.6, 1.5, 2.6)).length() < 0.1, "{at}");
+    // (Over a low wall it may look.) Backed up against a high one, as near as that is, and this side of it.
+    let mut sim = Sim::new("level/1", 1).unwrap();
+    let me = sim.state.player.unwrap();
+    sim.run(300, &InputFrame { move_dir: glam::Vec2::new(0.0, 1.0), ..Default::default() });
+    let c = sim.over_shoulder(me, 0.0, 0.0, 2.6, 0.0);
+    let at = c.eye - sim.feet(me).unwrap();
+    assert!((0.0..1.0).contains(&at.z), "{at}");
+    assert!(sim.raycast(c.eye, Vec3::NEG_Z, 0.1, None).is_none(), "not inside it");
+}
+
+/// A shot that doesn't throw back leaves who it hits walking, and the next one counts as well; and what is made
+/// to last a moment is gone after it.
+#[test]
+fn light_shots_all_count_and_short_lived_things_go() {
+    use pav_core::projectile::{Projectile, Team};
+    let hits = |knockback: f32| {
+        let mut sim = Sim::new("starter", 1).unwrap();
+        let at = Vec3::new(3.0, 0.0, 3.0);
+        let id = sim.spawn_npc("raider", at, 0.0, Default::default(), None, None);
+        let mut n = 0;
+        for _ in 0..10 {
+            let feet = sim.feet(id).unwrap();
+            sim.state.projectiles.spawn(Projectile {
+                pos: feet + Vec3::new(-1.0, 1.0, 0.0),
+                vel: Vec3::X * 20.0,
+                radius: 0.1,
+                life: 1.0,
+                color: pav_core::Color::WHITE,
+                knockback,
+                gravity: 0.0,
+                owner: None,
+                team: Team::Enemy,
+                damage: 1.0,
+            });
+            for _ in 0..6 {
+                sim.step(&InputFrame::default());
+                let struck = |e: &&pav_core::SimEvent| matches!(e, pav_core::SimEvent::Hit { target: Some(t), .. } if *t == id);
+                n += sim.drain_events().iter().filter(struck).count();
+            }
+        }
+        (n, sim.feet(id).unwrap().distance(at))
+    };
+    let (light, moved) = hits(0.0);
+    assert!(light == 10 && moved < 0.3, "{light} of 10 counted, {moved} m off");
+    let (hard, _) = hits(5.0);
+    assert!(hard < 4, "{hard}: thrown back, and safe for a moment");
+
+    let mut sim = Sim::new("starter", 1).unwrap();
+    let puff = sim.spawn(pav_core::Spawn::new("puff", Vec3::Y).lasting(0.5));
+    sim.run(28, &InputFrame::default());
+    assert!(sim.state.entities.get(puff).is_some());
+    sim.run(4, &InputFrame::default());
+    assert!(sim.state.entities.get(puff).is_none());
 }
