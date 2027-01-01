@@ -132,7 +132,10 @@ pub struct App {
     view: ViewSettings,
     /// View settings before the room's `[view]` table and pad overrides were applied, and
     /// which room / pad state they belong to.
-    scenery: crate::rooms::Scenery,
+    /// The camera and the look of the place the player is in, and the light on the way there.
+    place: pav_view::place::Place,
+    placed: bool,
+    dusk: crate::rooms::Dusk,
     /// The player is in the plaza's rift: they went through it once, and come out before it
     /// takes them again.
     in_rift: bool,
@@ -156,6 +159,8 @@ pub struct App {
     watcher: Option<RoomWatcher>,
     editor: Editor,
     audio: Option<pav_audio::AudioOut>,
+    /// Whose sounds it has: the `games` game being played, or none.
+    bank_of: Option<&'static str>,
     audio_settings: AudioSettings,
     /// Tick at which the app last pushed its config (the sim's copy is adopted after that).
     config_push_tick: u64,
@@ -164,8 +169,6 @@ pub struct App {
     feel: FeelOverlay,
     physics: PhysicsOverlay,
     quit: bool,
-    /// Camera and look from before the game started (restored when leaving it).
-    game_saved: Option<(CameraParams, ViewSettings)>,
     /// The Look & Filters window and the look layer over `view`.
     look_ui: crate::look_ui::LookUi,
     animation_ui: crate::animation_ui::AnimationUi,
@@ -276,7 +279,9 @@ impl App {
             host: None,
             rig: CameraRig::default(),
             view: ViewSettings::default(),
-            scenery: Default::default(),
+            place: Default::default(),
+            placed: false,
+            dusk: Default::default(),
             in_rift: false,
             sim_config: SimConfig::default(),
             app_settings: AppSettings {
@@ -307,6 +312,7 @@ impl App {
             watcher: None,
             editor: Editor::default(),
             audio: None,
+            bank_of: None,
             audio_settings: AudioSettings { master: 0.8, sfx: 1.0, music: 0.7, footsteps: true },
             config_push_tick: 0,
             latency: Latency::default(),
@@ -314,7 +320,6 @@ impl App {
             feel: FeelOverlay::default(),
             physics: PhysicsOverlay::default(),
             quit: false,
-            game_saved: None,
             look_ui: crate::look_ui::LookUi::load(),
             animation_ui: crate::animation_ui::AnimationUi::new(settings.animation_studio),
             studio_mode: StudioMode::World,
@@ -499,7 +504,7 @@ impl App {
             let st = UiInput::new(&self.egui_ctx, &window, gfx.device.limits().max_texture_dimension_2d as usize);
             Ok((st, String::new()))
         })?;
-        let bank = std::sync::Arc::new(pav_audio::Bank::load(""));
+        let bank = std::sync::Arc::new(pav_audio::Bank::of(None));
         self.audio = stage("audio", || match pav_audio::AudioOut::start(bank) {
             Ok(a) => {
                 let d = format!("{} @ {} Hz", a.device, a.sample_rate);
@@ -724,7 +729,7 @@ impl App {
         let pad = &mut self.input.pad;
         pad.left = Vec2::ZERO;
         pad.right = Vec2::ZERO;
-        pad.held = 0;
+        (pad.held, pad.tapped) = (0, 0);
         pad.zoom = 0.0;
         pad.rotate = 0.0;
     }
@@ -798,13 +803,13 @@ impl App {
     fn load_scene(&mut self, name: &str) {
         let Some(host) = &self.host else { return };
         let (scene, seed) = (name.to_string(), self.settings.seed);
-        let cfg = self.sim_config.clone();
         host.exec(move |sim| {
-            // Keep the hero: save, build the scene, put them back in.
+            // Keep the hero: save, build the scene, put them back in. (With what the player
+            // tuned, not the settings of the place they left.)
             crate::save::save_from(sim);
             match Sim::new(&scene, seed) {
                 Ok(mut fresh) => {
-                    fresh.config = cfg;
+                    fresh.retune(&sim.tuned());
                     crate::save::restore_into(&mut fresh);
                     *sim = fresh;
                 }
@@ -812,16 +817,13 @@ impl App {
             }
         });
         self.scene_name = name.to_string();
-        self.rig.params = CameraParams { yaw: self.rig.params.yaw, ..self.rig.params.clone() };
         log::info!("loaded {}", self.scene_name);
     }
 
     /// Resets the whole scene (menu).
     fn reset(&mut self) {
         if let Some(host) = &self.host {
-            let cfg = self.sim_config.clone();
             host.exec(move |sim| {
-                sim.config = cfg;
                 crate::save::save_from(sim);
                 if let Err(e) = sim.reset() {
                     log::error!("reset failed: {e:#}");
@@ -943,6 +945,11 @@ impl App {
     /// The fixed system layer: never rebinds, works in every room.
     fn handle_key(&mut self, code: KeyCode) {
         let Some(host) = &self.host else { return };
+        // In a round on 52in1 the hub keeps the time and everyone plays the same game: no tools.
+        use KeyCode::*;
+        if self.round.is_some() && matches!(code, F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 | F12) {
+            return;
+        }
         if self.studio_mode == StudioMode::Animation {
             if let Some(p) = host.frames().1.animation_preview.as_ref() {
                 let args = match code {
@@ -1231,7 +1238,7 @@ impl App {
             crate::hub::playing();
         }
         let game_input = !self.menu_open && !ui_wants_keys && !covered;
-        let rewinding = game_input && self.studio_mode == StudioMode::World && self.input.rewind_held();
+        let rewinding = game_input && self.round.is_none() && self.studio_mode == StudioMode::World && self.input.rewind_held();
         host.set_control(|c| c.rewinding = rewinding);
 
         let (prev, curr, curr_at, tick_wall) = host.frames();
@@ -1312,47 +1319,30 @@ impl App {
                 // The simulation changed its configuration (room overrides): adopt it.
                 self.sim_config = (*curr.config).clone();
             }
-            // The camera and the look of where the player is. Into Shardfall, the pavilion's come
-            // off before the game's go on; out of it, the other way round.
+            // The camera and the look of where the player is (the same as in an agent's captures).
             let game_mode = curr.game.is_some();
-            if game_mode {
-                self.scenery.update(&curr, &mut self.rig, &mut self.view);
+            let here = pav_view::place::Here::of(&curr);
+            let next = self.place.changes(&here);
+            if next.any {
+                if next.place && self.placed {
+                    // Walking from one into the next the light changes on the way; another scene
+                    // is just there.
+                    if !game_mode && !self.place.in_game() {
+                        self.dusk.leave(self.dusk.shown(&self.view));
+                    }
+                    if next.camera {
+                        self.rig.blend_from_current(0.6);
+                    }
+                }
+                self.place.update(&here, &mut self.rig.params, &mut self.view);
+                self.placed = true;
             }
-            // Entering or leaving Shardfall: its controls, camera and look.
+            self.dusk.tick(dt);
+            // Entering or leaving Shardfall: its controls.
             if game_mode != self.input.game {
                 self.input.game = game_mode;
                 self.input.bindings = if game_mode { crate::input::Bindings::game() } else { crate::input::Bindings::default() };
-                self.rig.blend_from_current(0.5);
-                if game_mode {
-                    self.game_saved = Some((self.rig.params.clone(), self.view.clone()));
-                    self.rig.params = CameraParams {
-                        tilt: 56.0,
-                        yaw: 0.0,
-                        distance: 15.5,
-                        fov: 40.0,
-                        ortho: false,
-                        follow_lag: 0.06,
-                        height_offset: 0.8,
-                    };
-                    let v = &mut self.view;
-                    v.bloom = 0.55;
-                    v.bloom_threshold = 1.0;
-                    v.sky = "#14161c".into();
-                    v.light.sun_elevation = 52.0;
-                    v.light.sun_azimuth = 35.0;
-                    v.light.sun_intensity = 0.95;
-                    v.light.ambient = 0.5;
-                    v.saturation = 1.08;
-                    v.fog = false;
-                } else if let Some((cam, view)) = self.game_saved.take() {
-                    self.rig.params = cam;
-                    self.view = view;
-                }
             }
-            if !game_mode {
-                self.scenery.update(&curr, &mut self.rig, &mut self.view);
-            }
-            self.scenery.tick(dt);
             self.game_frame = curr.game.clone();
             if !game_mode {
                 self.game_ui.close_all();
@@ -1368,7 +1358,6 @@ impl App {
                     self.game_place = Some(g.place);
                     self.arrival = Some(Instant::now());
                     self.game_ui.panel = None;
-                    pav_view::arpg::place_look(g, &mut self.view);
                 }
             }
         } else {
@@ -1416,7 +1405,9 @@ impl App {
         // Touch: the stick, the buttons and auto-attack.
         let touch_game = curr.game.as_deref().filter(|_| game_input).map(|g| (g, feet, facing));
         let rig = &self.rig;
-        let intent = self.touch.intent(touch_game, |v| rig.relative_move(v), self.prefs.auto_attack);
+        // (The assist is a touch screen's: on a pad or keys the player strikes.)
+        let assist = self.prefs.auto_attack && self.input.last_device == Device::Touch && !self.game_ui.any_open();
+        let intent = self.touch.intent(touch_game, |v| rig.relative_move(v), assist);
         if game_input {
             held |= intent.held;
             pressed |= intent.pressed;
@@ -1623,6 +1614,10 @@ impl App {
             host.exec(|sim| crate::save::save_from(sim));
         }
         if let Some(a) = &self.audio {
+            if self.bank_of != curr.hud.play {
+                self.bank_of = curr.hud.play;
+                a.bank(std::sync::Arc::new(pav_audio::Bank::of(self.bank_of)));
+            }
             let (_, right) = self.rig.ground_axes();
             let l = pav_audio::Listener { pos: self.rig.target, right };
             for e in &events {
@@ -1661,7 +1656,7 @@ impl App {
             }
         }
         // The look layer (Look & Filters) over the scene's own settings.
-        let mut view = self.scenery.shown(&self.view);
+        let mut view = self.dusk.shown(&self.view);
         self.look_ui.apply(&mut view);
         // A round on a software GPU (the hub's test runs up to four copies on SwiftShader): the
         // lightest drawing, so every copy keeps up with the round. Real GPUs draw as chosen.
@@ -1802,7 +1797,7 @@ impl App {
         self.touch.swipes.begin_frame();
         let touch = &mut self.touch;
         let auto_attack = self.prefs.auto_attack;
-        let tips = touch_ui && !self.prefs.tips_seen && self.started.elapsed().as_secs_f32() < 45.0;
+        let hints = !self.prefs.tips_seen;
         let mut prefs = self.prefs.clone();
         let portal = self.game_frame.as_ref().is_some_and(|g| g.place != pav_core::arpg::Place::Town);
         let state = self.egui_state.as_mut().unwrap();
@@ -1877,16 +1872,19 @@ impl App {
         if curr.hud.plaza.is_none() {
             self.plaza_saved = None;
         }
-        let (hero, best_run) = self
-            .plaza_saved
-            .get_or_insert_with(|| {
-                let hero = match crate::save::load() {
-                    crate::save::Saved::Hero(h, _) => Some((h.name.clone(), h.level)),
-                    _ => None,
+        let (hero, best_run) = match &curr.hud.plaza {
+            None => (None, 0),
+            Some(_) => {
+                let read = || {
+                    let hero = match crate::save::load() {
+                        crate::save::Saved::Hero(h, _) => Some((h.name.clone(), h.level)),
+                        _ => None,
+                    };
+                    (hero, crate::save::best().run)
                 };
-                (hero, crate::save::best().run)
-            })
-            .clone();
+                self.plaza_saved.get_or_insert_with(read).clone()
+            }
+        };
         let plaza_covered =
             menu_open || studio_active || animation_ui.open || asset_ui.open || creature_ui.open || self.language_open;
         let plaza_view = curr.hud.plaza.map(|hud| pav_ui::plaza::View {
@@ -1944,9 +1942,10 @@ impl App {
                 let map_hidden = touch.swipes.is_gone(egui::Id::new("minimap"), 0);
                 let covered = menu_open || game_ui.any_open() || look_ui.open || guide.station || guide.field;
                 let points = game_frame.as_ref().and_then(|g| g.inv.as_ref()).map(|i| i.points).unwrap_or(0);
-                touch.draw(&ctx, &crate::touch::View { game: game_frame.as_deref(), auto_attack, map_hidden, points, covered });
-                if tips && !covered {
-                    ui::touch_tips(&ctx, game_frame.is_some(), &mut touch.swipes);
+                let game = game_frame.as_deref();
+                // (Nothing over the title: a tap anywhere begins.)
+                if !title_up {
+                    touch.draw(&ctx, &crate::touch::View { game, auto_attack, map_hidden, points, covered, hints });
                 }
             }
             if card_visible && !menu_open && hud.card(&ctx, device) {
@@ -2057,9 +2056,9 @@ impl App {
                 }
             }
             if !touch_ui && !menu_open {
-                let map = game_frame.as_ref().is_some_and(|g| g.level.is_some());
                 if !title_up {
-                    ui::hint_bar(&ctx, &hint_prompts(device, game_frame.is_some(), map), pad_style, game_frame.is_some());
+                    let hints = hint_prompts(device, game_frame.as_deref(), round.is_some());
+                    ui::hint_bar(&ctx, &hints, pad_style, game_frame.is_some());
                 }
             }
         });
@@ -2079,7 +2078,7 @@ impl App {
             self.game_ui.map = false;
             sw.restore(big);
         }
-        if !self.prefs.tips_seen && sw.is_gone(egui::Id::new("touch_tips"), 0) {
+        if !self.prefs.tips_seen && self.touch.moved && self.touch.cast {
             self.prefs.tips_seen = true;
             crate::save::save_prefs(&self.prefs);
         }
@@ -2489,23 +2488,28 @@ impl App {
     /// Uses a plaza station (`pav_core::plaza`): the rift into Shardfall, a studio, a panel.
     fn use_station(&mut self, key: &str) {
         use pav_ui::tools::Tool;
+        let lead = |app: &mut Self, saved| {
+            if let Some(scene) = pav_core::plaza::leads_to(key, saved) {
+                app.load_scene(scene);
+            }
+        };
         match key {
             "shardfall" => {
                 // Into the game: the saved hero in Emberwatch, a new one straight down into the
                 // first level. A save this build can't read is not replaced without asking.
                 match crate::save::load() {
                     crate::save::Saved::Hero(..) => {
-                        self.load_scene("town");
+                        lead(self, true);
                         self.toast(pav_core::t!("plaza.shardfall.arrive"));
                     }
-                    crate::save::Saved::Nothing => self.load_scene("level/1"),
+                    crate::save::Saved::Nothing => lead(self, false),
                     crate::save::Saved::Unreadable => {
                         self.set_menu(true);
                         self.menu_page = crate::menu::Page::NewHero;
                     }
                 }
             }
-            "trials" => self.load_scene("trials"),
+            "trials" => lead(self, true),
             "animation" => self.open_tool(Tool::Animation),
             "object" => self.open_tool(Tool::Object),
             "creature" => self.open_tool(Tool::Creature),
@@ -2627,11 +2631,11 @@ impl App {
             MenuAction::NewHero => {
                 self.set_menu(false);
                 if let Some(host) = &self.host {
-                    let (cfg, seed) = (self.sim_config.clone(), self.settings.seed);
+                    let seed = self.settings.seed;
                     host.exec(move |sim| {
                         crate::save::replace();
                         if let Ok(mut fresh) = Sim::new("level/1", seed) {
-                            fresh.config = cfg;
+                            fresh.retune(&sim.tuned());
                             *sim = fresh;
                             crate::save::save_from(sim);
                         }
@@ -2938,22 +2942,28 @@ fn car_forward(frame: &pav_core::RenderFrame) -> Option<Vec2> {
 }
 
 /// The prompts along the bottom of the screen: the few things worth a reminder, as the device's
-/// glyphs (the HUD shows the skills', the potion's and anything in reach's). `map`: the place has
-/// one (a descent level).
-fn hint_prompts(device: Device, game: bool, map: bool) -> Vec<pav_ui::glyph::Prompt> {
+/// glyphs (the HUD shows the skills', the potion's and anything in reach's). Only what there is:
+/// a map on a level of the descent, no way to town from a trial (nor time for the bag on its
+/// stage), no menu in a `round` on 52in1.
+fn hint_prompts(device: Device, game: Option<&pav_core::arpg::GameFrame>, round: bool) -> Vec<pav_ui::glyph::Prompt> {
     use pav_ui::glyph::Prompt;
     let p = |action: &str, label: String| Prompt { glyphs: pav_ui::controls::glyphs(action, device), label };
-    let mut out = vec![p("menu", pav_core::t!("controls.menu"))];
-    if game {
+    let mut out = if round { Vec::new() } else { vec![p("menu", pav_core::t!("controls.menu"))] };
+    if let Some(g) = game {
+        if g.trial.as_ref().is_some_and(|t| t.stage) {
+            return out;
+        }
         out.push(p(
             "inventory",
             if device == Device::Gamepad { pav_core::t!("hint.hero") } else { pav_core::t!("hint.inventory") },
         ));
         if device != Device::Gamepad {
             out.push(p("tree", pav_core::t!("hint.passives")));
-            out.push(p("town", pav_core::t!("controls.town_portal")));
+            if g.trial.is_none() {
+                out.push(p("town", pav_core::t!("controls.town_portal")));
+            }
         }
-        if map {
+        if g.level.is_some() {
             out.push(p("map", pav_core::t!("controls.map")));
         }
     } else {
@@ -2990,11 +3000,7 @@ fn round_frame(
     }
     let out = round.update(curr, dt);
     if let Some((seed, character)) = out.build {
-        host.exec(move |sim| {
-            let cfg = sim.config.clone();
-            *sim = pav_core::arpg::round::round_sim(seed, 1, character);
-            sim.config = cfg;
-        });
+        host.exec(move |sim| *sim = pav_core::arpg::round::round_sim(seed, character));
         *scene_name = "level/1".into();
         round.built();
     }
@@ -3009,13 +3015,9 @@ fn round_frame(
     }
     if let Some((id, seed)) = out.build_trial {
         let scene = format!("trial/{id}");
-        host.exec(move |sim| {
-            let cfg = sim.config.clone();
-            match pav_core::arpg::trials::trial_sim(&id, seed) {
-                Ok(m) => *sim = m,
-                Err(e) => log::error!("{e}"),
-            }
-            sim.config = cfg;
+        host.exec(move |sim| match pav_core::arpg::trials::trial_sim(&id, seed) {
+            Ok(m) => *sim = m,
+            Err(e) => log::error!("{e}"),
         });
         *scene_name = scene;
         round.built();
@@ -3045,14 +3047,19 @@ fn round_frame(
 mod tests {
     use super::*;
 
-    /// The map's prompt shows only where there is a map (a descent level), on every device.
+    /// A prompt shows only where there is what it names, on every device.
     #[test]
-    fn map_prompt_only_where_there_is_a_map() {
-        let map = pav_core::t!("controls.map");
+    fn the_prompts_name_only_what_there_is() {
+        let (map, town) = (pav_core::t!("controls.map"), pav_core::t!("controls.town_portal"));
+        let frame = |scene: &str| Sim::new(scene, 1).unwrap().frame().game.unwrap();
+        let (level, village, stage) = (frame("level/1"), frame("town"), frame("trial/pack"));
         for device in [Device::Gamepad, Device::KeyboardMouse] {
-            let has = |m| hint_prompts(device, true, m).iter().any(|p| p.label == map);
-            assert!(has(true), "{device:?} on a level");
-            assert!(!has(false), "{device:?} in town or the Proving Grounds");
+            let shown = |g, round| hint_prompts(device, Some(g), round).into_iter().map(|p| p.label).collect::<Vec<_>>();
+            assert!(shown(&level, false).contains(&map), "{device:?}");
+            assert!(!shown(&village, false).contains(&map), "{device:?}");
+            assert_eq!(shown(&stage, false), [pav_core::t!("controls.menu")], "{device:?}");
+            assert!(shown(&stage, true).is_empty(), "{device:?}: a round has no menu");
+            assert!(!shown(&stage, false).contains(&town));
         }
     }
 }

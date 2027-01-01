@@ -77,9 +77,43 @@ pub(crate) fn goal(p: &egui::Painter, at: Pos2, line: impl ToString, size: f32, 
     text(p, at + EVec2::new(size * 1.2, 0.0), Align2::LEFT_TOP, line, FontId::proportional(size), color);
 }
 
-/// A banner in the display face, centred.
+/// A banner in the display face, centred, made to fit the screen's width.
 fn banner(p: &egui::Painter, at: Pos2, line: &str, size: f32, color: Color32) {
-    text(p, at, Align2::CENTER_CENTER, line, crate::fonts::title(size), color);
+    let wide = p.layout_no_wrap(line.to_string(), crate::fonts::title(size), color).size().x;
+    let half = (at.x - p.clip_rect().left()).min(p.clip_rect().right() - at.x) - 8.0;
+    let fit = (2.0 * half / wide.max(1.0)).clamp(0.4, 1.0);
+    text(p, at, Align2::CENTER_CENTER, line, crate::fonts::title(size * fit), color);
+}
+
+/// Lines of text centred on `top`, wrapped to `width`; returns where they end.
+fn paragraph(p: &egui::Painter, top: Pos2, line: &str, size: f32, width: f32, color: Color32) -> f32 {
+    let lay = |c: Color32| {
+        let mut job = egui::text::LayoutJob::simple(line.to_string(), FontId::proportional(size), c, width);
+        job.halign = egui::Align::Center;
+        p.layout_job(job)
+    };
+    let edge = Color32::from_black_alpha((color.a() as f32 * 0.75) as u8);
+    let (shadow, galley) = (lay(edge), lay(color));
+    for off in [EVec2::new(1.0, 1.3), EVec2::new(-0.6, 0.6)] {
+        p.galley(top + off, shadow.clone(), edge);
+    }
+    let end = top.y + galley.size().y;
+    p.galley(top, galley, color);
+    end
+}
+
+/// The part of the screen where a mark can be seen: clear of the bars and, on a touch screen, of
+/// the controls.
+fn open_part(screen: Rect, touch: bool) -> Rect {
+    if !touch {
+        return screen.shrink(28.0);
+    }
+    let (k, m) = touch_scale(screen);
+    let (top, bottom, right) = if screen.width() > screen.height() { (64.0, 24.0, 190.0) } else { (150.0, 230.0, 24.0) };
+    Rect::from_min_max(
+        screen.min + EVec2::new(m + 12.0, top * k),
+        Pos2::new(screen.right() - right * k, screen.bottom() - bottom * k),
+    )
 }
 
 const BRASS: Color32 = Color32::from_rgb(168, 134, 82);
@@ -367,6 +401,22 @@ pub fn touch_scale(screen: Rect) -> (f32, f32) {
     (k, 14.0 * k)
 }
 
+/// How far down the boss's bar is: under a trial's goal and clock, where there is one.
+fn boss_bar_at(screen: Rect, touch: bool, trial: bool) -> f32 {
+    let (k, m) = touch_scale(screen);
+    match (touch, screen.width() > 600.0) {
+        (false, _) => {
+            if trial {
+                112.0
+            } else {
+                64.0
+            }
+        }
+        (true, true) => m + if trial { 74.0 } else { 30.0 } * k,
+        (true, false) => m + if trial { 170.0 } else { 104.0 } * k,
+    }
+}
+
 /// The whole in-game HUD. On touch screens it is pared down: slim bars in the top left, the
 /// controls (touch.rs) instead of the skill bar and orbs, and banners that swipe away.
 pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device, big_map: bool, swipes: &mut Swipes) {
@@ -379,26 +429,25 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
         level_hud(&p, g, l, proj, screen, big_map, touch.then_some(&mut *swipes));
     }
     if let Some(t) = &g.trial {
-        trial_hud(&p, t, screen, if touch { k } else { 1.0 });
+        trial_hud(&p, t, screen, if touch { k } else { 1.0 }, touch);
         if !t.over {
             let time = t.seconds - t.left;
             if t.goal == pav_core::arpg::trials::Goal::Collect || t.gold {
-                place_marks(&p, &g.gold, proj, screen, time);
+                place_marks(&p, &g.gold, proj, open_part(screen, touch), time);
             }
-            place_marks(&p, t.mark.as_slice(), proj, screen, time);
+            place_marks(&p, t.mark.as_slice(), proj, open_part(screen, touch), time);
         }
     } else if let Some(l) = g.level.as_ref().filter(|_| g.boss.is_none()) {
-        place_marks(&p, l.way.as_slice(), proj, screen, l.time);
+        place_marks(&p, l.way.as_slice(), proj, open_part(screen, touch), l.time);
     }
     // The boss bar (under a trial's goal and clock).
     if let Some(b) = &g.boss {
-        let (w, y) = if !touch {
-            (640.0f32.min(screen.width() * 0.6), if g.trial.is_some() { 136.0 } else { 64.0 })
-        } else if screen.width() > 600.0 {
+        let y = boss_bar_at(screen, touch, g.trial.is_some());
+        let w = match touch {
+            false => 640.0f32.min(screen.width() * 0.6),
             // Between the bars in the top left and the buttons in the top right.
-            ((screen.width() - 2.0 * 250.0 * k).min(420.0), m + 30.0 * k)
-        } else {
-            (screen.width() - 2.0 * m, m + 104.0 * k)
+            true if screen.width() > 600.0 => (screen.width() - 2.0 * 250.0 * k).min(420.0),
+            true => screen.width() - 2.0 * m,
         };
         let r = Rect::from_center_size(screen.center_top() + EVec2::new(0.0, y), EVec2::new(w, if touch { 10.0 } else { 14.0 }));
         p.rect_filled(r.expand(3.0), 4.0, Color32::from_black_alpha(220));
@@ -562,9 +611,16 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
 fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, swipes: Option<&mut Swipes>) {
     if let Some(m) = &g.message {
         let size = if swipes.is_some() { 22.0 * k } else { 30.0 };
-        // (Touch screens: above a level's intro banner.)
-        let under = if g.trial.is_some() && g.boss.is_some() { 196.0 } else { 120.0 };
-        let c = screen.center_top() + EVec2::new(0.0, if swipes.is_some() { screen.height() * 0.2 } else { under });
+        // (Under the boss's bar in a trial; on touch screens above a level's intro banner.)
+        let touch = swipes.is_some();
+        let under = if g.trial.is_some() && g.boss.is_some() {
+            boss_bar_at(screen, touch, true) + 50.0 * k
+        } else if touch {
+            screen.height() * 0.2
+        } else {
+            120.0
+        };
+        let c = screen.center_top() + EVec2::new(0.0, under);
         let w = (pav_core::lines::width(m) as f32 * size * 0.55).min(screen.width() - 20.0);
         let place = match swipes {
             Some(s) => {
@@ -665,11 +721,18 @@ fn touch_vitals(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: 
     let line = |y: f32, what: String, col: Color32| {
         text(p, Pos2::new(screen.left() + m, y), Align2::LEFT_TOP, what, FontId::proportional(11.5 * k), col);
     };
-    if let Some(l) = &g.level {
+    if g.trial.is_some() {
+        // (The trial's own lines stand there.)
+    } else if let Some(l) = &g.level {
         line(y, t!("level.card", label = &l.label, name = &l.name), Color32::from_rgba_unmultiplied(255, 214, 150, 200));
         y += 15.0 * k;
         if !l.exit_open && !l.boss_name.is_empty() {
             line(y, t!("hud.sealed.short", boss = &l.boss_name), Color32::from_rgb(255, 120, 90));
+            y += 15.0 * k;
+        }
+        if let Some((what, done, need)) = &h.bounty {
+            let what = t!("bounty.goal", what = what.as_str(), done = *done, need = *need);
+            line(y, what, Color32::from_rgba_unmultiplied(255, 226, 170, 215));
         }
     } else if g.wave > 0 {
         line(y, t!("hud.wave.touch", wave = g.wave, count = g.monsters), Color32::from_rgba_unmultiplied(255, 214, 150, 210));
@@ -678,10 +741,21 @@ fn touch_vitals(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: 
 
 /// A trial: its goal across the top, the time left as a draining bar, how far the player is,
 /// and in a run how it goes.
-fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: Rect, k: f32) {
+fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: Rect, k: f32, touch: bool) {
     use pav_core::arpg::trials::{Goal, MISSES};
-    let top = screen.center_top() + EVec2::new(0.0, 38.0 * k);
-    banner(p, top, &t.title(), 25.0 * k, Color32::from_rgb(255, 222, 160));
+    // On a touch screen under the bars and the corner buttons, or between them where it is wide.
+    let wide = screen.width() > screen.height();
+    let top = match (touch, wide) {
+        (true, false) => screen.center_top() + EVec2::new(0.0, 112.0 * k),
+        (true, true) => screen.center_top() + EVec2::new(20.0 * k, 26.0 * k),
+        _ => screen.center_top() + EVec2::new(0.0, 38.0 * k),
+    };
+    let size = if touch && wide { 19.0 } else { 25.0 };
+    let mut q = p.clone();
+    if touch && wide {
+        q.set_clip_rect(Rect::from_min_max(screen.min + EVec2::new(190.0 * k, 0.0), screen.max - EVec2::new(130.0 * k, 0.0)));
+    }
+    banner(&q, top, &t.title(), size * k, Color32::from_rgb(255, 222, 160));
     let w = (screen.width() * 0.5).min(420.0 * k);
     let bar = Rect::from_center_size(top + EVec2::new(0.0, 27.0 * k), EVec2::new(w, 9.0 * k));
     p.rect_filled(bar.expand(2.0), 4.0, Color32::from_black_alpha(210));
@@ -690,8 +764,8 @@ fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: R
     let urgent = t.left < (t.seconds * 0.3).min(8.0) && !t.over;
     p.rect_filled(fill, 3.0, if urgent { Color32::from_rgb(236, 92, 60) } else { Color32::from_rgb(240, 198, 112) });
     let count = match t.goal {
-        // (Seconds lasted are what the bar shows.)
-        Goal::Survive => String::new(),
+        // (Seconds lasted are what the bar shows, and a boss has its own.)
+        Goal::Survive | Goal::Slay => String::new(),
         Goal::Most => t!("trial.count.most", count = t.score as i64, label = t.label()),
         _ => t!("trial.count", count = t.score as i64, target = t.target as i64, label = t.label()),
     };
@@ -699,8 +773,8 @@ fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: R
     text(p, under, Align2::CENTER_TOP, count, FontId::proportional(16.0 * k), Color32::from_white_alpha(225));
     let Some(run) = t.run else { return };
     // The run: cleared so far, the most ever, and a shard for every miss still to spare.
-    let at = screen.left_top() + EVec2::new(18.0, 14.0) * k;
-    let name = text(p, at, Align2::LEFT_TOP, t!("plaza.trials"), crate::fonts::title(21.0 * k), GOLD);
+    let at = screen.left_top() + EVec2::new(18.0, if touch { 58.0 } else { 14.0 }) * k;
+    let name = text(p, at, Align2::LEFT_TOP, t!("plaza.trials"), crate::fonts::title(if touch { 15.0 } else { 21.0 } * k), GOLD);
     let line = t!("trial.run", count = run.cleared as i64);
     let at = name.left_bottom() + EVec2::new(1.0, 4.0 * k);
     let line = text(p, at, Align2::LEFT_TOP, line, FontId::proportional(15.0 * k), INK);
@@ -746,10 +820,9 @@ fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: R
 
 /// Where a trial's goal is: a pulsing ring on each place in view, and an arrow at the screen's
 /// edge toward each one out of it.
-fn place_marks(p: &egui::Painter, piles: &[Vec3], proj: &Projector, screen: Rect, time: f32) {
+fn place_marks(p: &egui::Painter, piles: &[Vec3], proj: &Projector, inner: Rect, time: f32) {
     let gold = Color32::from_rgb(255, 210, 90);
     let pulse = 1.0 + 0.15 * (time * 6.0).sin();
-    let inner = screen.shrink(28.0);
     for &at in piles {
         match proj.to_screen(at).filter(|s| inner.contains(*s)) {
             Some(s) => {
@@ -829,7 +902,15 @@ fn level_hud(
     if l.time < shown {
         let a = ((shown - l.time) / 1.5).clamp(0.0, 1.0) * (l.time / 0.4).clamp(0.0, 1.0);
         let (title, sub_size) = if touch { (28.0 * k, 13.0 * k) } else { (42.0, 17.0) };
-        let mut c = screen.center_top() + EVec2::new(0.0, if touch { screen.height() * 0.38 } else { 190.0 });
+        // (On a phone clear of the hero in the middle and what stands around: under the map and a
+        // message, or between the corners of a wide one.)
+        let wide = screen.width() > screen.height();
+        let top = match (touch, wide) {
+            (false, _) => 190.0,
+            (true, true) => screen.height() * 0.2 + 34.0 * k,
+            (true, false) => (m + 144.0 * k).max(screen.height() * 0.2 + 16.0 * k) + 30.0 * k,
+        };
+        let mut c = screen.center_top() + EVec2::new(0.0, top);
         let mut q = p.clone();
         let rows = if touch { l.mechanics.len() as f32 } else { 0.0 };
         let rect = Rect::from_center_size(
@@ -845,12 +926,13 @@ fn level_hud(
             c += pl.offset;
             banner(&q, c, &l.name, title, Color32::from_rgb(255, 220, 160));
             let sub = Color32::from_rgba_unmultiplied(235, 225, 210, 230);
-            text(&q, c + EVec2::new(0.0, title * 0.85), Align2::CENTER_CENTER, &l.about, FontId::proportional(sub_size), sub);
+            let width = (screen.width() - if touch && wide { 270.0 * k } else { 32.0 }).min(620.0 * k);
+            let end = paragraph(&q, c + EVec2::new(0.0, title * 0.62), &l.about, sub_size, width, sub);
             if touch {
                 for (i, (name, hint)) in l.mechanics.iter().enumerate() {
                     text(
                         &q,
-                        c + EVec2::new(0.0, title * 0.85 + (i as f32 + 1.2) * 16.0 * k),
+                        Pos2::new(c.x, end + (i as f32 + 0.8) * 16.0 * k),
                         Align2::CENTER_CENTER,
                         t!("hud.mechanic", name = name, hint = hint),
                         FontId::proportional(11.5 * k),

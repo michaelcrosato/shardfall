@@ -1,27 +1,47 @@
 //! Time travel: periodic snapshots plus the input of every tick. Rewinding restores the nearest
 //! earlier snapshot and re-simulates forward with the recorded inputs.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
+use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
+use crate::arpg::hero::Hero;
+use crate::entity::EntityId;
 use crate::input::InputFrame;
+use crate::params::ParamValue;
 use crate::sim::SimState;
+
+pub type ParamMap = BTreeMap<String, ParamValue>;
 
 pub struct History {
     pub snapshots: VecDeque<SimState>,
     /// (tick, input used to advance from `tick` to `tick + 1`)
     pub inputs: VecDeque<(u64, InputFrame)>,
+    /// What was done besides, before the step from that tick (but for `Act::Set`: going back,
+    /// the settings stay as they are tuned now).
+    pub acts: VecDeque<(u64, Act)>,
     /// Ticks between snapshots.
     pub interval: u64,
     /// How far back rewind can go (ticks).
     pub window: u64,
     pub enabled: bool,
+    /// The world was changed by something else than inputs and acts (`Sim::touch`): the next step
+    /// keeps a snapshot first.
+    pub stale: bool,
 }
 
 impl Default for History {
     fn default() -> Self {
-        Self { snapshots: VecDeque::new(), inputs: VecDeque::new(), interval: 20, window: 60 * 30, enabled: true }
+        Self {
+            snapshots: VecDeque::new(),
+            inputs: VecDeque::new(),
+            acts: VecDeque::new(),
+            interval: 20,
+            window: 60 * 30,
+            enabled: true,
+            stale: false,
+        }
     }
 }
 
@@ -29,23 +49,32 @@ impl History {
     pub fn clear(&mut self) {
         self.snapshots.clear();
         self.inputs.clear();
+        self.acts.clear();
     }
 
-    /// Call before stepping from `state.tick` with `input`.
-    pub fn record(&mut self, state: &SimState, input: &InputFrame) {
-        if !self.enabled {
-            return;
-        }
-        if self.snapshots.back().is_none_or(|s| state.tick >= s.tick + self.interval) {
-            self.snapshots.push_back(state.clone());
-        }
-        self.inputs.push_back((state.tick, *input));
+    /// Whether a snapshot is to be kept at `tick`.
+    pub fn due(&self, tick: u64) -> bool {
+        self.snapshots.back().is_none_or(|s| tick >= s.tick + self.interval)
+    }
+
+    /// Keeps a snapshot: `state` as it is now, with what was done to it since its last tick.
+    /// `overrides` are what rooms changed of the settings (`SimState::overrides`).
+    pub fn keep(&mut self, state: &SimState, overrides: ParamMap) {
+        self.stale = false;
+        self.snapshots.retain(|s| s.tick < state.tick);
+        self.acts.retain(|a| a.0 < state.tick);
+        let mut s = state.clone();
+        s.overrides = overrides;
+        self.snapshots.push_back(s);
         while self.snapshots.len() > 1 && self.snapshots[1].tick + self.window <= state.tick {
             self.snapshots.pop_front();
         }
-        let oldest = self.snapshots.front().map(|s| s.tick).unwrap_or(0);
+        let oldest = self.snapshots[0].tick;
         while self.inputs.front().is_some_and(|(t, _)| *t < oldest) {
             self.inputs.pop_front();
+        }
+        while self.acts.front().is_some_and(|(t, _)| *t < oldest) {
+            self.acts.pop_front();
         }
     }
 
@@ -69,6 +98,7 @@ impl History {
         while self.inputs.back().is_some_and(|(t, _)| *t >= tick) {
             self.inputs.pop_back();
         }
+        self.acts.retain(|(t, _)| *t < tick);
     }
 
     /// Rough memory use in bytes.
@@ -78,19 +108,70 @@ impl History {
     }
 }
 
-/// A recorded play session: rebuild the scene, then feed the inputs tick by tick.
+/// Something done to the world from outside, between two ticks, besides the player's input: it
+/// is recorded with the inputs, so going back or replaying does it again.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Act {
+    /// Settings changed (the panel, a tool).
+    Set(ParamMap),
+    /// A tool moved something (a character by its feet), or took it away.
+    Place(EntityId, Vec3),
+    Remove(EntityId),
+    /// The player's saved hero, and the others waiting in the hall.
+    Hero(Box<Hero>),
+    Roster(BTreeMap<String, Hero>),
+    /// Another player's hero by seat: they come as a character, at a level, play, and go.
+    Join(u32, String),
+    Level(u32, u32),
+    Input(u32, InputFrame),
+    Leave(u32),
+}
+
+/// A recorded play session: rebuild the scene, then feed the inputs tick by tick
+/// (`Sim::replay`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Replay {
     pub scene: String,
     pub seed: u64,
     /// Parameter values at the start (path -> value).
     #[serde(default)]
-    pub params: std::collections::BTreeMap<String, crate::params::ParamValue>,
+    pub params: ParamMap,
+    /// What was done to the world besides the player's input, and before which input.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<(u64, Act)>,
+    /// The state it goes on from, when that isn't the scene's start (`Sim::state_bytes`, in
+    /// base64).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// Run-length encoded inputs: (repeat count, input).
     pub inputs: Vec<(u32, InputFrame)>,
     /// State hash after the last input, for verification.
     #[serde(default)]
     pub final_hash: Option<String>,
+}
+
+const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Bytes as text, for the state inside a replay file.
+pub fn to_base64(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        (0..=c.len()).for_each(|k| out.push(ABC[(v >> (18 - 6 * k)) as usize & 63] as char));
+    }
+    out
+}
+
+pub fn from_base64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    for c in text.as_bytes().chunks(4) {
+        let mut v = 0u32;
+        for (k, b) in c.iter().enumerate() {
+            v |= (ABC.iter().position(|a| a == b)? as u32) << (18 - 6 * k);
+        }
+        out.extend(&v.to_be_bytes()[1..c.len()]);
+    }
+    Some(out)
 }
 
 impl Replay {

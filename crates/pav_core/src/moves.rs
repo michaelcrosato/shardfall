@@ -215,8 +215,8 @@ pub fn table() -> Arc<MoveTable> {
     if let Some(t) = TABLE.read().unwrap().as_ref() {
         return t.clone();
     }
-    let text = crate::anim::source("moves.toml").unwrap_or_default();
-    let t = Arc::new(MoveTable::parse(&text, None).unwrap_or_else(|e| panic!("{e}")));
+    let read = || MoveTable::parse(&crate::anim::source("moves.toml").unwrap_or_default(), None);
+    let t = Arc::new(crate::anim::first(read));
     *TABLE.write().unwrap() = Some(t.clone());
     t
 }

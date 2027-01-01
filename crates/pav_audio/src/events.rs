@@ -3,7 +3,7 @@
 use glam::Vec3;
 use pav_core::SimEvent;
 
-use crate::mixer::{Mixer, Play};
+use crate::mixer::Play;
 
 /// Where the ears are: position and the camera's right vector (for panning).
 #[derive(Clone, Copy, Debug)]
@@ -138,10 +138,4 @@ pub fn plays(ev: &SimEvent, l: &Listener) -> Vec<(String, Play)> {
         None => (0.0, 1.0),
     };
     sounds_for(ev).into_iter().map(|(n, gain, pitch)| (n, Play { gain: gain * near, pitch, pan, delay: 0.0 })).collect()
-}
-
-pub fn play_event(mixer: &mut Mixer, ev: &SimEvent, l: &Listener) {
-    for (name, p) in plays(ev, l) {
-        mixer.play(&name, p);
-    }
 }

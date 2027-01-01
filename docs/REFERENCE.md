@@ -75,6 +75,8 @@ crates/
               prop parts, static blocks (world-mapped) and decor. `render_scale` draws below the target's resolution and
               upscale.rs stretches it over (phones). Offscreen capture -> PNG.
   pav_view    sim frame -> render Scene: camera rig (tilt/yaw/distance/fov/ortho, all live),
+              place.rs (the camera and the light of where the player is: Shardfall's, a room's, the
+              plaza's; the same in the window and in captures),
               look.rs + looks.toml (the Look & Filters layer: filter sections, presets, whole looks),
               water.rs (water zones ripple: a CPU wave equation on a height grid, stirred by
               whatever crosses the waterline, splashes, blasts and rain; drawn as a dynamic mesh),
@@ -204,7 +206,11 @@ contract. This is an authoring/preview stage; gameplay spawning of these rigs is
   / `close=all`, `device=touch width=844 height=390` (a phone), `hover=[x,y]` (a tooltip),
   `click=[x,y]` (presses what is there; its commands run), `tree_zoom=0.5` (the passive tree at
   half its opening zoom; 0 all the way out: with a pad or touch, the view that frames the main
-  tree and the Astral rings near the hero) and `image=true` (the game with the UI over it). `capture` draws the UI too when a game runs (`ui=false` leaves it out); the windows
+  tree and the Astral rings near the hero), `size=1.2` (the player's own menu size) and
+  `image=true` (the game with the UI over it). The first minute is there too: `ui open=title` on
+  the plaza is the game as it opens, the first `input` ends it, and the stations work as in the
+  window (walking into the rift, or `input press=interact` at one that leads to a scene, goes
+  there as a new hero). `capture` draws the UI too when a game runs (`ui=false` leaves it out); the windows
   `ui` opened stay open for later captures. `tree find=fire`, `tree take=Unbowed` (allocates the
   path), `tree_map` (PNG of the generated passive tree), `genome seed=7 parts=wings,horns`
   (grow a creature), `turntable seed=7` / `family=` / `boss=` (render it from all sides),
@@ -221,12 +227,12 @@ contract. This is an authoring/preview stage; gameplay spawning of these rigs is
 - Building and judging content: `see` is a screenshot with numbered marks on monsters, the
   hero, townsfolk, loot, spots and level pieces plus a legend (talk about "mark 7" and know
   it's a rare Frost Ghoul at 40%); `campaign from=1 to=12 wall=300` lets the bot play down
-  through the levels and reports each (time, deaths, kills, levels gained): run it after data
-  changes; `turntable family=ghoul def={"parts":[{"kind":"wings"}],"shirt":"#3050a0"}` authors
+  through the levels and reports each (time, deaths, kills, levels gained; `stuck` says where it
+  got nowhere for 90 s, and stops): run it after data changes; `turntable family=ghoul def={"parts":[{"kind":"wings"}],"shirt":"#3050a0"}` authors
   a creature as JSON over any family/boss/genome (or `{"body":"quadruped",...}` for a new one)
   and reports its anatomy; `theme_swatch depths=13-20` shows palettes; `levelmap nav=true`
   shows what the AI thinks is walkable and its planned way out. Game data lives in `game/*.toml`
-  (`game_reload` re-reads it live; the tree is generated from `game/tree.toml`; levels from
+  (read from disk when a scene is loaded, `game_reload` in place; the tree is generated from `game/tree.toml`; levels from
   `themes.toml` and `levels.toml`, dressed with LIB/core props from the sets in `props.toml`).
 - Languages (`docs/LANGUAGES.md`): `lines lang=zh-XC` switches the session's language (the test
   languages en-XA, zh-XC and ar-XB, or any code a translation has), `lines id=hud.potions`
@@ -289,7 +295,11 @@ contract. This is an authoring/preview stage; gameplay spawning of these rigs is
   buttons (jump, crouch, crawl, use, focus, interact, primary), `aim=[x,y,z]`, `ticks=N`; for a
   game's own camera and pause `look=[x,y]`, `sticks=[lx,ly,rx,ry]`, `triggers=[l2,r2]`, `menu=true`.
 - `record_save` + `replay` reproduce a session exactly (same machine/build) and check the hash:
-  use them for bug reports. The game saves `replays/last.replay.json` from the tuning panel.
+  use them for bug reports. What is done to the world besides the player's input is recorded too
+  (`history::Act`: settings, teleports, a loaded hero, other players joining, playing and
+  leaving); `record_save` plays the recording at once and says `matches: false` when something
+  else changed the world (`spawn`, `give`): `snapshot_save` after it, `snapshot_load` it, and the
+  recording starts there. The game saves `replays/last.replay.json` from the tuning panel.
 - One-shot calls accept `scene=`, `seed=` and `ticks=` to set up the session first (`ticks=` is the
   tool's own where it takes one: `play`, `input`, `bench`, `audio_capture`).
 - `pav repl` keeps one session across lines (lines are `tool key=value ...`; `#` = comment).

@@ -49,8 +49,8 @@ pub struct Bounty {
     pub done: u32,
     pub gold: f32,
     pub find: Rarity,
-    /// Crowd: when the last of them fell (the game's time).
-    #[serde(skip)]
+    /// Crowd: when the last of them fell (the game's time: a saved hero comes back to another).
+    #[serde(default)]
     last: f32,
 }
 
@@ -90,7 +90,7 @@ impl Game {
         let level = self.hero.level;
         let Some(mut b) = self.hero.bounty.or_else(|| deal(&d, sim, level, None)) else { return };
         if b.deed == deed {
-            if deed == Deed::Crowd && self.time - b.last > CROWD {
+            if deed == Deed::Crowd && !(0.0..=CROWD).contains(&(self.time - b.last)) {
                 b.done = 0;
             }
             b.last = self.time;

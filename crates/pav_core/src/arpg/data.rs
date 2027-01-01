@@ -1,5 +1,6 @@
-//! Game data from /game (embedded at build time; `reload` re-reads the folder for live
-//! editing). Every table is plain TOML: skills, monster families, and later items, the
+//! Game data from /game: embedded at build time, and read from the folder where the program runs
+//! in the repository (`live`), so an edit shows at the next `load` with no rebuild. Every table
+//! is plain TOML: skills, monster families, and later items, the
 //! passive tree, themes and levels.
 
 use std::collections::BTreeMap;
@@ -45,7 +46,7 @@ pub fn keys_under(prefix: &str) -> Vec<String> {
     v
 }
 
-/// The game folder on disk when running from the repository (live editing), if any.
+/// The game folder on disk when running from the repository (`live`), if any.
 fn disk_dir() -> Option<std::path::PathBuf> {
     if !USE_DISK.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
@@ -724,14 +725,50 @@ fn load_files() -> Result<Data, String> {
 
 static DATA: RwLock<Option<Arc<Data>>> = RwLock::new(None);
 
-/// The loaded data (embedded files the first time).
+/// The data. (Files on disk that can't be read are named in the log, and the built-in copies
+/// used.)
 pub fn data() -> Arc<Data> {
     if let Some(d) = DATA.read().unwrap().as_ref() {
         return d.clone();
     }
-    let d = Arc::new(load().unwrap_or_else(|e| panic!("game data: {e}")));
+    *READ.lock().unwrap() = stamp();
+    let d = load().or_else(|e| {
+        if !USE_DISK.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return Err(e);
+        }
+        log::warn!("the game data on disk was left out, the built-in copy is used: {e}");
+        load()
+    });
+    let d = Arc::new(d.unwrap_or_else(|e| panic!("game data: {e}")));
     *DATA.write().unwrap() = Some(d.clone());
     d
+}
+
+/// The files of ./game (or $PAV_GAME) are used from now on, where there are any: programs that
+/// run in the repository. Call before anything asks for the data.
+pub fn live() {
+    USE_DISK.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// When the files the data came from were last changed.
+static READ: std::sync::Mutex<Option<std::time::SystemTime>> = std::sync::Mutex::new(None);
+
+fn stamp() -> Option<std::time::SystemTime> {
+    let dir = disk_dir()?;
+    let files = |d: std::path::PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten();
+    files(dir.clone()).chain(files(dir.join("levels"))).filter_map(|e| e.metadata().ok()?.modified().ok()).max()
+}
+
+/// Reads the files again if any has changed since (a scene is loaded: `Session::new`). What is
+/// wrong with them is logged, and the old data kept.
+pub fn refresh() {
+    let now = stamp();
+    if DATA.read().unwrap().is_some() && now.is_some() && *READ.lock().unwrap() != now {
+        *READ.lock().unwrap() = now;
+        if let Err(e) = reload(true) {
+            log::warn!("the changed game data was left out: {e}");
+        }
+    }
 }
 
 /// Re-reads the data (from ./game or $PAV_GAME when present). Returns the error and keeps the

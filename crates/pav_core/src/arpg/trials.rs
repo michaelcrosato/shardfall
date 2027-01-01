@@ -343,9 +343,7 @@ fn rng_for(id: &str, seed: u64) -> Rng {
 
 /// Trial `id` from `seed`, in a world of its own (52in1's rounds).
 pub fn trial_sim(id: &str, seed: u64) -> Result<Sim, String> {
-    let mut sim = Sim::empty(seed);
-    build_trial(&mut sim, id)?;
-    Ok(sim)
+    Sim::new(&format!("trial/{id}"), seed).map_err(|e| e.to_string())
 }
 
 /// Builds trial `id` into an empty `sim` from its seed (the scene `trial/<id>`).
@@ -357,8 +355,6 @@ pub fn build_trial(sim: &mut Sim, id: &str) -> Result<(), String> {
     })?;
     let seed = sim.state.seed;
     set_up(sim, &t, seed, None);
-    sim.state.scene = format!("trial/{id}");
-    sim.recording.scene = sim.state.scene.clone();
     Ok(())
 }
 
@@ -385,6 +381,11 @@ fn set_up(sim: &mut Sim, t: &TrialDef, seed: u64, run: Option<TrialRun>) {
     let d = data();
     let mut hero = Hero::new_character(&d, super::round::SEAT_CHARACTERS[0]);
     hero.level = t.level;
+    if t.kind != Kind::Moment {
+        // A fight of minutes is a hero's of that level, gear and all. (A moment is tuned to the
+        // sword one starts with.)
+        hero.gear_up(&d);
+    }
     hero.potions = hero.potion_max;
     let mut g = Game::new(hero);
     g.round_seed = Some(seed);

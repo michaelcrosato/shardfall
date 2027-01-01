@@ -1443,6 +1443,17 @@ impl ViewBuilder {
                     },
                 );
             }
+        }
+        let lamps = self.static_cache.values().flat_map(|c| {
+            let props = c.prop_lights.iter().filter(|(def, ..)| def.shadows).map(|(def, pos, _)| (*pos + def.offset, def.radius));
+            c.lights.iter().filter(|l| l.shadows).map(|l| (l.position, l.radius)).chain(props)
+        });
+        let carried = curr
+            .objects
+            .iter()
+            .filter_map(|o| o.visual.light.as_ref().filter(|l| l.shadows).map(|l| (o.pos + l.offset, l.radius)));
+        let sight = sight.with_lamps(lamps.chain(carried), scene.cutaway.focus);
+        for (key, chunk) in &curr.statics.chunks {
             for l in &chunk.labels {
                 emit_label(&mut scene.texts, l, rig);
             }

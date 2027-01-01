@@ -210,8 +210,14 @@ impl Game {
                 if let Some((feet, _)) = feet_of(sim, id) {
                     self.hitstop = self.hitstop.max(0.35);
                     self.shake = (self.shake + 0.9 * sim.config.difficulty.shake).min(1.5);
-                    let title = super::lines::boss_title(&def);
-                    self.say(if title.is_empty() { name } else { crate::t!("boss.entrance", name = name, title = title) }, 3.5);
+                    // (A trial's goal and the boss's bar have said who it is.)
+                    if self.trial.is_none() {
+                        let title = super::lines::boss_title(&def);
+                        self.say(
+                            if title.is_empty() { name } else { crate::t!("boss.entrance", name = name, title = title) },
+                            3.5,
+                        );
+                    }
                     self.effects.push(super::combat::Effect {
                         kind: super::combat::EffectKind::Ring,
                         pos: feet,

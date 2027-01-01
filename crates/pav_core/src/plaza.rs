@@ -79,6 +79,18 @@ pub fn station(key: &str) -> Option<&'static Station> {
     STATIONS.iter().find(|s| s.key == key)
 }
 
+/// The scene a station leads to (the others open a panel or a studio of the window's). Into the
+/// game a saved hero arrives in town; a new one goes straight down into the first level.
+pub fn leads_to(key: &str, saved: bool) -> Option<&'static str> {
+    Some(match key {
+        "shardfall" if saved => "town",
+        "shardfall" => "level/1",
+        "trials" => "trials",
+        "starter" => "starter",
+        _ => return None,
+    })
+}
+
 /// The station whose spot the feet are on (the nearest, if spots ever overlap).
 pub fn near(feet: Vec3) -> Option<usize> {
     if feet.y.abs() > 1.5 {

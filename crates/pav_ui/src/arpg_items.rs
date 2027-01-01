@@ -52,13 +52,17 @@ enum Picked {
     Stash,
 }
 
-/// Touch screens: windows fit the screen and scroll (a finger drags the content).
+/// Windows fit the screen and scroll: on a touch screen (a finger drags the content), and where
+/// the player's size for menus leaves less than the 720 of height they are laid out for.
 fn fit<'a>(w: egui::Window<'a>, ctx: &egui::Context, touch: bool) -> egui::Window<'a> {
-    if !touch {
+    let s = ctx.content_rect();
+    if touch {
+        return w.vscroll(true).max_height((s.height() - 66.0).max(120.0)).max_width(s.width() - 16.0);
+    }
+    if s.height() > 719.0 {
         return w;
     }
-    let s = ctx.content_rect();
-    w.vscroll(true).max_height((s.height() - 66.0).max(120.0)).max_width(s.width() - 16.0)
+    w.vscroll(true).max_height(s.height() - 56.0)
 }
 
 /// An item grid's columns and cell size: as given, except on a touch screen too narrow for them

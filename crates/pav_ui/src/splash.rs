@@ -24,6 +24,11 @@ pub struct Splash {
 }
 
 impl Splash {
+    /// All of it there, waiting for the player (a picture for the tools).
+    pub fn shown() -> Self {
+        Self { age: DARK + IN + 0.4, left: None }
+    }
+
     /// Any key, button, click or tap: play begins.
     pub fn skip(&mut self) {
         self.left.get_or_insert(0.0);

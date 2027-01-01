@@ -12,7 +12,7 @@ archetype = "tank"
 element = "physical"
 scale = 2.3
 skills = ["smash", "earthsplitter"]
-life = 1.6
+life = 0.5
 parts = [{ kind = "horns", size = 1.6, color = "#e8c45a", glow = 0.6 }, { kind = "spikes", size = 1.2, count = 5 }]
 lore = "He was crowned in the first fall, and never stopped falling."
 phases = [
@@ -44,7 +44,7 @@ archetype = "summoner"
 element = "poison"
 scale = 2.4
 skills = ["bite", "toxic_rain"]
-life = 1.4
+life = 1.7
 parts = [{ kind = "mandibles", size = 1.5 }, { kind = "eyes", count = 6, glow = 1.5 }, { kind = "spikes", count = 7, size = 1.3 }]
 lore = "Every skitterer in the dark is one of hers."
 phases = [
@@ -62,7 +62,8 @@ archetype = "charger"
 element = "fire"
 scale = 2.2
 skills = ["gore", "fireball"]
-life = 1.5
+life = 1.3
+damage = 0.65
 parts = [{ kind = "horns", size = 1.4 }, { kind = "spikes", count = 8, size = 1.4 }, { kind = "wings", size = 1.5, glow = 0.6 }]
 lore = "It sleeps under the ash fields, and wakes hungry."
 phases = [
@@ -79,7 +80,8 @@ archetype = "tank"
 element = "cold"
 scale = 2.5
 skills = ["smash", "stomp"]
-life = 1.8
+life = 0.8
+damage = 0.85
 parts = [{ kind = "plates", count = 5, size = 1.4 }, { kind = "horns", size = 1.8 }]
 lore = "Glaciers move. So does this."
 phases = [

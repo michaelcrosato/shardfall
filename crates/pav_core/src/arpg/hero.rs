@@ -158,6 +158,25 @@ impl Hero {
         h
     }
 
+    /// Dressed for their level: in every slot the best base found by then, plain, of that level;
+    /// the weapon of the kind they begin with, and a shield where a hand is free. The same every
+    /// time.
+    pub fn gear_up(&mut self, d: &Data) {
+        let begins = self.worn(EquipSlot::Weapon).and_then(|w| w.base_def(d)).map(|b| (b.kind.clone(), b.two_hand));
+        for slot in EquipSlot::ALL {
+            let fits = |b: &&super::items::BaseDef| match slot {
+                EquipSlot::Weapon => begins.as_ref().is_some_and(|w| w.0 == b.kind),
+                EquipSlot::Offhand => b.kind == "shield" && begins.as_ref().is_some_and(|w| !w.1),
+                _ => true,
+            };
+            let found = d.bases.iter().filter(|b| b.slot == slot.slot() && b.level <= self.level).filter(fits);
+            if let Some(b) = found.max_by_key(|b| b.level) {
+                self.equipment[slot.index()] = Some(Item::plain(self.new_id(), b, self.level));
+            }
+        }
+        self.weapon = self.gear(d).weapon;
+    }
+
     /// Which playable character this hero is (`Hero::character`, "" meaning the first).
     pub fn character_key<'a>(&'a self, d: &'a Data) -> &'a str {
         d.character(&self.character).map_or(self.character.as_str(), |c| c.key.as_str())

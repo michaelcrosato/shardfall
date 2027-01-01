@@ -138,6 +138,9 @@ fn help(what: Option<&str>) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    // The repository's own files, as they are now.
+    pav_core::arpg::data::live();
+    pav_core::anim::live();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = argv.first().cloned() else {
         return help(None);
@@ -174,7 +177,7 @@ fn main() -> Result<()> {
             run_lines(std::io::stdin().lock(), stop_on_error, |name, args| tools::call(&mut session, name, args))?;
         }
         name => {
-            let args = parse_args(&argv[1..]);
+            let mut args = parse_args(&argv[1..]);
             let scene = args.get("scene").and_then(|v| v.as_str()).unwrap_or("playground").to_string();
             let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(1);
             let mut session = Session::new(&scene, seed)?;
@@ -182,6 +185,12 @@ fn main() -> Result<()> {
             let own = tools::TOOLS.iter().any(|t| t.name == name && t.args.iter().any(|a| a.name == "ticks"));
             if let Some(t) = args.get("ticks").and_then(|v| v.as_u64()).filter(|_| !own) {
                 session.step(t);
+            }
+            // (Used up: a tool that takes them itself still gets them.)
+            for setup in ["scene", "seed", "ticks"] {
+                if !tools::TOOLS.iter().any(|t| t.name == name && t.args.iter().any(|a| a.name == setup)) {
+                    args.remove(setup);
+                }
             }
             let output = tools::call(&mut session, name, &args)
                 .and_then(|output| pav_tools::creature_tools::finish_one_shot(&mut session, output));

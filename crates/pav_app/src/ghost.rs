@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn a_report_fits_a_packet_and_comes_back() {
-        let mut sim = pav_core::arpg::round::round_sim(3, 1, "ysolde");
+        let mut sim = pav_core::arpg::round::round_sim(3, "ysolde");
         let id = sim.state.player.unwrap();
         for k in 0..90 {
             let input = pav_core::InputFrame {

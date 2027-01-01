@@ -131,6 +131,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "menu.new_hero.unreadable" = "This version of Shardfall can't read the hero saved here: a newer version may have made it. A new hero takes its place for good."
 "menu.new_hero.start" = "Start a new hero"
 "menu.saved" = "The hero is saved as you play."
+"menu.unsaved" = "The hero could not be saved: there is no room left on this device, or the browser keeps it closed."
 "menu.controls.keyboard" = "Controls (keyboard + mouse)"
 "menu.controls.gamepad" = "Controls (gamepad)"
 "menu.controls.touch" = "Controls (touch)"
@@ -184,17 +185,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "settings.roar.muted" = "The microphone is muted: the controller's mute button turns it back on."
 
 # First-time tips on a touch screen: what to do, then how.
-"touch.tips" = "Playing by touch"
-"touch.tips.move" = "drag anywhere"
-"touch.tips.attack" = "automatic"
-"touch.tips.skills" = "tap, or drag to aim"
-"touch.tips.messages" = "Messages"
-"touch.tips.messages.how" = "swipe away"
-"touch.tips.windows" = "Windows"
-"touch.tips.windows.how" = "tap outside to close"
-"touch.tips.jump" = "Jump, bomb, duck"
-"touch.tips.jump.how" = "the corner buttons"
-"touch.tips.dismiss" = "Swipe this away to play"
 
 # At the wheel of a pavilion car: its automatic gearbox's gear, big in a corner dial.
 "drive.gear" = "gear"
@@ -402,6 +392,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "msg.wave" = "Wave {wave}"
 
 # What can't be done, floating over the hero.
+"error.trial" = "There is no way out of a trial but through it"
 "error.vendor_sell" = "Find a vendor to sell"
 "error.vendor_buy" = "Find a vendor to buy"
 "error.bag_full" = "Inventory full"
@@ -761,6 +752,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "difficulty.shake" = "Screen shake"
 
 # Touch screens' buttons (the engine's rooms) and hints.
+"touch.hint.move" = "Drag to move"
+"touch.hint.skills" = "Tap a skill"
 "touch.jump" = "JUMP"
 "touch.bomb" = "BOMB"
 "touch.duck" = "DUCK"
@@ -847,7 +840,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "settings.roar.muted" = "Under the Shout to roar setting while the DualSense controller's mute button has its microphone off."
 "controls.menu_take" = "On a controller, what Cross (A) does in a menu: picks the item (wears it, buys it, takes it)."
 "menu.quality.auto" = "A graphics quality button: chosen by the device. One short word."
-"touch.tips.move" = "Beside the line 'Move' in a two-column list of touch tips: how to do it."
 "page.loading" = "On the page while the game loads. {name} is the game's name."
 "page.webgpu" = "When the browser can't run the game. WebGPU is a technology's name: keep it."
 "spot.hint" = "Under a place's name when the hero stands by it: the key to press, then what it does (a spot.verb line)."

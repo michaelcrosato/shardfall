@@ -28,6 +28,10 @@ pub struct Headless {
     pub device: Device,
     /// The plaza's Language window (`ui open=language`).
     pub language: bool,
+    /// The title over the plaza, as the game opens (`ui open=title`).
+    pub title: bool,
+    /// The player's size for menus and the HUD (Settings: 0.85, 1 or 1.2; 0 is 1).
+    pub size: f32,
 }
 
 /// What a frame drew.
@@ -103,7 +107,7 @@ pub struct Input {
 
 impl Headless {
     /// The window names `open` accepts, and `GameUi`'s flag for each.
-    pub const WINDOWS: [&'static str; 6] = ["inventory", "character", "skills", "tree", "map", "language"];
+    pub const WINDOWS: [&'static str; 7] = ["inventory", "character", "skills", "tree", "map", "language", "title"];
 
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
@@ -112,16 +116,14 @@ impl Headless {
             "skills" => &mut self.game.skills,
             "tree" => &mut self.game.tree.open,
             "map" => &mut self.game.map,
+            "language" => &mut self.language,
+            "title" => &mut self.title,
             _ => return None,
         })
     }
 
     /// Opens or closes a window by name; false if there is no such window.
     pub fn set_open(&mut self, name: &str, open: bool) -> bool {
-        if name == "language" {
-            self.language = open;
-            return true;
-        }
         self.flag(name).map(|f| *f = open).is_some()
     }
 
@@ -144,7 +146,8 @@ impl Headless {
         // As the window does: the device's prompts, and the UI grown with the screen (a TV's
         // 1080p half as big again as 720p). Pixels in (clicks) and out (the reading) stay pixels.
         crate::controls::set_current(self.device, crate::controls::current().1);
-        let zoom = crate::ten_foot_zoom([width as f32, height as f32], 1.0, touch);
+        let size = if self.size > 0.0 { self.size } else { 1.0 };
+        let zoom = crate::ten_foot_zoom([width as f32, height as f32], size, touch);
         ctx.set_zoom_factor(zoom);
         let input = Input { hover: input.hover.map(|p| p / zoom), click: input.click.map(|p| p / zoom) };
         ctx.all_styles_mut(|s| {
@@ -220,7 +223,7 @@ impl Headless {
                         hero: None,
                         best_run: 0,
                         covered: self.language,
-                        title: false,
+                        title: self.title,
                     };
                     let used = crate::plaza::draw(&ctx, &view, &proj);
                     if pass == PASSES {
@@ -236,7 +239,10 @@ impl Headless {
                     let map_hidden = self.touch.swipes.is_gone(egui::Id::new("minimap"), 0);
                     let points = game.and_then(|g| g.inv.as_ref()).map(|i| i.points).unwrap_or(0);
                     let covered = self.game.any_open();
-                    self.touch.draw(&ctx, &View { game, auto_attack: true, map_hidden, points, covered });
+                    self.touch.draw(&ctx, &View { game, auto_attack: true, map_hidden, points, covered, hints: false });
+                }
+                if self.title && hud_lines.plaza.is_some() {
+                    crate::splash::Splash::shown().ui(&ctx, 0.0, self.device);
                 }
                 if last {
                     layers = window_layers(&ctx, root, screen);
@@ -301,6 +307,7 @@ impl Headless {
             "tree" => self.game.tree.open,
             "map" => self.game.map,
             "language" => self.language,
+            "title" => self.title,
             _ => false,
         }
     }

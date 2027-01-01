@@ -23,6 +23,7 @@ pub struct BotStats {
     pub potions: u32,
     pub damage_taken: f32,
     pub xp: f64,
+    /// Picked up (what is spent isn't taken off).
     pub gold: u64,
     pub levels: u32,
 }
@@ -163,8 +164,12 @@ impl Bot {
             })
             .min_by(|a, b| a.3.total_cmp(&b.3))
             .map(|(p, h, r, _)| (p, h, r));
-        // Crumbling floor: don't stop to fight, keep running.
-        let target = target.filter(|_| !lv.is_some_and(|l| l.on_crumble(me)));
+        // Crumbling floor: don't stop to fight, keep running. In a windway neither, but for what
+        // is right there: every cast is a metre lost to a headwind, for ever.
+        let target = target.filter(|(p, _, r)| {
+            let close = flat(*p - me).length() < r + 2.5;
+            !lv.is_some_and(|l| l.on_crumble(me) || (!close && l.in_wind(me)))
+        });
         let Some((t, h, r)) = target else {
             if let Some(f) = self.fetch_loot(sim, g, me, f) {
                 return f;
@@ -465,7 +470,9 @@ impl Bot {
             self.stuck.0 = me;
         }
         if self.stats.ticks < self.stuck.1 {
-            dir = Vec3::new(-dir.z, 0.0, dir.x);
+            // (To one side, and the next time to the other.)
+            let side = if (self.stats.ticks / 60).is_multiple_of(2) { 1.0 } else { -1.0 };
+            dir = Vec3::new(-dir.z, 0.0, dir.x) * side;
         }
         f.move_dir = Vec2::new(dir.x, dir.z);
         f
@@ -585,20 +592,31 @@ impl Bot {
         best.map(|b| super::GameCmd::Equip(b.1))
     }
 
-    /// Runs the bot for `ticks` and returns what happened.
+    /// Runs the bot for up to `ticks` (to the end of a trial that stands alone) and returns what
+    /// happened.
     pub fn run(&mut self, sim: &mut Sim, ticks: u64) -> BotStats {
-        let start = sim.state.game.as_ref().map(|g| (g.hero.kills, g.hero.deaths, g.hero.gold, g.hero.level));
-        let xp0 = sim.state.game.as_ref().map(|g| total_xp(g.hero.level, g.hero.xp)).unwrap_or(0.0);
+        // A run of trials gives each a hero of its own: what is counted is what changes while it
+        // is the same one.
+        let whose = |g: &super::Game| g.run.as_ref().map(|r| (r.bag.len(), r.cleared, r.missed));
+        let count = |g: &super::Game| (g.hero.kills, g.hero.deaths, g.hero.gold, g.hero.level, total_xp(g.hero.level, g.hero.xp));
+        let mut was = sim.state.game.as_ref().map(|g| (whose(g), count(g)));
         for _ in 0..ticks {
             let f = self.input(sim);
             sim.step(&f);
-        }
-        if let (Some((k, dth, gold, lvl)), Some(g)) = (start, sim.state.game.as_ref()) {
-            self.stats.kills = g.hero.kills - k;
-            self.stats.deaths = g.hero.deaths - dth;
-            self.stats.gold = g.hero.gold - gold;
-            self.stats.levels = g.hero.level - lvl;
-            self.stats.xp = total_xp(g.hero.level, g.hero.xp) - xp0;
+            let Some(g) = sim.state.game.as_ref() else { break };
+            let now = (whose(g), count(g));
+            if let Some((_, w)) = was.filter(|w| w.0 == now.0) {
+                let n = now.1;
+                self.stats.kills += n.0.saturating_sub(w.0);
+                self.stats.deaths += n.1.saturating_sub(w.1);
+                self.stats.gold += n.2.saturating_sub(w.2);
+                self.stats.levels += n.3.saturating_sub(w.3);
+                self.stats.xp += (n.4 - w.4).max(0.0);
+            }
+            was = Some(now);
+            if g.run.is_none() && g.trial.as_ref().is_some_and(|t| t.outcome.is_some()) {
+                break;
+            }
         }
         self.stats.clone()
     }

@@ -9,17 +9,15 @@ use crate::Sim;
 /// The characters by seat: each player's hero looks different.
 pub const SEAT_CHARACTERS: [&str; 4] = ["wanderer", "kestrel", "ysolde", "wanderer"];
 
-/// A round's world: depth `depth`, a fresh hero of `character`, levels from `seed`.
-pub fn round_sim(seed: u64, depth: u32, character: &str) -> Sim {
-    let mut sim = Sim::empty(seed);
-    let d = super::data::data();
-    let hero = Hero::new_character(&d, character);
-    let mut g = Game::new(hero);
-    g.round_seed = Some(seed);
-    super::world::build_level(&mut sim, depth.max(1), Some(g));
-    sim.state.scene = format!("level/{}", depth.max(1));
-    sim.recording.scene = sim.state.scene.clone();
-    sim
+/// A round's world (the scene `round/<character>`): depth 1, a fresh hero, levels from `seed`.
+pub fn round_sim(seed: u64, character: &str) -> Sim {
+    Sim::new(&format!("round/{character}"), seed).expect("depth 1 can be built")
+}
+
+pub(crate) fn build_round(sim: &mut Sim, character: &str) {
+    let mut g = Game::new(Hero::new_character(&super::data::data(), character));
+    g.round_seed = Some(sim.state.seed);
+    super::world::build_level(sim, 1, Some(g));
 }
 
 /// How far a player got: the depth they are on and the monsters they slew.

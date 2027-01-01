@@ -178,12 +178,17 @@ printf 'input move=[1,0] ticks=30\ninput press=jump move=[0,1] ticks=40\nplayer\
   buttons (jump, crouch, crawl, use, focus, interact, primary), `aim=[x,y,z]`, `ticks=N`.
 - Hear what you made: `audio_capture sound=NAME` or `music=NAME intensity=0..1 picture=x.png`
   (loudness and tone in numbers, a spectrogram; `sound=list` names them all).
-- `camera eye=[x,y,z] at=[x,y,z]` captures from anywhere. An answer's `warnings` are what the
+- Captures look through the player's own camera and light of the place (`pav_view::place`);
+  `camera eye=[x,y,z] at=[x,y,z]` looks from anywhere, until `camera preset=default`. An answer's `warnings` are what the
   engine only logged: a missing asset, a mistake in a data file. Read them.
 - Look at captures with your image-reading tool; prefer small sizes (e.g. `width=640 height=360`).
   `filmstrip` tiles N frames into one PNG: the cheapest way to check motion and animation.
-- `record_save` + `replay` reproduce a session exactly (same machine/build) and check the hash:
-  use them for bug reports.
+- `record_save` + `replay` reproduce a session exactly (same machine/build), other players'
+  heroes, tuning and teleports included, and check it: use them for bug reports. A state file
+  (`snapshot_save`) carries its settings, and a recording begins where one is loaded.
+- Run in the repository, `pav` and the game read `game/`, `rooms/`, `sound/`, `anim/` and the
+  games' levels as they are on disk: an edit shows at the next `load`, with no rebuild. (The
+  browser and a shipped executable have the copies built in.)
 - Live bridge: start the game with `--bridge` (or `bridge = "127.0.0.1:7878"` in shardfall.toml),
   then `pav live` is a REPL into the running game and `pav mcp --live` an MCP server for it. Same
   tools; they act on what is on screen (captures render the game's camera on a second device).
@@ -200,7 +205,7 @@ printf 'input move=[1,0] ticks=30\ninput press=jump move=[0,1] ticks=40\nplayer\
   assets in game code").
 - `tools/creature-compiler` vendors the exact SpawnForge pin: keep the pin and source hashes
   intact; don't resolve against a moving upstream checkout.
-- Shardfall content: game data lives in `game/*.toml` (`game_reload` re-reads it live). Check a
+- Shardfall content: game data lives in `game/*.toml` (`game_reload` re-reads it in place). Check a
   change with the tools: `see` (a screenshot with numbered marks and a legend), `levelmap`,
   `turntable`, `animsheet`, and `campaign from=1 to=12 wall=300` (the bot plays down through the
   levels and reports each; run it after data changes).
@@ -246,7 +251,7 @@ and the engine's tools are stations: `pav_core::plaza`), `world/<room>` (start i
 through the plaza's rift; the saved hero is loaded into any game scene), `arena`, `lab` (the
 Menagerie of creatures), `level/<n>` (depth n: 1-12 designed, then the endless Depths),
 `trials` (short challenges one after another) and `trial/<id>` (one of them: `game/trials.toml`,
-52in1's challenges: `docs/AI_HUB.md`).
+52in1's challenges: `docs/AI_HUB.md`), `round/<character>` (the world of a 52in1 round).
 Games built on the hook (`pav_core::games::GAMES`) are scenes by their key: `starter` today. A
 game owns its HUD, menus, camera, input, sounds, saves and 52in1 rounds as data
 (`Game::screen`, `SOUNDS`, `keep`, `score`): never patch `pav_app` for one.

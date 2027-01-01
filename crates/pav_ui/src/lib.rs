@@ -30,11 +30,11 @@ pub enum Device {
 
 /// The UI's zoom (egui's `zoom_factor`) for a screen of `[width, height]` logical pixels: the
 /// game is laid out for 720 of height and grows with the screen, so a 1080p TV across the room
-/// shows it half as big again and a 4K one more (up to three times); in a window too narrow for
-/// the skill bar it shrinks until that fits. `size` is the player's setting (Settings: menu and
+/// shows it half as big again and a 4K one more (up to three times); in a window lower than that,
+/// or too narrow for the skill bar, it shrinks until everything fits. `size` is the player's setting (Settings: menu and
 /// HUD size); a touch screen keeps its own layout's scale (`touch_scale`).
 pub fn ten_foot_zoom([width, height]: [f32; 2], size: f32, touch: bool) -> f32 {
-    let screen = if touch { 1.0 } else { (height / 720.0).clamp(1.0, 3.0).min((width / 980.0).max(0.6)) };
+    let screen = if touch { 1.0 } else { (height / 720.0).min(3.0).min(width / 980.0).max(0.6) };
     (screen * size.clamp(0.7, 1.5) * 100.0).round() / 100.0
 }
 

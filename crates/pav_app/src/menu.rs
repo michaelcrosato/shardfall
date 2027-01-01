@@ -90,7 +90,11 @@ pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
                             if big(ui, w, &t!("menu.new_hero")).clicked() {
                                 action = Some(MenuAction::Page(Page::NewHero));
                             }
-                            ui.label(RichText::new(t!("menu.saved")).weak());
+                            if crate::save::failing() {
+                                ui.label(RichText::new(t!("menu.unsaved")).color(Color32::from_rgb(255, 150, 80)));
+                            } else {
+                                ui.label(RichText::new(t!("menu.saved")).weak());
+                            }
                         }
                     }
                     Page::NewHero => {

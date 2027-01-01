@@ -18,46 +18,68 @@ pub mod music;
 pub mod synth;
 
 pub use bank::Bank;
-pub use events::{Listener, play_event};
+pub use events::Listener;
 pub use mixer::{Mixer, Play, Space, Volumes};
 
-/// What to play while rendering offline.
-#[derive(Clone, Debug, Default)]
-pub struct Score {
-    /// (Time in seconds, event.)
-    pub events: Vec<(f32, SimEvent)>,
-    /// (Time in seconds, sound name.)
-    pub sounds: Vec<(f32, String)>,
-    pub music: Option<String>,
-    pub intensity: f32,
-    pub space: Space,
+/// What the mixer is told: by the game as it runs, or by a [`Score`].
+#[derive(Clone, Debug)]
+pub enum Cue {
+    Play(String, Play),
+    Volumes(Volumes),
+    Space(Space),
+    Music(Option<String>),
+    /// How intense the play is (0 calm .. 1): parts of the track come and go by it.
+    Intensity(f32),
+    Bank(Arc<Bank>),
 }
 
-/// Renders offline, to interleaved stereo.
-pub fn render(bank: Arc<Bank>, score: &Score, seconds: f32, rate: f32, l: &Listener) -> Vec<f32> {
-    let mut m = Mixer::new(bank, rate);
-    m.space = score.space;
-    m.intensity(score.intensity);
-    let mut out = vec![0.0f32; (seconds * rate) as usize * 2];
-    if score.music.is_some() {
-        // (Its first bar gets ready before the clock runs.)
-        m.music(score.music.as_deref());
-        let mut quiet = vec![0.0; 1024];
-        for _ in 0..4000 {
-            m.render(&mut quiet);
-            if quiet.iter().any(|s| s.abs() > 1e-5) {
-                break;
-            }
+impl Cue {
+    /// A place's music and echo.
+    pub fn air(a: &pav_core::frame::Ambience) -> [Cue; 3] {
+        let space = Space { size: a.echo, wet: a.wet, ..Default::default() };
+        [Cue::Space(space), Cue::Music(a.music.clone()), Cue::Intensity(a.intensity)]
+    }
+
+    /// What is heard of an event from `l`.
+    pub fn event(ev: &SimEvent, l: &Listener) -> impl Iterator<Item = Cue> {
+        events::plays(ev, l).into_iter().map(|(name, p)| Cue::Play(name, p))
+    }
+
+    fn tell(self, m: &mut Mixer) {
+        match self {
+            Cue::Play(name, p) => m.play(&name, p),
+            Cue::Volumes(v) => m.volumes = v,
+            Cue::Space(s) => m.space = s,
+            Cue::Music(name) => m.music(name.as_deref()),
+            Cue::Intensity(v) => m.intensity(v),
+            Cue::Bank(b) => m.set_bank(b),
         }
     }
-    let (mut ev, mut so) = (score.events.iter().peekable(), score.sounds.iter().peekable());
+}
+
+/// What an offline render is told, each cue at its second, in order.
+pub type Score = Vec<(f32, Cue)>;
+
+/// Renders offline, to interleaved stereo.
+pub fn render(bank: Arc<Bank>, score: Score, seconds: f32, rate: f32) -> Vec<f32> {
+    let mut m = Mixer::new(bank, rate);
+    let mut out = vec![0.0f32; (seconds * rate) as usize * 2];
+    // The place first. (The first bar of its music gets ready before the clock runs.)
+    let (place, score): (Score, Score) = score.into_iter().partition(|(t, c)| *t <= 0.0 && !matches!(c, Cue::Play(..)));
+    let music = place.iter().any(|(_, c)| matches!(c, Cue::Music(Some(_))));
+    place.into_iter().for_each(|(_, c)| c.tell(&mut m));
+    let mut quiet = vec![0.0; 1024];
+    for _ in 0..if music { 4000 } else { 0 } {
+        m.render(&mut quiet);
+        if quiet.iter().any(|s| s.abs() > 1e-5) {
+            break;
+        }
+    }
+    let mut score = score.into_iter().peekable();
     for (i, block) in out.chunks_mut(512).enumerate() {
         let t = (i * 256) as f32 / rate;
-        while let Some((_, e)) = ev.next_if(|e| e.0 <= t) {
-            play_event(&mut m, e, l);
-        }
-        while let Some((_, name)) = so.next_if(|e| e.0 <= t) {
-            m.play(name, Play::default());
+        while let Some((_, c)) = score.next_if(|c| c.0 <= t) {
+            c.tell(&mut m);
         }
         m.render(block);
     }
@@ -89,20 +111,11 @@ pub fn write_wav(path: &std::path::Path, samples: &[f32], sample_rate: u32) -> s
     std::fs::write(path, b)
 }
 
-enum Cmd {
-    Play(String, Play),
-    Volumes(Volumes),
-    Space(Space),
-    Music(Option<String>),
-    Intensity(f32),
-    Bank(Arc<Bank>),
-}
-
 /// Live output through the default sound device. What it is told goes to the audio callback;
 /// saying the same thing again costs nothing.
 pub struct AudioOut {
     _stream: cpal::Stream,
-    tx: Sender<Cmd>,
+    tx: Sender<Cue>,
     said: std::cell::RefCell<(Volumes, Space, Option<String>, f32)>,
     pub sample_rate: u32,
     pub device: String,
@@ -119,7 +132,7 @@ impl AudioOut {
         let config: cpal::StreamConfig = supported.config();
         let rate = config.sample_rate as u32;
         let channels = config.channels as usize;
-        let (tx, rx) = channel::<Cmd>();
+        let (tx, rx) = channel::<Cue>();
         let mixer = Mixer::new(bank, rate as f32);
         let stream = match format {
             cpal::SampleFormat::F32 => build::<f32>(&device, config, rx, mixer, channels)?,
@@ -133,21 +146,19 @@ impl AudioOut {
     }
 
     pub fn play_event(&self, ev: &SimEvent, l: &Listener) {
-        for (name, p) in events::plays(ev, l) {
-            self.play(&name, p);
-        }
+        Cue::event(ev, l).for_each(|c| drop(self.tx.send(c)));
     }
 
     /// Plays a sound of the bank (a menu's `tick.move`).
     pub fn play(&self, name: &str, p: Play) {
-        let _ = self.tx.send(Cmd::Play(name.into(), p));
+        let _ = self.tx.send(Cue::Play(name.into(), p));
     }
 
     pub fn volumes(&self, v: Volumes) {
         let mut said = self.said.borrow_mut();
         if said.0 != v {
             said.0 = v;
-            let _ = self.tx.send(Cmd::Volumes(v));
+            let _ = self.tx.send(Cue::Volumes(v));
         }
     }
 
@@ -155,7 +166,7 @@ impl AudioOut {
         let mut said = self.said.borrow_mut();
         if said.1 != s {
             said.1 = s;
-            let _ = self.tx.send(Cmd::Space(s));
+            let _ = self.tx.send(Cue::Space(s));
         }
     }
 
@@ -164,19 +175,19 @@ impl AudioOut {
         let mut said = self.said.borrow_mut();
         if said.2.as_deref() != name {
             said.2 = name.map(String::from);
-            let _ = self.tx.send(Cmd::Music(said.2.clone()));
+            let _ = self.tx.send(Cue::Music(said.2.clone()));
         }
         if (said.3 - intensity).abs() > 0.02 {
             said.3 = intensity;
-            let _ = self.tx.send(Cmd::Intensity(intensity));
+            let _ = self.tx.send(Cue::Intensity(intensity));
         }
     }
 
-    /// Other sounds and music from now on (another game's).
+    /// Other sounds and music from now on (another game's: `Bank::of`).
     pub fn bank(&self, bank: Arc<Bank>) {
         self.said.borrow_mut().2 = None;
-        let _ = self.tx.send(Cmd::Music(None));
-        let _ = self.tx.send(Cmd::Bank(bank));
+        let _ = self.tx.send(Cue::Music(None));
+        let _ = self.tx.send(Cue::Bank(bank));
     }
 
     /// Starts output again. Browsers keep sound off until the page gets a click or key press,
@@ -190,7 +201,7 @@ impl AudioOut {
 fn build<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    rx: Receiver<Cmd>,
+    rx: Receiver<Cue>,
     mut mixer: Mixer,
     channels: usize,
 ) -> anyhow::Result<cpal::Stream>
@@ -203,14 +214,7 @@ where
         config,
         move |data: &mut [T], _| {
             while let Ok(c) = rx.try_recv() {
-                match c {
-                    Cmd::Play(name, p) => mixer.play(&name, p),
-                    Cmd::Volumes(v) => mixer.volumes = v,
-                    Cmd::Space(s) => mixer.space = s,
-                    Cmd::Music(m) => mixer.music(m.as_deref()),
-                    Cmd::Intensity(v) => mixer.intensity(v),
-                    Cmd::Bank(b) => mixer.set_bank(b),
-                }
+                c.tell(&mut mixer);
             }
             let frames = data.len() / channels.max(1);
             buf.resize(frames * 2, 0.0);

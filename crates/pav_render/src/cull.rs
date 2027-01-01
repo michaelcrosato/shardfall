@@ -5,6 +5,7 @@ use glam::{Mat4, Vec3, Vec4};
 
 use crate::mesh::MeshKey;
 use crate::scene::{CameraData, MeshInstance, SdfInstance, flags};
+use crate::shadows::MAX_SHADOW_LIGHTS;
 
 /// Six planes facing inwards.
 #[derive(Clone, Copy, Debug)]
@@ -44,11 +45,24 @@ pub struct Sight {
     sun: Option<Vec3>,
     /// The lowest ground shadows land on.
     ground: f32,
+    /// Lamps that cast shadows, and how far they reach: what stands there may shade the picture.
+    lamps: [Option<(Vec3, f32)>; MAX_SHADOW_LIGHTS],
     /// Everything matters (`Renderer::draw_all`, to compare).
     all: bool,
 }
 
 impl Sight {
+    /// The same sight by the light of `lamps` (where, and how far it reaches) that cast shadows:
+    /// the nearest to `focus` of those whose light is in the picture, as the renderer picks them.
+    pub fn with_lamps(mut self, lamps: impl Iterator<Item = (Vec3, f32)>, focus: Vec3) -> Self {
+        let mut seen: Vec<(Vec3, f32)> = lamps.filter(|(p, r)| self.sees(*p, *r)).collect();
+        seen.sort_by(|a, b| a.0.distance_squared(focus).total_cmp(&b.0.distance_squared(focus)));
+        for (slot, lamp) in self.lamps.iter_mut().zip(seen) {
+            *slot = Some(lamp);
+        }
+        self
+    }
+
     /// The same sight, or with `all` one that nothing escapes.
     pub fn or_all(mut self, all: bool) -> Self {
         self.all = all;
@@ -64,7 +78,13 @@ impl Sight {
     /// ground the picture is about.
     pub fn new(camera: &CameraData, sun: Option<Vec3>, focus: Vec3) -> Self {
         let sun = sun.map(|d| d.normalize_or(Vec3::NEG_Y));
-        Self { camera: Frustum::new(camera.proj * camera.view), sun, ground: focus.y - BELOW, all: false }
+        Self {
+            camera: Frustum::new(camera.proj * camera.view),
+            sun,
+            ground: focus.y - BELOW,
+            lamps: Default::default(),
+            all: false,
+        }
     }
 
     /// Whether the sun's shadow of a sphere can fall into the picture.
@@ -77,7 +97,8 @@ impl Sight {
 
     /// Whether a sphere is in the picture, itself or by its shadow.
     pub fn matters(&self, center: Vec3, radius: f32) -> bool {
-        self.sees(center, radius) || self.shades(center, radius)
+        let in_reach = |(p, r): &(Vec3, f32)| p.distance_squared(center) < (r + radius).powi(2);
+        self.sees(center, radius) || self.shades(center, radius) || self.lamps.iter().flatten().any(in_reach)
     }
 }
 
@@ -168,5 +189,17 @@ mod tests {
                 assert!(Vec3::from(v.pos).distance(c) <= r + 1e-4, "{k:?}: {:?}", v.pos);
             }
         }
+    }
+
+    #[test]
+    fn what_stands_in_a_lamps_light_matters_out_of_the_picture_too() {
+        let sight = Sight::new(&camera(), None, Vec3::ZERO);
+        // To the side of the picture, next to a lamp whose light reaches into it.
+        let (lamp, wall) = (Vec3::new(14.0, 1.0, 0.0), Vec3::new(13.0, 1.0, 0.0));
+        assert!(!sight.sees(wall, 0.5) && !sight.matters(wall, 0.5));
+        assert!(sight.sees(lamp, 9.0), "its light is in the picture");
+        assert!(sight.with_lamps([(lamp, 9.0)].into_iter(), Vec3::ZERO).matters(wall, 0.5));
+        let far = Vec3::new(90.0, 1.0, 0.0);
+        assert!(!sight.with_lamps([(far, 9.0)].into_iter(), Vec3::ZERO).matters(far, 0.5));
     }
 }

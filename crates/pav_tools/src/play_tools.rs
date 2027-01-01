@@ -29,7 +29,8 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         let mut wins = 0;
         for seed in 1..=n {
             let mut sim = Sim::new(&scene, seed)?;
-            sim.config = s.sim.config.clone();
+            // (The level as the file has it now, with what `set` changed on top.)
+            sim.retune(&s.sim.tuned());
             let (outcome, played) = sim.run_bot(ticks);
             runs.push(json!([seed, outcome, round2(played as f64 / hz)]));
             if outcome == Outcome::Won {

@@ -2363,6 +2363,7 @@ name = "pav_view"
 version = "0.1.0"
 dependencies = [
  "glam 0.33.11",
+ "log",
  "pav_core",
  "pav_render",
  "serde",

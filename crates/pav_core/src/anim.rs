@@ -1,6 +1,6 @@
 //! Animation data files (/anim): the moves table (`moves.toml`) and the motion clip sets
-//! (`*.json`). They are embedded in the binary at build time; `reload(true)` reads them from
-//! ./anim (or $PAV_ANIM) instead, for live editing. Sub-folders of /anim (the full motion-capture
+//! (`*.json`). They are embedded in the binary at build time; programs that run in the repository
+//! read them from ./anim (or $PAV_ANIM) instead (`live`), and again when told to (`reload`). Sub-folders of /anim (the full motion-capture
 //! libraries) are never embedded: `crate::clips` loads them from disk when a clip is asked for.
 
 use std::path::PathBuf;
@@ -9,6 +9,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 include!(concat!(env!("OUT_DIR"), "/anim_data.rs"));
 
 static USE_DISK: AtomicBool = AtomicBool::new(false);
+
+/// The files of ./anim are used from now on, where there are any: call before anything asks for
+/// a move or a clip.
+pub fn live() {
+    USE_DISK.store(true, Ordering::Relaxed);
+}
+
+/// What `read` makes of the files: of the built-in copies when those on disk can't be read (the
+/// log says why).
+pub(crate) fn first<T>(read: impl Fn() -> Result<T, String>) -> T {
+    let r = read().or_else(|e| {
+        if !USE_DISK.swap(false, Ordering::Relaxed) {
+            return Err(e);
+        }
+        log::warn!("the animation files on disk were left out, the built-in copies are used: {e}");
+        read()
+    });
+    r.unwrap_or_else(|e| panic!("{e}"))
+}
 
 /// The anim folder on disk: $PAV_ANIM, else ./anim (when it holds moves.toml).
 pub fn disk_dir() -> Option<PathBuf> {

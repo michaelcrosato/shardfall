@@ -279,7 +279,7 @@
         } else if (bridge.info.mode === 'moments') {
           bridge.result(JSON.stringify({ ...(bridge.standing || { won: false, score: 0, target: 1 }), time: Math.max(0, Math.round(hub.time())) }));
         } else if (bridge.info.isHost) {
-          bridge.finish(JSON.stringify({ standings: [bridge.info.players.map((p) => p.id)], won: false }));
+          bridge.finish(JSON.stringify(bridge.standing || { standings: [bridge.info.players.map((p) => p.id)], won: false }));
         }
       }, Math.min(2500, (graceMs || 5000) / 2)));
     }
@@ -299,7 +299,7 @@
       fail: (message) => { if (hub && hub.active) hub.fail(message); },
       // The player has control (AI Hub Catalogue v1, "Reporting the start of play").
       playing: () => dispatchEvent(new Event('52in1:playing')),
-      // Moments: the result as things stand (for the safety net above).
+      // Moments, and a shared world's host: the result as things stand (for the safety net above).
       standby: (json) => { bridge.standing = JSON.parse(json); },
       // The player's 52in1 settings as JSON ('' outside 52in1), and whether they changed.
       settingsJson: () => {

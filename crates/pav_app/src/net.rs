@@ -45,15 +45,24 @@ pub struct Tick {
     pub gone: u8,
 }
 
-/// What every copy does to its world for a tick. The first seat plays the game's own hero.
+/// What every copy does to its world for a tick. One seat plays the game's own hero: the first,
+/// and when that player leaves, the next.
 fn apply(sim: &mut Sim, seats: &[u32], t: &Tick) {
-    for (k, seat) in seats.iter().enumerate().skip(1) {
+    for (k, seat) in seats.iter().enumerate() {
         if t.gone >> k & 1 == 1 {
             sim.remove_party_hero(*seat);
         }
-        sim.set_party_input(*seat, t.inputs[k]);
     }
-    sim.step(&t.inputs[0]);
+    let main = sim.state.game.as_ref().map(|g| g.seat);
+    let mut own = InputFrame::default();
+    for (k, seat) in seats.iter().enumerate() {
+        if Some(*seat) == main {
+            own = t.inputs[k];
+        } else {
+            sim.set_party_input(*seat, t.inputs[k]);
+        }
+    }
+    sim.step(&own);
 }
 
 fn put_tick(w: &mut Writer, t: &Tick, before: &Tick, seats: usize) {
@@ -135,6 +144,11 @@ impl Host {
             .map(|k| Remote { here: Some(k) != me, cushion: 2.0, caught_up: -10.0, ..Default::default() })
             .collect();
         Self { seats, me, remotes, ..Default::default() }
+    }
+
+    /// Whether a frame of `dt` seconds has a tick in it.
+    pub fn due(&self, dt: f64) -> bool {
+        self.clock + dt * HZ >= 1.0
     }
 
     pub fn leave(&mut self, seat: u32) {
@@ -336,6 +350,11 @@ impl Guest {
     pub fn new(seats: Vec<u32>, me: Option<u32>) -> Self {
         let me = me.and_then(|m| seats.iter().position(|s| *s == m));
         Self { seats, me, cushion: CUSHION.0 + 2.0, ..Default::default() }
+    }
+
+    /// Whether a frame of `dt` seconds has a tick of this player's input in it.
+    pub fn due(&self, dt: f64) -> bool {
+        self.clock + dt * HZ >= 1.0
     }
 
     /// What the host says: ticks of its world, and how it stood.
@@ -625,7 +644,7 @@ mod tests {
     }
 
     fn build(seats: &[u32]) -> Sim {
-        let mut sim = pav_core::arpg::round::round_sim(11, 1, "wanderer");
+        let mut sim = pav_core::arpg::round::round_sim(11, "wanderer");
         sim.state.game.as_mut().unwrap().seat = seats[0];
         for (k, s) in seats.iter().enumerate().skip(1) {
             sim.add_party_hero(*s, pav_core::arpg::round::SEAT_CHARACTERS[k]);
@@ -828,5 +847,48 @@ mod tests {
         }
         assert!(Guest::hero_id(&a, 2).is_none() && Guest::hero_id(&b, 2).is_none(), "gone from both");
         assert!(guest.run > 200 && !guest.desync);
+    }
+
+    #[test]
+    fn whoever_leaves_the_others_play_on() {
+        // The first player's hero is the game's own: when they go, the next player's takes its
+        // place, on every copy at the same tick, and still answers to its own player.
+        let seats = [0u32, 1, 2];
+        let mut host = Host::new(seats.to_vec(), None);
+        let mut guest = Guest::new(seats.to_vec(), Some(1));
+        let (mut a, mut b) = (build(&seats), build(&seats));
+        b.viewer = Some(1);
+        let walk = InputFrame { move_dir: Vec2::X, ..Default::default() };
+        let mut from = 0.0;
+        for k in 0..260 {
+            if k == 60 {
+                host.leave(0);
+            }
+            if k == 140 {
+                from = b.feet(Guest::hero_id(&b, 1).unwrap()).unwrap().x;
+            }
+            host.frame(&mut a, 1.0 / 60.0, &InputFrame::default(), &mut |_| {});
+            host.send(1.0 / 60.0).iter().for_each(|o| guest.message(&o.text));
+            let input = if k >= 140 { walk } else { InputFrame::default() };
+            guest.frame(&mut b, 1.0 / 60.0, &input, &mut |_| {}, &mut Vec::new());
+            guest.send(1.0 / 60.0).iter().for_each(|o| host.message(&o.text, 1));
+        }
+        for sim in [&a, &b] {
+            let g = sim.state.game.as_ref().unwrap();
+            assert_eq!(g.hero_seats().iter().map(|h| h.0).collect::<Vec<_>>(), [1, 2]);
+        }
+        assert!(!guest.desync && guest.run > 200);
+        let x = b.feet(Guest::hero_id(&b, 1).unwrap()).unwrap().x;
+        assert!(x > from + 0.4, "the player who stayed still steers (up to what stands there): {from} -> {x}");
+        // Down a level the guest still sees its own hero, with its own bags.
+        let f = b.frame();
+        let g = f.game.as_ref().unwrap();
+        assert_eq!(g.hero.as_ref().unwrap().name, "Kestrel");
+        b.state.game.as_mut().unwrap().travel = pav_core::arpg::Place::Level(2).code().into();
+        (0..3).for_each(|_| b.step(&InputFrame::default()));
+        let g = b.frame().game.clone().unwrap();
+        assert_eq!(g.hero.as_ref().unwrap().name, "Kestrel");
+        let weapon = g.inv.as_ref().unwrap().equipment.iter().flatten().next().unwrap().base.clone();
+        assert_ne!(weapon, "rusted_sword", "the Wanderer's");
     }
 }

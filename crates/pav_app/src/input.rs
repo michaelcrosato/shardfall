@@ -243,6 +243,8 @@ pub struct Pad {
     pub left: Vec2,
     pub right: Vec2,
     pub held: u32,
+    /// Game buttons pressed since the last poll, also those let go again already.
+    pub tapped: u32,
     pub rotate: f32,
     pub zoom: f32,
     /// Options: the pause menu.
@@ -655,13 +657,14 @@ impl Input {
         }
         let start = taps.contains(&PadButton::Options);
         let map = taps.iter().any(|b| matches!(b, PadButton::Left | PadButton::Touchpad));
-        let mut pad = Pad { start_pressed: start, map_pressed: map, taps, any_activity: activity, ..Default::default() };
+        let table = if self.game { pav_ui::controls::GAME_PAD } else { pav_ui::controls::ROOM_PAD };
+        let tapped = table.iter().filter(|(b, _)| taps.contains(b)).fold(0, |all, (_, action)| all | action);
+        let mut pad = Pad { start_pressed: start, map_pressed: map, taps, tapped, any_activity: activity, ..Default::default() };
         if let Some(st) = state {
             let is = |b: PadButton| st.held.contains(&b);
             // About 0.15 of the stick's travel is dead (the hub's and every console's habit).
             pad.left = deadzone(st.left, 0.15);
             pad.right = deadzone(st.right, 0.2);
-            let table = if self.game { pav_ui::controls::GAME_PAD } else { pav_ui::controls::ROOM_PAD };
             let mut held = 0;
             for (btn, action) in table {
                 if is(*btn) {
@@ -717,7 +720,7 @@ impl Input {
     /// Returns (held, newly pressed since the last call).
     pub fn buttons(&mut self) -> (u32, u32) {
         let held = self.held();
-        let mut pressed = held & !self.prev_held;
+        let mut pressed = held & !self.prev_held | std::mem::take(&mut self.pad.tapped);
         for (bit, codes) in &self.bindings.buttons {
             if codes.iter().any(|c| self.key_taps.contains(c)) {
                 pressed |= bit;
@@ -749,6 +752,20 @@ impl Input {
 #[cfg(test)]
 mod pad_script_tests {
     use super::*;
+
+    #[test]
+    fn a_tap_shorter_than_a_frame_reaches_the_game_once() {
+        use pav_core::input::buttons::DODGE;
+        let script = PadScript::parse("1 tap=Cross\n2 hold=Cross\n2\n").ok();
+        let mut i = Input { game: true, pad_script: script, gilrs: None, ..Input::new() };
+        let mut frames = Vec::new();
+        for _ in 0..5 {
+            i.poll_gamepad(&PadExtra::default());
+            frames.push(i.buttons());
+        }
+        // The tap, then a press that is held (and is one press), then nothing.
+        assert_eq!(frames, [(DODGE, DODGE), (DODGE, DODGE), (DODGE, 0), (0, 0), (0, 0)]);
+    }
 
     #[test]
     fn pad_scripts_parse_and_play() {

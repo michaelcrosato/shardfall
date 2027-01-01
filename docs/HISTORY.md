@@ -5,6 +5,52 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## The audit, round two: what an outside auditor found — 2026-12-31
+gpt-6.3-astra read and ran the merged round one and reported 20 findings, each with a script that
+shows it. Every one was run again here before anything was changed, and all 20 held. Codex reviews
+pull requests again: nine more, all true (three of them astra's too).
+- **What an agent sees is what a player sees** (`pav_view::place`). The window and the tools each put a
+  place's camera and light on in their own way, and had drifted apart: Shardfall was seen from 15.5 m at
+  56 degrees in the game and 18 m at 54 in captures; the trials' own camera (23 m, to show where to go)
+  never applied in the game at all, so a player could not see the goal; a run's later stages kept the
+  first one's light. One module does it for both now: Shardfall's camera (18 m, 54 degrees), its light,
+  the place's file, what pads change, each coming off as the player leaves. A camera or a look setting a
+  tool sets stays until `camera preset=default`.
+- **Time travel an agent can trust** (`history.rs`, `sim.rs`, `tests/truth.rs`). A state file carries
+  the settings, and a recording begins where one is loaded. What is done to a world besides the
+  player's input is recorded with it (`history::Act`: settings, teleports, a loaded hero, other
+  players coming, playing and going), so a party rewinds and replays exactly. The state's hash covers
+  every block. `record_save` plays the recording at once and says when it doesn't match.
+- **A scene keeps its own settings.** The app carried all of the last scene's into the next, so
+  Shardfall ran on the pavilion's (6.0 m/s, stunned when hit), and so did every 52in1 round. Now only
+  what someone tuned goes along (`Sim::tuned`, `retune`), and to a round nothing does.
+- **Rounds.** A town portal no longer wins a trial; everyone racing side by side plays the same hero;
+  a guest sees their own bag; a press between two ticks counts; whoever leaves a shared world, the
+  rest play on; a tie on the clock shows the real standings; nobody rewinds or pauses a round.
+- **Saves.** One that fails is tried again and the menu says so; a run's best is written as the page
+  goes. (The saved hero was also read and parsed on every frame outside the plaza; now once a visit.)
+- **Balance.** The bosses' life, at one level, went 7,250, 2,540, 1,360, 6,100 down the campaign: the
+  first was the hardest. It now goes 2,270, 2,200, 1,650, 2,710, and the Cinder Wyrm strikes a third
+  less hard. On seeds 1-3 the bot's level 4 went from 6-10 game minutes to 3-5, level 12 from 11-40 to
+  5-7; all twelve take it 34-86 minutes by the luck of its finds (seeds 1-5). It had stood in a headwind
+  on level 11 for hours, stopping to throw fireballs, and between the stones round a portal; it walks on
+  now, the stones stand open on four sides, and `campaign` stops and says where it is `stuck`. The trials longer than a moment
+  dress their hero for the level (`Hero::gear_up`): both boss trials went from 0 of 3 to 5 of 5 for the
+  bot.
+- **Screens.** The interface shrinks with a low window and scrolls at the larger menu sizes; a phone's
+  banners, boss bar and labels each have a place of their own; the corner's prompts name only what
+  works there.
+- **For agents.** In the repository `pav` and the game read `game/` and `anim/` from disk like the
+  rooms: an edit shows at the next `load` (it needed a rebuild, and nothing said so). The opening, the
+  rift and the stations work headless (`ui open=title`). `audio_capture` follows the music and the
+  listener as they change. The app plays a hook game's own `SOUNDS`. `round/<character>` is a scene.
+
+Decisions:
+- A recording takes acts, not a snapshot at every outside change: small, readable, and enough for
+  everything the app itself does. `spawn` and `give` stay outside it, and `record_save` says so.
+- The parity test of the materials asks for 99.5%, not 99.9: a pixel right on an edge falls to either
+  side as a GPU rounds, and an NVIDIA card failed it over 178 such pixels of 65,536.
+
 ## The audit: a first minute, music, a game's own screen, rounds that never wait — 2026-12-31
 A full audit of the engine, the game and the 52in1 page, and what came of it. 52in1's numbers said
 where to start: 33 plays of v10 came to 31 minutes in all, so most players left in the first one.
