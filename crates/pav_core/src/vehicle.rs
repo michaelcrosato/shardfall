@@ -406,12 +406,11 @@ impl Sim {
         }
     }
 
-    /// Gets the player in / out of the nearest vehicle (interact).
-    pub(crate) fn vehicle_interact(&mut self, input: &InputFrame) {
+    /// Gets a player in / out of the nearest vehicle (interact).
+    pub(crate) fn vehicle_interact(&mut self, pid: EntityId, input: &InputFrame) {
         if !input.just(buttons::INTERACT) {
             return;
         }
-        let Some(pid) = self.state.player else { return };
         let riding = self.state.entities.get(pid).and_then(|e| e.character.as_ref()).and_then(|c| c.riding);
         match riding {
             Some(vid) => self.exit_vehicle(pid, vid),
@@ -483,14 +482,18 @@ impl Sim {
     /// Drives every vehicle one tick (before the physics step).
     pub(crate) fn drive_vehicles(&mut self, input: &InputFrame, dt: f32) {
         let ids: Vec<EntityId> = self.state.entities.iter().filter(|e| e.vehicle.is_some()).map(|e| e.id).collect();
-        let player = self.state.player;
+        let players = self.players();
         let gravity = self.config.gravity;
         for id in ids {
             let Some(e) = self.state.entities.map.get_mut(&id) else { continue };
             let (Some(body), Some(mut v)) = (e.body, e.vehicle.take()) else { continue };
-            let driven = v.driver.is_some() && v.driver == player;
+            let driver = players.iter().find(|p| v.driver == Some(p.id));
             let idle = InputFrame::default();
-            let inp = if driven { input } else { &idle };
+            let inp = match driver {
+                Some(p) if Some(p.id) == self.state.player => input,
+                Some(p) => &p.input,
+                None => &idle,
+            };
             let ph = &mut self.state.physics;
             match v.def.kind {
                 VehicleKind::Car => {

@@ -1,18 +1,23 @@
 //! Same-screen co-op (52in1 catalogue v1, "Playing together": `same-screen co-op 2-4`): up to
 //! three more players, each on a controller of their own, join the hero on one screen. A pad
 //! that is not the player's own shows "✕ Join"; Cross or Options there adds a hero for it
-//! (`Sim::add_party_hero`, at the hero's level: Kestrel, Ysolde, then the Wanderer), and holding
+//! (`Sim::join`, at the hero's level: Kestrel, Ysolde, then the Wanderer), and holding
 //! Options a moment takes it out again. Each local hero plays as the game's own does (the party
 //! of the shared world, `pav_core::arpg::party`): monsters go for the nearest, kills count for
 //! whoever made them, travel takes everyone. The screen keeps everyone in view: the camera
 //! frames the party and draws back as it spreads, and a player who strays too far is brought
 //! back to the hero. Local players don't trade or open the hero's windows; they fight, loot gold
 //! and potions, and level up. Online rounds (52in1 sessions) have the hub's modes instead.
+//!
+//! A game of the hook with seats for several (`Game::SEATS`) has it with nothing to write: a
+//! controller joins the next seat and plays as the first does (the camera frames everyone,
+//! unless the game has its own).
 
 use glam::{Vec2, Vec3};
 use pav_core::InputFrame;
 use pav_core::arpg::GameFrame;
 use pav_core::arpg::combat::Team;
+use pav_core::frame::RenderFrame;
 use pav_core::input::buttons;
 use pav_ui::glyph::{Glyph, Pad, PadStyle, Prompt};
 use pav_view::camera::CameraRig;
@@ -52,40 +57,43 @@ impl Couch {
     }
 
     /// One frame: joins, leaves, each local player's input, and stragglers brought back.
-    /// `allowed`: the game is being played here (Shardfall, no menu, no 52in1 round). Returns
-    /// what to tell the players.
+    /// `allowed`: the game is being played here (no menu, no 52in1 round). Returns what to tell
+    /// the players.
     pub fn frame(
         &mut self,
         pads: &[ExtraPad],
-        game: Option<&GameFrame>,
+        now: &RenderFrame,
         host: &SimHost,
         rig: &CameraRig,
         dt: f32,
         allowed: bool,
     ) -> Vec<String> {
         let mut said = Vec::new();
+        let game = now.game.as_deref();
+        let most = seats(now);
         // Out of the game, or a controller unplugged: those players leave.
         let gone: Vec<u32> =
-            self.players.iter().filter(|p| game.is_none() || !pads.iter().any(|x| x.id == p.pad)).map(|p| p.seat).collect();
+            self.players.iter().filter(|p| most < 2 || !pads.iter().any(|x| x.id == p.pad)).map(|p| p.seat).collect();
         for seat in gone {
             self.remove(seat, host);
             said.push(pav_core::t!("couch.left", player = seat as i64 + 1));
         }
         self.waiting = pads.iter().map(|p| p.id).filter(|id| !self.players.iter().any(|p| p.pad == *id)).collect();
-        let Some(g) = game else {
+        if most < 2 {
             self.base_distance = None;
             return said;
-        };
+        }
         // Joining.
         for pad in pads.iter().filter(|p| self.waiting.contains(&p.id)) {
             let wants = pad.taps.iter().any(|b| matches!(b, Pad::Cross | Pad::Options));
-            let Some(&(seat, character)) = SEATS.iter().find(|(s, _)| !self.players.iter().any(|p| p.seat == *s)) else {
+            let open = SEATS.iter().filter(|(s, _)| *s < most);
+            let Some(&(seat, character)) = open.into_iter().find(|(s, _)| !self.players.iter().any(|p| p.seat == *s)) else {
                 break;
             };
             if allowed && wants {
-                let level = g.hero.as_ref().map(|h| h.level).unwrap_or(1);
+                let level = game.and_then(|g| g.hero.as_ref()).map(|h| h.level).unwrap_or(1);
                 host.exec(move |sim| {
-                    sim.add_party_hero(seat, character);
+                    sim.join(seat, character);
                     sim.set_party_level(seat, level);
                 });
                 self.players.push(Local { seat, pad: pad.id, leave: 0.0, aim: Vec2::Y });
@@ -93,7 +101,7 @@ impl Couch {
             }
         }
         self.waiting.retain(|id| !self.players.iter().any(|p| p.pad == *id));
-        let hero = g.actors.iter().find(|a| Some(a.id) == hero_id(g, 0)).map(|a| a.feet);
+        let hero = place(now, 0);
         let mut leaving = Vec::new();
         for p in self.players.iter_mut() {
             let Some(pad) = pads.iter().find(|x| x.id == p.pad) else { continue };
@@ -104,12 +112,16 @@ impl Couch {
                 leaving.push(p.seat);
                 continue;
             }
-            let id = hero_id(g, p.seat);
-            let feet = g.actors.iter().find(|a| Some(a.id) == id).map(|a| a.feet);
-            let input = if allowed { local_input(st, &pad.taps, rig, feet, &mut p.aim) } else { InputFrame::default() };
+            let feet = place(now, p.seat);
+            let input = match allowed {
+                true => local_input(st, &pad.taps, rig, feet, &mut p.aim, game.is_some()),
+                false => InputFrame::default(),
+            };
             let seat = p.seat;
-            host.exec(move |sim| sim.set_party_input(seat, input));
+            host.exec(move |sim| sim.steer(seat, input));
             // A straggler (or one left behind by the hero's travel) comes back beside the hero.
+            // (In Shardfall: where a player may be is another game's own business.)
+            let id = game.and_then(|g| hero_id(g, seat));
             if let (Some(id), Some(f), Some(h)) = (id, feet, hero) {
                 if (f - h).length() > LEASH {
                     let at = h + Vec3::new(((seat as f32) - 2.0) * 1.2, 0.0, 1.0);
@@ -128,12 +140,12 @@ impl Couch {
 
     fn remove(&mut self, seat: u32, host: &SimHost) {
         self.players.retain(|p| p.seat != seat);
-        host.exec(move |sim| sim.remove_party_hero(seat));
+        host.exec(move |sim| sim.leave(seat));
     }
 
     /// The camera: the party's middle, and how far back to stand so everyone fits (the
     /// distance grows with how spread out they are).
-    pub fn camera(&mut self, g: &GameFrame, focus: Vec3, rig: &mut CameraRig) -> Vec3 {
+    pub fn camera(&mut self, now: &RenderFrame, focus: Vec3, rig: &mut CameraRig) -> Vec3 {
         if !self.active() {
             if let Some(d) = self.base_distance.take() {
                 rig.params.distance = d;
@@ -141,8 +153,8 @@ impl Couch {
             return focus;
         }
         let base = *self.base_distance.get_or_insert(rig.params.distance);
-        let feet: Vec<Vec3> =
-            g.heroes.iter().filter_map(|(_, id)| g.actors.iter().find(|a| a.id == *id && !a.dead).map(|a| a.feet)).collect();
+        let up = |id| now.game.as_ref().is_none_or(|g| g.actors.iter().any(|a| a.id == id && !a.dead));
+        let feet: Vec<Vec3> = now.seats.iter().filter(|s| up(s.1)).filter_map(|s| place(now, s.0)).collect();
         if feet.is_empty() {
             return focus;
         }
@@ -152,45 +164,40 @@ impl Couch {
         Vec3::new(mid.x, focus.y, mid.z)
     }
 
-    /// Each local player's card (top left, under the hero's line) and their name over their
-    /// hero; the waiting controllers' "join" prompt.
-    pub fn hud(&self, ctx: &egui::Context, g: &GameFrame, proj: &pav_ui::arpg_ui::Projector, style: PadStyle, allowed: bool) {
+    /// Each local player's name over their character, in Shardfall their card too (top left,
+    /// under the hero's line); the waiting controllers' "join" prompt.
+    pub fn hud(&self, ctx: &egui::Context, now: &RenderFrame, proj: &pav_ui::arpg_ui::Projector, style: PadStyle, allowed: bool) {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("couch")));
         let screen = ctx.content_rect();
         for (k, pl) in self.players.iter().enumerate() {
             let color = crate::round::seat_color(pl.seat);
-            let actor = hero_id(g, pl.seat).and_then(|id| g.actors.iter().find(|a| a.id == id));
             let name = pav_core::t!("couch.player", player = pl.seat as i64 + 1);
-            let top = egui::pos2(14.0, 54.0 + k as f32 * 40.0);
-            p.circle_filled(top + egui::vec2(8.0, 10.0), 7.0, color);
-            let level = actor.map(|a| a.level).unwrap_or(1);
-            p.text(
-                top + egui::vec2(22.0, 0.0),
-                egui::Align2::LEFT_TOP,
-                pav_core::t!("couch.card", player = name.as_str(), level = level as i64),
-                egui::FontId::proportional(16.0),
-                egui::Color32::WHITE,
-            );
-            let bar = egui::Rect::from_min_size(top + egui::vec2(22.0, 21.0), egui::vec2(150.0, 7.0));
-            p.rect_filled(bar.expand(1.5), 3.0, egui::Color32::from_black_alpha(200));
-            let mut fill = bar;
-            fill.set_width(bar.width() * actor.map(|a| if a.dead { 0.0 } else { a.life }).unwrap_or(0.0));
-            p.rect_filled(fill, 2.0, egui::Color32::from_rgb(200, 40, 40));
-            // Their name over their hero, in their colour.
+            let actor = now.game.as_ref().and_then(|g| hero_id(g, pl.seat).and_then(|id| g.actors.iter().find(|a| a.id == id)));
             if let Some(a) = actor {
-                if let Some(at) = proj.to_screen(a.feet + Vec3::Y * (a.height + 0.5)) {
-                    p.text(
-                        at + egui::vec2(1.0, 1.0),
-                        egui::Align2::CENTER_BOTTOM,
-                        &name,
-                        egui::FontId::proportional(15.0),
-                        egui::Color32::from_black_alpha(200),
-                    );
-                    p.text(at, egui::Align2::CENTER_BOTTOM, &name, egui::FontId::proportional(15.0), color);
-                }
+                let top = egui::pos2(14.0, 54.0 + k as f32 * 40.0);
+                p.circle_filled(top + egui::vec2(8.0, 10.0), 7.0, color);
+                p.text(
+                    top + egui::vec2(22.0, 0.0),
+                    egui::Align2::LEFT_TOP,
+                    pav_core::t!("couch.card", player = name.as_str(), level = a.level as i64),
+                    egui::FontId::proportional(16.0),
+                    egui::Color32::WHITE,
+                );
+                let bar = egui::Rect::from_min_size(top + egui::vec2(22.0, 21.0), egui::vec2(150.0, 7.0));
+                p.rect_filled(bar.expand(1.5), 3.0, egui::Color32::from_black_alpha(200));
+                let mut fill = bar;
+                fill.set_width(bar.width() * if a.dead { 0.0 } else { a.life });
+                p.rect_filled(fill, 2.0, egui::Color32::from_rgb(200, 40, 40));
+            }
+            let head = place(now, pl.seat).and_then(|f| proj.to_screen(f + Vec3::Y * (actor.map_or(1.75, |a| a.height) + 0.5)));
+            if let Some(at) = head {
+                let font = egui::FontId::proportional(15.0);
+                let dark = egui::Color32::from_black_alpha(200);
+                p.text(at + egui::vec2(1.0, 1.0), egui::Align2::CENTER_BOTTOM, &name, font.clone(), dark);
+                p.text(at, egui::Align2::CENTER_BOTTOM, &name, font, color);
             }
         }
-        if allowed && !self.waiting.is_empty() && self.players.len() < SEATS.len() {
+        if allowed && !self.waiting.is_empty() && self.players.len() + 1 < seats(now) as usize {
             let prompts = [Prompt { glyphs: vec![Glyph::Pad(Pad::Cross)], label: pav_core::t!("couch.join") }];
             pav_ui::glyph::row(
                 &p,
@@ -205,6 +212,25 @@ impl Couch {
     }
 }
 
+/// How many can play here on one screen: Shardfall's party (not in a trial), or as many as a
+/// game of the hook seats.
+pub fn seats(now: &RenderFrame) -> u32 {
+    match (&now.game, now.hud.play) {
+        (Some(g), _) if g.trial.is_some() => 1,
+        (Some(_), _) => 1 + SEATS.len() as u32,
+        (None, Some(key)) => pav_core::games::find(key).map_or(1, |g| g.seats).min(1 + SEATS.len() as u32),
+        _ => 1,
+    }
+}
+
+/// Where a seat's character stands.
+fn place(now: &RenderFrame, seat: u32) -> Option<Vec3> {
+    let first = || now.player.filter(|_| seat == 0 && now.seats.is_empty());
+    let id = now.seats.iter().find(|s| s.0 == seat).map(|s| s.1).or_else(first)?;
+    let o = now.objects.iter().find(|o| o.id == id)?;
+    Some(o.pos - Vec3::Y * o.puppet.as_ref().map_or(0.0, |p| p.feet_offset))
+}
+
 /// A seat's hero in the game frame.
 fn hero_id(g: &GameFrame, seat: u32) -> Option<pav_core::EntityId> {
     match g.heroes.iter().find(|(s, _)| *s == seat) {
@@ -215,25 +241,38 @@ fn hero_id(g: &GameFrame, seat: u32) -> Option<pav_core::EntityId> {
     }
 }
 
-/// A local player's input from their pad: the game's layout (`pav_ui::controls::GAME_PAD`),
-/// moving and aiming as the camera sees it. Use (D-pad right) is the hero's alone.
-fn local_input(st: &crate::input::PadState, taps: &[Pad], rig: &CameraRig, feet: Option<Vec3>, aim: &mut Vec2) -> InputFrame {
-    let bit = |b: &Pad| pav_ui::controls::GAME_PAD.iter().find(|(p, _)| p == b).map(|(_, bit)| *bit).unwrap_or(0);
+/// A local player's input from their pad: the game's layout (`pav_ui::controls`), moving and
+/// aiming as the camera sees it, and for a game of the hook the sticks and triggers as they are.
+/// In Shardfall use (D-pad right) is the hero's alone.
+fn local_input(
+    st: &crate::input::PadState,
+    taps: &[Pad],
+    rig: &CameraRig,
+    feet: Option<Vec3>,
+    aim: &mut Vec2,
+    shardfall: bool,
+) -> InputFrame {
+    let table = if shardfall { pav_ui::controls::GAME_PAD } else { pav_ui::controls::ROOM_PAD };
+    let bit = |b: &Pad| table.iter().find(|(p, _)| p == b).map(|(_, bit)| *bit).unwrap_or(0);
     let mut held = st.held.iter().map(bit).fold(0, |a, b| a | b);
     let mut pressed = taps.iter().map(bit).fold(0, |a, b| a | b);
-    held &= !buttons::INTERACT;
-    pressed &= !buttons::INTERACT;
+    if shardfall {
+        held &= !buttons::INTERACT;
+        pressed &= !buttons::INTERACT;
+    }
     let move_dir = rig.relative_move(st.left);
     if st.right.length() > 0.2 {
         *aim = rig.relative_move(st.right).normalize_or(*aim);
     } else if move_dir.length() > 0.3 {
         *aim = move_dir.normalize_or(*aim);
     }
+    let raw = pav_core::input::Raw { left: st.left, right: st.right, triggers: Vec2::new(st.l2, st.r2), ..Default::default() };
     InputFrame {
         move_dir,
         held: held | pressed,
         pressed,
         aim: feet.map(|f| f + Vec3::new(aim.x, 0.0, aim.y) * 5.0),
+        raw: if shardfall { Default::default() } else { raw },
         ..Default::default()
     }
 }
@@ -247,10 +286,39 @@ mod tests {
         let rig = CameraRig::default();
         let st = crate::input::PadState { held: vec![Pad::Square, Pad::Right], ..Default::default() };
         let mut aim = Vec2::Y;
-        let i = local_input(&st, &[Pad::Cross, Pad::Right], &rig, Some(Vec3::ZERO), &mut aim);
+        let i = local_input(&st, &[Pad::Cross, Pad::Right], &rig, Some(Vec3::ZERO), &mut aim, true);
         assert_eq!(i.pressed, buttons::DODGE, "Cross dodges; use is the hero's");
         assert_ne!(i.held & buttons::PRIMARY, 0, "Square is the basic attack");
         assert_eq!(i.held & buttons::INTERACT, 0);
         assert!(i.aim.is_some());
+    }
+
+    /// Two more controllers in the starter game: they join, walk, and go.
+    #[test]
+    fn pads_join_a_hook_game_with_seats() {
+        let host = SimHost::start(pav_core::Sim::new("starter", 1).unwrap());
+        let (mut couch, rig) = (Couch::default(), CameraRig::default());
+        let pad = |id, taps: &[Pad], left| ExtraPad {
+            id,
+            taps: taps.to_vec(),
+            state: crate::input::PadState { left, ..Default::default() },
+        };
+        let now = |host: &SimHost| host.query(|sim| sim.frame()).unwrap();
+        couch.frame(&[pad(7, &[], Vec2::ZERO)], &now(&host), &host, &rig, 0.1, true);
+        assert_eq!((couch.players.len(), couch.waiting.len()), (0, 1), "it asks first");
+        couch.frame(&[pad(7, &[Pad::Cross], Vec2::ZERO), pad(8, &[Pad::Cross], Vec2::ZERO)], &now(&host), &host, &rig, 0.1, true);
+        assert_eq!(couch.players.len(), 2);
+        let walk = [pad(7, &[], Vec2::X), pad(8, &[], Vec2::ZERO)];
+        let from = place(&now(&host), 1).unwrap();
+        for _ in 0..30 {
+            couch.frame(&walk, &now(&host), &host, &rig, 1.0 / 60.0, true);
+            host.exec(|sim| sim.step(&InputFrame::default()));
+        }
+        let f = now(&host);
+        assert!(place(&f, 1).unwrap().distance(from) > 1.0, "the first of them walks");
+        assert_eq!(f.seats.len(), 3);
+        // Unplugged: they go.
+        couch.frame(&walk[..1], &f, &host, &rig, 0.1, true);
+        assert_eq!(now(&host).seats.iter().map(|s| s.0).collect::<Vec<_>>(), [0, 1]);
     }
 }

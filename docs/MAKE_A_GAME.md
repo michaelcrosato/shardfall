@@ -104,6 +104,7 @@ impl Game for MyGame {
     fn keep(&self) -> Option<Value>;                // what the player keeps between visits...
     fn restore(&mut self, kept: &Value);            // ...handed back when the game starts
     fn score(&self, sim: &Sim) -> Option<(f64, String)>; // for rounds on 52in1: higher is better
+    const SEATS: u32 = 1;                           // more: several in one world (below)
     fn hud(&self, sim: &Sim) -> Vec<String>;        // quick text lines, top left
     fn prompts(&self, sim: &Sim) -> Vec<(&'static str, String)>; // ("move", "Collect the shards"): drawn as the pad's or keys' glyphs
     fn status(&self, sim: &Sim) -> serde_json::Value; // your state for tools and tests
@@ -142,6 +143,19 @@ s.mouse_look = true;                                                  // first p
 - **Start again, next level:** `sim.play_scene(None)` or `sim.play_scene(Some("2"))` in `pre` or
   `post` builds `<key>` or `<key>/2` at the end of the tick; what `keep` returns goes with it.
 - `play` prints the screen as text and `play choose=1` takes a row; `ui click=[x,y]` clicks one.
+- Nothing of the engine's is over it but the pause menu (Esc). A touch screen has a stick and the
+  buttons your `prompts` name, or `s.touch = vec![("bomb".into(), "Fire".into())]`.
+
+## Several players in one world
+`const SEATS: u32 = 4`, and your rules go over `sim.players()` (each one's `seat`, character `id` and
+`input` this tick) instead of `sim.state.player`. `screen`, `hud`, `score` and `bot` are about
+`sim.me()`, the player whose screen it is. That is all: friends on 52in1 play in one world over any
+network, each one's own character answering at once, and more controllers join on one screen.
+- `join` and `leave` have defaults (a character beside the start, in the seat's colour).
+  `games::players::seat_color(seat)` colours your HUD.
+- `sim.state.players.versus`: they play against each other (`score` ranks them), not together
+  (`outcome` is everyone's). Players walk through each other unless `movement.players_pass` is off.
+- `play players=3 bot=true seeds=10` plays it headless, each by your bot. The starter seats four.
 
 ## Building blocks
 | You need | Use |
@@ -208,12 +222,12 @@ screens, touch is an add-on. The engine does the plumbing (`pav_ui::controls` is
   Edge (WebGPU).
 - **On 52in1:** copy `games/starter.hub.json`, change every line, and add `--hub FILE --model
   "THE MODEL THAT WROTE IT" --effort LEVEL`. With a `score()` your game plays rounds side by side
-  (`parallel`) and against the others' ghosts (`ghost`) with nothing else to write;
+  (`parallel`) and against the others' ghosts (`ghost`) with nothing else to write, and with `SEATS`
+  in one world (`shared-world co-op 2-4`, `versus`, `same-screen co-op 2-4`);
   `scripts/hub-check.sh out/mygame.html` plays them in the hub's own harness.
 
 ## Limits today
-- One player per world: a shared world online, or split screen, is Shardfall's own
-  (`pav_app::net`, `pav_app::couch`), not on the hook yet.
+- No split screen: several players on one screen share its camera.
 - Drawing from game state without an entity (`pav_view::assets::emit_asset`) means code outside
   `pav_core`.
 - Your game compiles into the engine crate (`pav_core/src/games/`), beside Shardfall.

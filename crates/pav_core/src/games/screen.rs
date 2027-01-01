@@ -34,8 +34,12 @@ pub struct Screen {
     /// The camera, instead of the one that follows the player.
     pub camera: Option<Camera>,
     /// The mouse turns the view (`InputFrame::raw.look`) and is held and hidden, instead of
-    /// pointing. A menu lets it go.
+    /// pointing; on a touch screen a finger dragged on the right half does. A menu lets it go.
     pub mouse_look: bool,
+    /// The buttons a touch screen has beside its stick: `jump`, `bomb`, `crouch` or `interact`,
+    /// each with a word of your own on it ("Fire"), the big one first. None said: those your
+    /// `prompts` name, in the engine's words.
+    pub touch: Vec<(Cow<'static, str>, String)>,
     /// The game has its own pause: Esc and Options come as `InputFrame::raw.menu` instead of
     /// opening the engine's menu. (Give the player a way out of the game in yours.)
     pub own_menu: bool,

@@ -10,7 +10,7 @@
   "controls": "WASD or arrows to move; gamepad to play",
   "harness": "Claude Code",
   "players": "1-4",
-  "multiplayer": ["parallel 1-4", "ghost 1-4"],
+  "multiplayer": ["parallel 1-4", "ghost 1-4", "shared-world co-op 2-4", "shared-world versus 2-4"],
   "saves": ["starter_save"],
   "session_mode": "parallel",
   "session_players": "1-4",

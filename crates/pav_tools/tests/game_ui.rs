@@ -688,3 +688,22 @@ fn a_longer_recording_begins_the_same() {
     assert!(head(40) == head(260));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A game of the hook owns a touch screen too: only the buttons it names, in its words.
+#[test]
+fn a_hook_game_has_the_touch_buttons_it_names() {
+    let _one = serial();
+    let mut s = Session::new("starter", 1).unwrap();
+    s.step(2);
+    let r = call(&mut s, "ui", json!({"device": "touch", "width": 844, "height": 390})).unwrap();
+    let names: Vec<&str> = r["controls"].as_array().unwrap().iter().map(|c| c["control"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Menu"], "it only walks: a stick is all it needs: {r}");
+    let mut hud = s.sim.frame().hud;
+    hud.prompts.push(("jump".into(), "Over the gap".into()));
+    let of = |hud: &pav_core::frame::HudFrame| pav_ui::touch::hook_buttons(hud).unwrap();
+    assert_eq!(of(&hud).len(), 1, "what its prompts name");
+    let touch = vec![("bomb".into(), "Fire".into()), ("jump".into(), "Hop".into())];
+    let screen = pav_core::games::Screen { touch, ..Default::default() };
+    hud.screen = Some(screen.into());
+    assert_eq!(of(&hud).iter().map(|b| b.1.as_str()).collect::<Vec<_>>(), ["Fire", "Hop"]);
+}

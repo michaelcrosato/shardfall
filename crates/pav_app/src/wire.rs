@@ -4,6 +4,7 @@
 
 use glam::{Vec2, Vec3};
 use pav_core::InputFrame;
+use pav_core::input::Raw;
 
 /// Bytes that fit a packet: in base64, with the JSON around them, under 1,100.
 pub const PACKET: usize = 780;
@@ -99,9 +100,13 @@ impl Reader {
 /// Aim travels in steps of 2 cm (the world is within 600 m of its middle).
 const AIM: f32 = 50.0;
 
+/// The view's turn travels in steps of 1/4096 radian.
+const TURN: f32 = 4096.0;
+
 /// An input with what every copy will apply: the stick in 1/127ths, the aim on the ground in
 /// steps of 2 cm. A copy's own input goes through it too, so all run the same numbers. The aim
-/// matters only while something is pressed or held.
+/// matters only while something is pressed or held. What a game of the hook reads of the devices
+/// themselves (`InputFrame::raw`) goes along; Shardfall leaves it empty.
 pub fn quantized(i: &InputFrame) -> InputFrame {
     let q = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() / 127.0;
     let aim = i.aim.filter(|_| i.held | i.pressed != 0).map(|a| {
@@ -115,14 +120,19 @@ pub fn quantized(i: &InputFrame) -> InputFrame {
         held: i.held & 0xffff,
         pressed: i.pressed & 0xffff,
         cmd: i.cmd,
-        raw: Default::default(),
+        raw: Raw {
+            left: Vec2::new(q(i.raw.left.x), q(i.raw.left.y)),
+            right: Vec2::new(q(i.raw.right.x), q(i.raw.right.y)),
+            triggers: Vec2::new(q(i.raw.triggers.x), q(i.raw.triggers.y)),
+            pointer: Vec2::new(q(i.raw.pointer.x), q(i.raw.pointer.y)),
+            look: (i.raw.look * TURN).round().clamp(Vec2::splat(-32_000.0), Vec2::splat(32_000.0)) / TURN,
+            ..i.raw
+        },
     }
 }
 
 /// What an input becomes when nothing new comes: still held, nothing pressed.
-pub fn carried(i: &InputFrame) -> InputFrame {
-    InputFrame { pressed: 0, cmd: None, ..*i }
-}
+pub use pav_core::games::players::carried;
 
 const MOVE: u8 = 1;
 const HELD: u8 = 2;
@@ -130,6 +140,7 @@ const PRESSED: u8 = 4;
 const AIMED: u8 = 8;
 const AIMLESS: u8 = 16;
 const CMD: u8 = 32;
+const RAW: u8 = 64;
 
 /// Writes (quantized) `i` as what differs from `before` carried on.
 pub fn put_input(w: &mut Writer, i: &InputFrame, before: &InputFrame) {
@@ -145,6 +156,7 @@ pub fn put_input(w: &mut Writer, i: &InputFrame, before: &InputFrame) {
     };
     let cmd = i.cmd.and_then(|c| serde_json::to_vec(&c).ok()).filter(|c| c.len() < 256);
     flags |= if cmd.is_some() { CMD } else { 0 };
+    flags |= if i.raw != c.raw { RAW } else { 0 };
     w.u8(flags);
     if flags & MOVE != 0 {
         for v in [i.move_dir.x, i.move_dir.y] {
@@ -166,6 +178,48 @@ pub fn put_input(w: &mut Writer, i: &InputFrame, before: &InputFrame) {
         w.u8(cmd.len() as u8);
         w.0.extend(cmd);
     }
+    if flags & RAW != 0 {
+        put_raw(w, &i.raw, &c.raw);
+    }
+}
+
+/// The devices: which of their parts are new (sticks, triggers, pointer, turn, menu), and those.
+fn put_raw(w: &mut Writer, r: &Raw, c: &Raw) {
+    let sticks = [(r.left, c.left), (r.right, c.right), (r.triggers, c.triggers), (r.pointer, c.pointer)];
+    let new = sticks.iter().enumerate().fold(0u8, |m, (k, (a, b))| m | ((a != b) as u8) << k);
+    let menu = r.menu || r.choice != 0 || r.turn != 0;
+    w.u8(new | ((r.look != Vec2::ZERO) as u8) << 4 | (menu as u8) << 5);
+    for (v, _) in sticks.iter().filter(|(a, b)| a != b) {
+        w.u8((v.x * 127.0).round() as i8 as u8);
+        w.u8((v.y * 127.0).round() as i8 as u8);
+    }
+    if r.look != Vec2::ZERO {
+        w.u16((r.look.x * TURN).round() as i16 as u16);
+        w.u16((r.look.y * TURN).round() as i16 as u16);
+    }
+    if menu {
+        w.u8(r.menu as u8);
+        w.u8(r.choice);
+        w.u8(r.turn as u8);
+    }
+}
+
+fn get_raw(r: &mut Reader, mut raw: Raw) -> Raw {
+    let new = r.u8();
+    for (k, v) in [&mut raw.left, &mut raw.right, &mut raw.triggers, &mut raw.pointer].into_iter().enumerate() {
+        if new >> k & 1 == 1 {
+            let mut n = || r.u8() as i8 as f32 / 127.0;
+            *v = Vec2::new(n(), n());
+        }
+    }
+    if new & 16 != 0 {
+        let mut n = || r.u16() as i16 as f32 / TURN;
+        raw.look = Vec2::new(n(), n());
+    }
+    if new & 32 != 0 {
+        (raw.menu, raw.choice, raw.turn) = (r.u8() != 0, r.u8(), r.u8() as i8);
+    }
+    raw
 }
 
 /// Reads an input written after `before`.
@@ -192,6 +246,9 @@ pub fn get_input(r: &mut Reader, before: &InputFrame) -> InputFrame {
         let n = r.u8() as usize;
         let bytes: Vec<u8> = (0..n).map(|_| r.u8()).collect();
         i.cmd = serde_json::from_slice(&bytes).ok();
+    }
+    if flags & RAW != 0 {
+        i.raw = get_raw(r, i.raw);
     }
     i
 }
@@ -264,5 +321,26 @@ mod tests {
         // What a copy applies is what it sent.
         assert_eq!(quantized(&swing), swing);
         assert!(walk.aim.is_none(), "an idle aim stays at home");
+    }
+
+    #[test]
+    fn the_devices_go_along_for_a_game_that_reads_them() {
+        let raw = |k: f32| Raw { left: Vec2::new(0.3, -0.9) * k, look: Vec2::new(0.02, -0.013) * k, ..Default::default() };
+        let turn = quantized(&InputFrame { raw: raw(1.0), ..Default::default() });
+        let choose = quantized(&InputFrame { raw: Raw { menu: true, choice: 2, turn: -1, ..raw(0.5) }, ..Default::default() });
+        let run = [turn, turn, carried(&turn), choose, carried(&choose), InputFrame::default()];
+        let (mut w, mut before) = (Writer::default(), InputFrame::default());
+        for i in &run {
+            put_input(&mut w, i, &before);
+            before = *i;
+        }
+        let (mut r, mut last) = (Reader::new(&w.text()), InputFrame::default());
+        for i in &run {
+            last = get_input(&mut r, &last);
+            assert_eq!(last, *i);
+        }
+        assert!(r.ok);
+        assert_eq!(quantized(&choose), choose);
+        assert_eq!(carried(&turn).raw.look, Vec2::ZERO, "a turn is one tick's");
     }
 }

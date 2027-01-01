@@ -150,11 +150,11 @@ impl Round {
         if self.info.is_none() {
             if let Some(info) = hub::info() {
                 log::info!("round {}: {} players, mode {}, seed {}", info.round, info.players.len(), info.mode, info.seed);
-                if let Some(game) = &self.game {
-                    out.build_game = Some((game.clone(), info.seed));
-                } else if info.shared() {
-                    self.coop = Some(crate::coop::Coop::new(&info));
+                if info.shared() {
+                    self.coop = Some(crate::coop::Coop::new(&info, self.game.clone()));
                     out.build_shared = Some(info.seed);
+                } else if let Some(game) = &self.game {
+                    out.build_game = Some((game.clone(), info.seed));
                 } else if info.moments() {
                     let first = || pav_core::arpg::data::data().trials[0].id.clone();
                     out.build_trial = Some((info.moment.clone().unwrap_or_else(first), info.seed));
@@ -335,7 +335,7 @@ impl Round {
         }
         let place = frame.game.as_ref().map(|g| g.place.code()).unwrap_or(0);
         for _ in 0..self.pace.due(dt as f64, crate::wire::GHOST) {
-            let pose = Pose { pos: me.pos, feet_offset: puppet.feet_offset, state: puppet.state, rig: None };
+            let pose = Pose { pos: me.pos, feet_offset: puppet.feet_offset, state: puppet.state, rig: None, ride: None };
             hub::send(&crate::ghost::report(place, &pose), None, false);
         }
     }
@@ -372,6 +372,9 @@ impl Round {
         let mine = frame.player.and_then(|id| frame.objects.iter().find(|o| o.id == id));
         if let (Some(pose), Some(me)) = (self.own_hero(), mine) {
             out.push(pose.object(me));
+            // (And what they drive.)
+            let wheels = pose.ride.and_then(|r| frame.objects.iter().find(|o| o.id == r.0));
+            out.extend(wheels.and_then(|o| pose.ride_object(o)));
         }
         out
     }
@@ -393,8 +396,8 @@ impl Round {
                     hub::drawn(*id, p.pos);
                 }
             }
-        } else if let (Some(_), Some(g)) = (&self.coop, &curr.game) {
-            for (seat, id) in &g.heroes {
+        } else if self.coop.is_some() {
+            for (seat, id) in &curr.seats {
                 let own = self.own_hero().filter(|_| info.playing() && *seat == info.me);
                 if let Some(at) = own.map(|p| p.pos).or_else(|| shown(*id)) {
                     hub::drawn(*seat, at);
@@ -424,11 +427,11 @@ impl Round {
             );
             p.text(at, egui::Align2::CENTER_BOTTOM, &name, egui::FontId::proportional(14.0), g.color);
         }
-        // A shared world: the other players' names over their heroes.
-        if let (Some(g), Some(info)) = (&frame.game, &self.info) {
-            for (seat, id) in g.heroes.iter().filter(|(s, _)| Some(*s) != info.playing().then_some(info.me)) {
-                let Some(a) = g.actors.iter().find(|a| a.id == *id) else { continue };
-                let head = view_proj.project_point3(a.feet + Vec3::Y * (a.height + 0.4));
+        // A shared world: the other players' names over their characters.
+        if let Some(info) = self.info.as_ref().filter(|_| self.coop.is_some()) {
+            for (seat, id) in frame.seats.iter().filter(|(s, _)| Some(*s) != info.playing().then_some(info.me)) {
+                let Some(o) = frame.objects.iter().find(|o| o.id == *id) else { continue };
+                let head = view_proj.project_point3(o.pos + Vec3::Y * 1.35);
                 if head.z < 0.0 || head.z > 1.0 || head.x.abs() > 1.2 || head.y.abs() > 1.2 {
                     continue;
                 }

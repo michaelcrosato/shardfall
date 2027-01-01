@@ -305,6 +305,7 @@ pub(crate) fn empty_frame(config: Arc<SimConfig>, dt: f32, ticket: u64) -> Rende
         focus: Vec3::Y,
         focus_is_player: false,
         player: None,
+        seats: Vec::new(),
         puppet_def: config.puppet.clone(),
         room: None,
         scenery: None,

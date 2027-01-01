@@ -23,15 +23,19 @@ const EYE: f32 = 1.3;
 
 impl Sim {
     pub(crate) fn update_guards(&mut self, dt: f32, events: &mut Vec<SimEvent>) {
-        let Some(pid) = self.state.player else { return };
-        let Some(p) = self.state.entities.get(pid) else { return };
-        let Some(pch) = p.character.as_ref() else { return };
-        if pch.riding.is_some() {
+        // Everyone who plays and isn't at a wheel: where their chest is, whether they keep low.
+        let prey: Vec<(Vec3, bool, _)> = self
+            .players()
+            .iter()
+            .filter_map(|p| {
+                let e = self.state.entities.get(p.id)?;
+                let c = e.character.as_ref().filter(|c| c.riding.is_none())?;
+                Some((e.pos + Vec3::Y * (c.height() * 0.25), c.posture != Posture::Stand, e.body))
+            })
+            .collect();
+        if prey.is_empty() {
             return;
         }
-        let low = pch.posture != Posture::Stand;
-        let target = p.pos + Vec3::Y * (pch.height() * 0.25);
-        let pbody = p.body;
         let time = self.state.tick as f32 * dt;
         let guards: Vec<_> = self
             .state
@@ -48,6 +52,8 @@ impl Sim {
             .collect();
         let mut caught = None;
         for (id, eye, facing, range, angle, body) in guards {
+            let (target, low, pbody) =
+                *prey.iter().min_by(|a, b| a.0.distance_squared(eye).total_cmp(&b.0.distance_squared(eye))).unwrap();
             let to = target - eye;
             let flat = Vec3::new(to.x, 0.0, to.z);
             let reach = range * if low { 0.6 } else { 1.0 };

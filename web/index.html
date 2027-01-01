@@ -616,6 +616,16 @@
       pageLine('page.webgpu_help', 'Use a recent Chrome, Edge or Safari (iOS 26 or later) with hardware acceleration enabled.'));
     shardfallHub.fail('WebGPU is not available in this browser');
   } else {
+    // Keys reach the game wherever the focus is. The page it is framed in may hold it, or this
+    // page's own body: as when a round begins, or after a click beside the canvas.
+    for (const type of ['keydown', 'keyup']) {
+      addEventListener(type, (e) => {
+        const c = document.querySelector('canvas');
+        if (!c || e.target === c || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+        if (document.hasFocus()) c.focus();
+        if (!c.dispatchEvent(new KeyboardEvent(type, e))) e.preventDefault();
+      }, true);
+    }
     // The game hides this message once its canvas exists, and takes keyboard focus.
     new MutationObserver((_, obs) => {
       const c = document.querySelector('canvas');

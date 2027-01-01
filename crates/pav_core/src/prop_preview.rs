@@ -287,6 +287,7 @@ impl PropPreviewState {
             focus: self.focus,
             focus_is_player: false,
             player: Some(subject),
+            seats: Vec::new(),
             puppet_def: config.puppet.clone(),
             room: None,
             scenery: None,

@@ -387,6 +387,7 @@ pub static TOOLS: &[Tool] = &[
             arg("ticks", "integer", "bot run cap (3600)"),
             arg("seeds", "integer", "bot runs on seeds 1..N"),
             arg("choose", "integer", "take this row of its menu"),
+            arg("players", "integer", "so many in one world, each by the bot"),
         ],
         run: crate::play_tools::t_play,
     },

@@ -129,9 +129,8 @@ pub(crate) fn spawn_member(sim: &mut Sim, g: &mut Game, i: usize) {
 }
 
 impl Sim {
-    /// Adds a player's hero to the running game (shared world): `seat` plays `character`.
-    pub fn add_party_hero(&mut self, seat: u32, character: &str) {
-        self.note(|| Act::Join(seat, character.into()));
+    /// Adds a player's hero to the running game (`Sim::join`): `seat` plays `character`.
+    pub(crate) fn join_party(&mut self, seat: u32, character: &str) {
         let Some(mut g) = self.state.game.take() else { return };
         let d = super::data::data();
         let hero = Hero::new_character(&d, character);
@@ -151,8 +150,7 @@ impl Sim {
 
     /// A player left a shared world: their hero leaves with them. When it is the game's own, the
     /// next player's takes its place (alone, it stays).
-    pub fn remove_party_hero(&mut self, seat: u32) {
-        self.note(|| Act::Leave(seat));
+    pub(crate) fn leave_party(&mut self, seat: u32) {
         let Some(mut g) = self.state.game.take() else { return };
         if g.seat == seat && !g.party.is_empty() {
             g.swap_member(0);
@@ -180,15 +178,6 @@ impl Sim {
             g.with_member(self, i, |g, sim| refresh_hero(sim, g, true));
         }
         self.state.game = Some(g);
-    }
-
-    /// Sets a party member's input for the next tick.
-    pub fn set_party_input(&mut self, seat: u32, input: InputFrame) {
-        let member = self.state.game.as_mut().and_then(|g| g.party.iter_mut().find(|m| m.seat == seat));
-        if let Some(m) = member.filter(|m| m.input != input) {
-            m.input = input;
-            self.note(|| Act::Input(seat, input));
-        }
     }
 }
 
@@ -230,6 +219,9 @@ impl Sim {
         };
         eat(self.state.tick);
         eat(self.state.rng.state());
+        if self.state.play.is_some() {
+            eat(self.play_hash());
+        }
         for (_, b) in self.state.physics.bodies.iter() {
             for v in b.translation().to_array().into_iter().chain(b.linvel().to_array()) {
                 eat((v as f64).to_bits());

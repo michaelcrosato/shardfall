@@ -214,6 +214,8 @@ impl Sim {
             if respawn {
                 self.respawn_player(events);
             }
+        } else if respawn && self.plays(id) {
+            self.set_position(id, self.state.spawn);
         }
     }
 

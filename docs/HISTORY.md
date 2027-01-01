@@ -5,6 +5,31 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## Several players in any game's world, and keys that reach it — 2026-12-31
+What the builders' log still asked for most: a shared world was Shardfall's alone.
+- **`Game::SEATS`** (`games/players.rs`). A game on the hook says how many can play in one world, and its
+  rules go over `sim.players()`; the rest is the engine's. Online on 52in1 (`pav_app::{coop,net}`) every
+  copy steps the same world with everyone's input, over a network that loses one packet in twenty, and
+  a player's own character is played ahead: in Shardfall the hero alone, in a hook game a copy of its whole
+  small world. `sim.join`, `leave` and `steer` are the same doors for Shardfall's party. More controllers
+  join on one screen (`couch.rs`). The starter seats four: sixty lines, none of them about a network. In
+  the hub's harness its others stand still in 0-8% of the frames (15 allowed) and a fifth of a jump a
+  second (1 allowed). `play players=3 bot=true seeds=10` plays it headless.
+- **Inputs carry the devices** (`wire.rs`): sticks, triggers, turning and menus, for games that read them.
+- **A hook game owns its screen**: the pavilion's room card, key hints, number keys and developer keys
+  stay out of it (on a page; where it is being made the function keys work), and a touch screen has the
+  buttons the game names.
+- **Keys reach the game wherever the page's focus is.** 52in1's check had passed while most copies of a
+  shared world stood still: their keys went to the page's body, not the canvas, and "not measured" is
+  no failure there. A player whose round began without a click had the same. The page passes keys on now.
+- **Players of one world walk through each other** (`movement.players_pass`): four heroes began shoulder
+  to shoulder, each in another's way.
+
+Decisions:
+- Playing a whole copy of a hook game's world ahead costs a second simulation step a tick on a guest: fine
+  for worlds of this size, and no rule has to be written twice or marked as predictable.
+- A check that says "not measured" is read as a failure from now on (`docs/AI_HUB.md`).
+
 ## The audit, round two: what an outside auditor found — 2026-12-31
 gpt-6.3-astra read and ran the merged round one and reported 20 findings, each with a script that
 shows it. Every one was run again here before anything was changed, and all 20 held. Codex reviews
