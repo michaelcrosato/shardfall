@@ -183,12 +183,14 @@ impl Couch {
             }
             return focus;
         }
-        self.base_distance.get_or_insert(rig.params.distance);
+        let base = *self.base_distance.get_or_insert(rig.params.distance);
         let feet: Vec<Vec3> = Self::standing(now).into_iter().map(|s| s.1).collect();
         if feet.is_empty() {
             return focus;
         }
         let (at, far) = self.picture(&feet, focus.y, rig, aspect);
+        // (A game that lets them go anywhere gets no map of it.)
+        let far = far.min(base * BACK * 2.0);
         rig.params.distance += (far - rig.params.distance) * (1.0 - (-dt / DRAW).exp());
         at
     }

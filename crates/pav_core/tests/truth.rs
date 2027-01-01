@@ -315,3 +315,19 @@ fn a_change_at_the_tick_one_goes_back_to_stays() {
     assert!(sim.rewind_to(25));
     assert_eq!((sim.player().unwrap().pos.x, sim.state_hash()), (there, hash));
 }
+
+/// Also when one goes back to the very tick it will go on from, and does something else there.
+#[test]
+fn a_recording_is_cut_where_the_world_was_as_it_is_told() {
+    let mut sim = Sim::new("starter", 2).unwrap();
+    sim.recording_most = 100;
+    walk(&mut sim, 60);
+    assert!(sim.rewind_to(50));
+    sim.commit_rewind();
+    let (id, at) = (sim.state.player.unwrap(), sim.player().unwrap().pos);
+    sim.set_position(id, at + glam::Vec3::new(-1.0, -0.85, 0.5));
+    walk(&mut sim, 80);
+    let r = sim.recorded().unwrap();
+    assert!(r.ticks() < 100, "the first half has gone");
+    assert_eq!(Sim::replay(&r).unwrap().state_hash(), sim.state_hash());
+}

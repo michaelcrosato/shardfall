@@ -1349,7 +1349,8 @@ impl Sim {
     pub fn commit_rewind(&mut self) {
         let t = self.state.tick;
         self.history.truncate_after(t);
-        self.recording_mid = self.recording_mid.take().filter(|m| m.0 <= t);
+        // (What is done at that tick from now on is not in the world kept there.)
+        self.recording_mid = self.recording_mid.take().filter(|m| m.0 < t);
         // The replay recording restarts from scratch semantics: keep inputs up to `t`.
         // (Counted from where it began.)
         let keep = t.saturating_sub(self.recording_from);
