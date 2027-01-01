@@ -199,11 +199,11 @@ pub struct Sim {
     pub viewer: Option<u32>,
     /// The settings as the scene, or the last tick, left them: whatever differs was changed from
     /// outside (`noticed`). None while a scene is being built.
-    seen: Option<SimConfig>,
+    pub(crate) seen: Option<SimConfig>,
     /// What was changed of them from outside since the scene was built (`tuned`).
     tuned: ParamMap,
     /// Within a tick: what happens to the world comes from the inputs.
-    inside: bool,
+    pub(crate) inside: bool,
     pipeline: PhysicsPipeline,
     pub(crate) events: Vec<SimEvent>,
     /// True while re-simulating (rewind): no events, no recording.
@@ -353,6 +353,7 @@ impl Sim {
             Act::Level(seat, level) => self.set_party_level(seat, level),
             Act::Input(seat, input) => self.steer(seat, input),
             Act::Leave(seat) => self.leave(seat),
+            Act::Enter(key, at) => drop(self.enter_set(&key, &at)),
         }
     }
 
@@ -491,7 +492,7 @@ impl Sim {
                 character: None,
                 bomb: None,
                 lifetime: None,
-                region: s.region,
+                region: s.region.or(self.home_region()),
                 material: crate::entity::Material {
                     density: s.density,
                     friction: s.friction,
@@ -560,6 +561,7 @@ impl Sim {
         region: Option<crate::statics::RegionKey>,
     ) -> EntityId {
         let id = self.spawn_character(name, feet);
+        let region = region.or(self.home_region());
         if let Some(e) = self.state.entities.get_mut(id) {
             e.region = region;
             e.ai = ai.map(Box::new);

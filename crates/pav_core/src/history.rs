@@ -125,6 +125,8 @@ pub enum Act {
     Level(u32, u32),
     Input(u32, InputFrame),
     Leave(u32),
+    /// Everybody goes to another place of the game, to a marker in it (`Sim::enter_set`).
+    Enter(String, String),
 }
 
 /// A recorded play session: rebuild the scene, then feed the inputs tick by tick

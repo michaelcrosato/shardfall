@@ -1009,17 +1009,20 @@ impl Sim {
 
     /// Puts a region to sleep: statics go dormant, its entities are stored. For terrain chunks
     /// the entities inside `area` (any loose prop) are stored with it.
-    fn sleep_region(&mut self, key: RegionKey, area: Option<(Vec3, Vec3)>) {
-        let player = self.state.player;
+    pub(crate) fn sleep_region(&mut self, key: RegionKey, area: Option<(Vec3, Vec3)>) {
+        // (A game's places hold whoever it put in them; in the pavilion a character without a
+        // mind of its own is somebody's.)
+        let sets = self.home_region().is_some();
         let ids: Vec<EntityId> = self
             .state
             .entities
             .iter()
             .filter(|e| {
-                Some(e.id) != player && (e.character.is_none() || e.ai.is_some()) && e.bomb.is_none() && e.lifetime.is_none()
+                !self.plays(e.id) && (sets || e.character.is_none() || e.ai.is_some()) && e.bomb.is_none() && e.lifetime.is_none()
             })
-            // A vehicle someone is driving goes where its driver goes.
-            .filter(|e| e.vehicle.as_ref().is_none_or(|v| v.driver.is_none()))
+            // A vehicle someone is driving goes where its driver goes. (In a game's places the players
+            // have got out, and whoever else drives sleeps with it.)
+            .filter(|e| sets || e.vehicle.as_ref().is_none_or(|v| v.driver.is_none()))
             .filter(|e| match area {
                 Some((lo, hi)) => {
                     let p = e.pos;
@@ -1067,7 +1070,7 @@ impl Sim {
     }
 
     /// Restores a region's stored entities.
-    fn wake_entities(&mut self, key: RegionKey) {
+    pub(crate) fn wake_entities(&mut self, key: RegionKey) {
         let Some(list) = self.state.world.dormant_entities.remove(&key) else { return };
         let woken: Vec<EntityId> = list.iter().map(|d| d.entity.id).collect();
         for d in list {
@@ -1132,16 +1135,7 @@ impl Sim {
                 let (b, _) = self.state.physics.insert(builder, collider);
                 e.body = Some(b);
                 if let Some(v) = &mut e.vehicle {
-                    // Same handling as when it was made, and the wheels' new chassis.
-                    if let Some(rb) = self.state.physics.bodies.get_mut(b) {
-                        let heli = v.def.kind == crate::vehicle::VehicleKind::Helicopter;
-                        rb.set_enabled_rotations(false, !heli, false, true);
-                        rb.set_angular_damping(2.0);
-                        rb.set_linear_damping(0.05);
-                    }
-                    if let Some(c) = &mut v.car {
-                        c.chassis = b;
-                    }
+                    v.fit(&mut self.state.physics, b);
                 }
             }
             self.state.entities.map.insert(e.id, e);
@@ -1188,7 +1182,7 @@ impl Tunable for ConfigRoot<'_> {
     }
 }
 
-fn apply_params(cfg: &mut SimConfig, values: &BTreeMap<String, ParamValue>) {
+pub(crate) fn apply_params(cfg: &mut SimConfig, values: &BTreeMap<String, ParamValue>) {
     params::apply_map(&mut ConfigRoot(cfg), values);
 }
 
@@ -1300,7 +1294,11 @@ impl Sim {
                     light: v.light.as_deref().cloned(),
                     particles: v.particles.as_deref().cloned(),
                     distortion: v.distortion.as_deref().cloned(),
-                    vehicle: e.vehicle.as_ref().map(|x| x.def.clone()),
+                    vehicle: e.vehicle.as_ref().map(|x| {
+                        let mut def = x.def.clone();
+                        def.route.iter_mut().for_each(|p| *p = inv * (*p - slot.place.origin));
+                        def
+                    }),
                     health: e.health.as_ref().map(|x| x.def.clone()),
                     sway: v.sway,
                     soft: e.soft.as_ref().map(|s| s.def.clone()),

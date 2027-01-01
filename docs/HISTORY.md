@@ -5,6 +5,22 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## Several places in one game — 2026-12-31
+At least six of the 28 builders put several sets into one world (a house and its cellar, a shop, the scenes
+of a story) and worked round the engine to do it: fog, light, camera and culling by hand for each.
+- **`sim.add_set` and `sim.enter_set`** (`games/sets.rs`). Each place is a room file with its own camera,
+  light, sound and `[params]`, stood 80 m from the last. Everybody goes at once; only the place they are in
+  is built, simulated and drawn, and the others sleep as they were left, with what the game spawned in them
+  (the same sleep as the pavilion's rooms). Going is recorded, so rewinds and replays cross doors exactly.
+  `play set=cellar/door` looks at one from the tools. The camera cuts where what it follows jumps more than
+  24 m, instead of flying there.
+- **A vehicle wakes as it fell asleep**: since the last entry one rebuilt by its room's waking weighed what
+  its volume said. One rule fits a body to its vehicle now, made or woken (`Vehicle::fit`). And the room
+  editor saves routes in the room's own coordinates. (Codex found both too, in its review of #111.)
+- **One graphics device per process** (`pav_render::gpu::Headless`). The test suite died now and then
+  without a word: NVIDIA's driver crashed, always at the same address, when tests on several threads opened
+  and dropped devices at once. The GPU suites run twice as fast for it.
+
 ## Rounds with one way, gear in one press, vehicles that follow the land — 2026-12-31
 My own second pass, by playing (the `campaign` bot on ten seeds, captures, the builders' log).
 - **Rounds on 52in1 go down and only down** (`arpg/round.rs`). Time running out in town scored a player

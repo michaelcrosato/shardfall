@@ -39,7 +39,8 @@ crates/
               nav.rs (walkable grid from blocks and props with heights: steps, ramps, narrow
               doors; A* paths, the nearest reachable place, flow fields),
               games/ (the hook a new game implements, `Game`, and `GAMES`, the list that
-              makes each one a scene; screen.rs: its HUD, menus and camera as data; starter.rs +
+              makes each one a scene; screen.rs: its HUD, menus and camera as data; players.rs:
+              several in one world; sets.rs: several places beside each other; starter.rs +
               starter.toml + starter.hub.json, the template: docs/MAKE_A_GAME.md),
               arpg/ (Shardfall: `Game` in mod.rs, world.rs builds levels, scene.rs the town and
               arena, trials.rs the short challenges, bounty.rs, ahead.rs a player's own hero

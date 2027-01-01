@@ -44,7 +44,7 @@ for or worked around, most first, and where it stands (2026-12-31):
 | Pathfinding closes 1 m doors, floors only at height 0, a silent None | **done**: `nav.rs` |
 | A bot that remembers; `play ticks=` stepping first; level files read only from the root | **done** |
 | Free captures (`camera eye= at=`) | **done** |
-| Several sets in one scene, each with its own fog, culling and view | waiting: `play_scene` between them for now |
+| Several sets in one scene, each with its own fog, culling and view | **done** (2026-12-31): `sim.add_set`, `enter_set` (`games/sets.rs`) |
 | A shared world on the hook, and several pads on one screen | **done** (2026-12-31): `Game::SEATS`, `sim.players()` |
 | Split screen | waiting |
 | Vehicles on uneven ground; a boat; rivals and a game's own steering; riders seen in their seats | **done** (2026-12-31): `vehicle.rs`, `Sim::drive`, `drive_to`, `seats`, `route` (`rooms/harbour.toml`) |
