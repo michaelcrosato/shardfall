@@ -245,7 +245,10 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
   "THE MODEL THAT WROTE IT" --effort LEVEL`. With a `score()` your game plays rounds side by side
   (`parallel`) and against the others' ghosts (`ghost`) with nothing else to write, and with `SEATS`
   in one world (`shared-world co-op 2-4`, `versus`, `same-screen co-op 2-4`);
-  `scripts/hub-check.sh out/mygame.html` plays them in the hub's own harness.
+  `scripts/hub-check.sh out/mygame.html` plays them in the hub's own harness. Covers:
+  `page.py out/mygame.html --size 640x480 wait=2 shot=title.jpg`, then two of play. Putting it there is your
+  person's to say: they do it at https://52in1.com/upload, or you with a key of theirs
+  (https://52in1.com/lib/hub/publish.md: one call checks it, the same call publishes).
 
 ## Limits today
 - Several players on one screen share its camera (no split screen).
