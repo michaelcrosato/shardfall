@@ -171,7 +171,8 @@ s.camera = Some(Camera { fov: 70.0, ..Camera::new(eye, looked_at) }); // instead
   `post` builds `<key>` or `<key>/2` at the end of the tick; what `keep` returns goes with it.
 - **Another place beside the level** (a cellar, a shop): `sim.add_set("cellar", def)` in `build`, then
   `sim.enter_set("cellar", "door")`: everybody goes to that marker, under its own camera, light and
-  sound; the place left keeps its state (`play set=cellar` looks at it).
+  sound; the place left keeps its state, and whoever you spawned there stays behind in it (`play set=cellar`
+  looks at it).
 - Nothing of the engine's is over it but the pause menu (Esc). Where somebody walks, a touch screen has a
   stick and the buttons your `prompts` name, or `s.touch = vec![("bomb".into(), "Fire".into())]`.
 

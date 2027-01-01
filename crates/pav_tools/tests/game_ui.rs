@@ -335,6 +335,52 @@ fn the_panels_tabs_reach_every_panel_on_a_phone() {
     assert_eq!(r["open"], json!(["character"]), "{r}");
 }
 
+/// On a phone held upright the bag and the stash, or the smith's wares, take turns under two tabs: what is in the
+/// bag can be put away and sold there.
+#[test]
+fn the_bag_is_within_reach_of_the_stash_and_the_smith_on_a_phone() {
+    use pav_core::arpg::SpotKind;
+    let _one = serial();
+    for (kind, title, tab, act) in [
+        (SpotKind::Stash, "Stash (0/120)", "Stash", "Put in the stash"),
+        (SpotKind::Vendor, "Hilda the Smith", "Hilda the Smith", "Sell (15 gold)"),
+    ] {
+        let mut s = Session::new("town", 1).unwrap();
+        s.step(30);
+        let g = s.sim.state.game.as_ref().unwrap();
+        let by = g.spots.iter().find(|s| s.kind == kind).unwrap().pos;
+        call(&mut s, "teleport", json!({"pos": [by.x, 0.0, by.z + 0.6]})).unwrap();
+        call(&mut s, "give", json!({"base": "sledge", "level": 3})).unwrap();
+        s.step(2);
+        let mut phone = |extra: Value| {
+            let mut a = json!({"device": "touch", "width": 390, "height": 844});
+            a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            call(&mut s, "ui", a).unwrap()
+        };
+        let titles = |r: &Value| -> Vec<String> {
+            r["windows"].as_array().unwrap().iter().map(|w| w["title"].as_str().unwrap().into()).collect()
+        };
+        let r = phone(json!({}));
+        let button = r["controls"].as_array().unwrap().iter().find(|c| c["control"] == "Use").expect("something to use");
+        let c: Vec<f64> = button["rect"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+        phone(json!({"click": [(c[0] + c[2]) * 0.5, (c[1] + c[3]) * 0.5]}));
+        let r = phone(json!({}));
+        assert_eq!(titles(&r), [title], "one at a time");
+        let r = phone(json!({"click": at(&r, title, "Bag")}));
+        assert!(r["open"].as_array().unwrap().iter().any(|o| o == "inventory"), "{r}");
+        let r = phone(json!({}));
+        assert_eq!(titles(&r), ["Inventory"]);
+        assert!(texts(&window(&r, "Inventory")["text"]).iter().any(|t| t == tab), "and back again");
+        // The sledge, picked, can be put away or sold.
+        // (The first cell of the bag is under the gold's line.)
+        let gold = at(&r, "Inventory", "0 gold");
+        phone(json!({"click": [gold[0] + 15.0, gold[1] + 42.0]}));
+        let r = phone(json!({}));
+        let all: Vec<String> = r["windows"].as_array().unwrap().iter().flat_map(|w| texts(&w["text"])).collect();
+        assert!(all.iter().any(|t| t.starts_with(act)) && all.iter().any(|t| t == "Wear"), "{kind:?}: {all:?}");
+    }
+}
+
 /// The game UI driven by a pad as the window drives it: `PadNav` turns the pad into egui's input
 /// between passes, then the device is set and the UI drawn (`pav_app`'s order).
 struct OnPad {

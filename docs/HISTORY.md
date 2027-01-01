@@ -5,6 +5,31 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## What an outside audit found, round six — 2027-01-01
+Astra was sent to what had been looked at least (couch co-op, phones held upright, menus, the tools): 19 findings, all
+reproduced, all held, all fixed.
+- **What a friend finds stays.** A guest on the hero's screen wore a unique they had picked up, and it was gone when they
+  went, and in no save while they played. What they come in is lent (`Item::lent`) and goes with them; the rest is the
+  hero's, in the bag or the stash, and in the save all along (`Game::hero_kept`).
+- **Friends on one screen.** Everybody is in the picture, from head to foot and clear of the bars, whatever the screen's shape
+  (`CameraRig::take_in`, worked out from the edges of the view); who goes too far for that is back beside the hero. Gold
+  between two flew to neither: it goes to the nearer. What either does counts for the hero's bounty, which stood still
+  on the screen while they played together.
+- **A phone held upright.** The stash and the shops covered the bag, so nothing could be put away or sold: there the two take
+  turns under two tabs. The card of an item keeps its buttons in sight under however much there is to say. Touch buttons are
+  pressed and held as keys are: a blaster goes on firing, and ducking on the run rolls.
+- **What the game says is so.** The ring shown as better is worn in the place it is better than (one rule, `slot_among`, by
+  `Item::score`); a comparison counts everything that comes off, and names it (a shield takes a sledge off: -51 a second);
+  skills cost on the Skills window what they cost; Odo says from which level there is a unique to win; Wide Arc is wider
+  (a test goes through every passive for one skill); the arrow in a level leads on from where the hero is, and not back
+  past a rift; no slider goes below what the game allows (a hero with no life died for ever), and another difficulty holds at
+  once for everybody there is.
+- **For agents.** A recording never stops: at an hour its first half goes, and it goes on from the world as it was then
+  (`Sim::recorded`; before, it stopped there and matched nothing); a character made with `spawn_character` belongs to the place it is made in, and sleeps with it
+  instead of falling through its floor; whoever is teleported gets out of what they ride; `play seeds=` says the rules draw no
+  chances only where they drew none.
+- Blink lands on the ground and not a metre above it; who is left alone in a shared world is still reported to the hub.
+
 ## What an outside audit found, round five — 2027-01-01
 Astra again, on what came of round four: 19 findings, all reproduced, all held. Two were found here while it ran.
 - **Two zeros split a shared world.** A stick pushed almost straight up is -0.0 sideways on the copy it is pushed on and

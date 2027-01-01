@@ -289,7 +289,7 @@ fn bits_of_monsters_stay_in_the_room() {
 
 fn plain_item(id: u32, base: &str, level: u32, rarity: Rarity) -> pav_core::arpg::items::Item {
     let (base, name) = (base.to_string(), String::new());
-    pav_core::arpg::items::Item { id, base, level, rarity, name, mods: Vec::new(), unique: String::new() }
+    pav_core::arpg::items::Item { id, base, level, rarity, name, mods: Vec::new(), unique: String::new(), lent: false }
 }
 
 /// What a hero puts down stays down while they stand there, and is theirs to walk over again once they have gone.
@@ -329,4 +329,26 @@ fn a_ring_takes_the_place_of_the_lesser() {
         h.equip(&d, 103, None).unwrap();
         assert!(h.inventory.iter().any(|i| i.id == 102) && h.equipment.iter().flatten().any(|i| i.id == 101));
     }
+}
+
+/// What is offered as better is better than what it is worn instead of, and is worn there whoever asks.
+#[test]
+fn what_is_shown_as_better_goes_where_it_is_better() {
+    use pav_core::arpg::hero::{Hero, also_off, slot_among};
+    use pav_core::arpg::items::upgrade;
+    let d = data();
+    let ring = |id, base: &str| plain_item(id, base, 40, Rarity::Normal);
+    let mut h = Hero::default();
+    h.equipment[EquipSlot::Ring1.index()] = Some(ring(101, "gold_ring"));
+    h.equipment[EquipSlot::Ring2.index()] = Some(ring(102, "iron_ring"));
+    let new = ring(103, "copper_ring");
+    let to = slot_among(&h.equipment, &d, &new);
+    assert!(upgrade(&h.equipment, &new, &d).is_none_or(|u| u.0 == to));
+    assert_eq!(to, EquipSlot::Ring2, "not the better one's place");
+    // A shield takes a two-handed weapon off: it has to be worth that as well.
+    h.equipment[EquipSlot::Weapon.index()] = Some(plain_item(104, "sledge", 10, Rarity::Normal));
+    h.equipment[EquipSlot::Offhand.index()] = None;
+    let shield = plain_item(105, "kite_shield", 10, Rarity::Normal);
+    assert_eq!(also_off(&h.equipment, &d, &shield, EquipSlot::Offhand), Some(EquipSlot::Weapon));
+    assert!(upgrade(&h.equipment, &shield, &d).is_none());
 }

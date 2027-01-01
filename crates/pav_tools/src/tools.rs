@@ -1710,20 +1710,18 @@ fn t_snap_load(s: &mut Session, a: &Args) -> Result<Output> {
 
 fn t_record_save(s: &mut Session, a: &Args) -> Result<Output> {
     let path = get_str(a, "path").context("missing path")?;
-    let mut r = s.sim.recording.clone();
+    let mut r = s.sim.recorded()?;
     // (The camera's and the look's settings go along, as they are now.)
     let all = pav_core::params::to_map(&mut s.params());
     for (k, v) in all {
         r.params.entry(k).or_insert(v);
     }
-    let hash = format!("{:016x}", s.sim.state_hash());
-    r.final_hash = Some(hash.clone());
     if let Some(d) = std::path::Path::new(path).parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d)?;
     }
     std::fs::write(path, serde_json::to_string(&r)?)?;
     // Played at once: what a tool did to the world behind its back (spawn, give...) isn't in it.
-    let matches = format!("{:016x}", pav_core::Sim::replay(&r)?.state_hash()) == hash;
+    let matches = r.final_hash.as_deref() == Some(&format!("{:016x}", pav_core::Sim::replay(&r)?.state_hash()));
     let mut out = json!({ "saved": path, "ticks": r.ticks(), "matches": matches });
     if !matches {
         let why = "the world was changed by more than inputs, settings and teleports (spawn, give, a level's file edited): snapshot_save after such a change, then snapshot_load it, and the recording starts there";

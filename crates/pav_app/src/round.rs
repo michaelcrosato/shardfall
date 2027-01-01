@@ -409,10 +409,12 @@ impl Round {
                 }
             }
         } else if self.coop.is_some() {
-            for (seat, id) in &curr.seats {
-                let own = self.own_hero().filter(|_| info.playing() && *seat == info.me);
-                if let Some(at) = own.map(|p| p.pos).or_else(|| shown(*id)) {
-                    hub::drawn(*seat, at);
+            // (Who is left alone has no seats to tell apart: they are still there to be seen.)
+            let alone = curr.player.filter(|_| curr.seats.is_empty()).map(|id| (info.me, id));
+            for (seat, id) in curr.seats.iter().copied().chain(alone) {
+                let own = self.own_hero().filter(|_| info.playing() && seat == info.me);
+                if let Some(at) = own.map(|p| p.pos).or_else(|| shown(id)) {
+                    hub::drawn(seat, at);
                 }
             }
         }

@@ -164,13 +164,20 @@ impl Game {
             g.age += dt;
             fly(&mut g.pos, &mut g.vel, &mut g.rest);
         }
+        // A pile flies to the nearest hero it is in reach of: drawn by two at once, it would get to neither.
+        let me = self.hero_id.unwrap_or(crate::entity::EntityId(0));
+        let others: Vec<_> = self.living_heroes(sim).into_iter().filter(|o| o.0 != me).collect();
+        let mine = |h: Vec3, pile: Vec3| {
+            let far = |feet: Vec3| flat(feet - pile).length();
+            others.iter().all(|(id, feet, _)| (far(h), me.0) < (far(*feet), id.0))
+        };
         let mut got_gold = 0u64;
         let mut gold_at = Vec3::ZERO;
         self.gold.retain_mut(|g| {
             if move_drops {
                 g.age += dt;
             }
-            if let Some(h) = hero.filter(|h| g.age > 0.35 && flat(*h - g.pos).length() < GOLD_MAGNET) {
+            if let Some(h) = hero.filter(|h| g.age > 0.35 && flat(*h - g.pos).length() < GOLD_MAGNET && mine(*h, g.pos)) {
                 // The magnet: fly to the hero's middle, faster as it closes in.
                 let target = h + Vec3::Y * 0.9;
                 let to = target - g.pos;

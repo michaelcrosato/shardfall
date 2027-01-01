@@ -548,3 +548,20 @@ fn a_car_wakes_as_it_fell_asleep() {
     }
     assert!(sim.state.entities.get(id).unwrap().pos.distance(at) > 4.0, "and it drives");
 }
+
+/// Whoever is put elsewhere is there, also out of the seat they were in.
+#[test]
+fn a_rider_put_elsewhere_gets_out() {
+    let mut sim = room();
+    let id = sim.state.player.unwrap();
+    let vid = get_in(&mut sim, "car");
+    let there = sim.state.entities.get(vid).unwrap().pos + Vec3::new(0.0, 0.5, 9.0);
+    sim.set_position(id, there);
+    sim.run(5, &InputFrame::default());
+    let rides = |sim: &Sim| sim.player().unwrap().character.as_ref().unwrap().riding;
+    assert!(rides(&sim).is_none() && sim.feet(id).unwrap().distance(there) < 1.0);
+    assert!(sim.state.entities.get(vid).unwrap().vehicle.as_ref().unwrap().driver.is_none(), "the seat is free");
+    // And so it is when that is done again.
+    let (tick, hash) = (sim.state.tick, sim.state_hash());
+    assert!(sim.rewind_to(tick) && sim.state_hash() == hash);
+}

@@ -137,7 +137,8 @@ are shared too: a character changes how a skill looks, not what it does.
   the best run is kept. They are 52in1's challenges too (`docs/AI_HUB.md`).
 - **Bounties** (`game/bounties.toml`, `arpg/bounty.rs`): the hero is always on one (slay so many, a
   crowd in one go, shrines, chests, a guardian, new levels), shown under the goal; gold and a find
-  the moment it is done, and the next one at once. None in trials, rounds or a party.
+  the moment it is done, and the next one at once. What friends on the same screen do counts too. None in
+  trials and rounds.
 
 ## Sound
 Each theme names its music and how long its halls echo (`game/themes.toml`); a fight brings more of

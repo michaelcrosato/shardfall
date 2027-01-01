@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use glam::{Quat, Vec3};
@@ -50,6 +51,14 @@ struct Saved {
     #[serde(default)]
     tuned: ParamMap,
     state: SimState,
+}
+
+impl Saved {
+    fn bytes(&self) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        ciborium::into_writer(self, &mut bytes).context("serializing state")?;
+        Ok(bytes)
+    }
 }
 
 /// Every setting by its path.
@@ -202,6 +211,12 @@ pub struct Sim {
     pub recording: Replay,
     /// The tick its first input was for.
     pub recording_from: u64,
+    /// The most it holds (ticks): an hour. Then its first half goes.
+    pub recording_most: u64,
+    /// What it goes on from once its beginning has gone, and the world half way through what it holds, to go
+    /// on from next (with its tick).
+    recording_base: Option<Arc<Saved>>,
+    recording_mid: Option<(u64, Arc<Saved>)>,
     /// Whose eyes the frame is seen through, when not the player's: in a shared world each
     /// player's copy runs the same world and shows its own hero (`arpg::party`). Not part of
     /// the state, which stays the same on every copy.
@@ -218,10 +233,11 @@ pub struct Sim {
     /// True while re-simulating (rewind): no events, no recording.
     replaying: bool,
     /// Shared copy of `config` for frames (refreshed when it changes).
-    config_arc: std::sync::Arc<SimConfig>,
+    config_arc: Arc<SimConfig>,
 }
 
-const MAX_RECORDING_TICKS: u64 = 60 * 60 * 60;
+/// `Sim::recording_most` at first.
+const RECORDED: u64 = 60 * 60 * 60;
 
 /// How near a shootable foe is "in reach" for touch's auto-fire: the bullet hell's emitters
 /// fire from 13 m (15 the boss), and a shot lives for 35 m.
@@ -268,6 +284,9 @@ impl Sim {
             history: History::default(),
             recording: Replay { seed, ..Default::default() },
             recording_from: 0,
+            recording_base: None,
+            recording_mid: None,
+            recording_most: RECORDED,
             viewer: None,
             seen: None,
             tuned: ParamMap::new(),
@@ -349,7 +368,43 @@ impl Sim {
 
     /// (A browser has no file to write one to.)
     fn recording_goes_on(&self) -> bool {
-        !cfg!(target_arch = "wasm32") && self.state.tick - self.recording_from < MAX_RECORDING_TICKS
+        !cfg!(target_arch = "wasm32")
+    }
+
+    /// A recording that holds all it may loses its first half, and goes on from the world as it was after that: what
+    /// was played last is what there is to look into.
+    fn forget_first_half(&mut self) {
+        let held = self.state.tick - self.recording_from;
+        if held >= self.recording_most
+            && let Some((tick, base)) = self.recording_mid.take()
+        {
+            let gone = tick - self.recording_from;
+            let all = std::mem::take(&mut self.recording);
+            self.recording = Replay {
+                scene: base.state.scene.clone(),
+                seed: base.state.seed,
+                params: base.params.clone(),
+                // (What was done just then is in that world.)
+                acts: all.acts.iter().filter(|a| a.0 > gone).map(|(t, a)| (t - gone, a.clone())).collect(),
+                ..Default::default()
+            };
+            all.iter().skip(gone as usize).for_each(|f| self.recording.push(f));
+            (self.recording_from, self.recording_base) = (tick, Some(base));
+        }
+        if self.recording_mid.is_none() && self.state.tick - self.recording_from >= self.recording_most / 2 {
+            self.recording_mid = Some((self.state.tick, Arc::new(self.saved())));
+        }
+    }
+
+    /// What was played, to be played again elsewhere (`Sim::replay`): the last half hour at least, from the scene's
+    /// start or from a state in it.
+    pub fn recorded(&self) -> Result<Replay> {
+        let mut r = self.recording.clone();
+        if let Some(base) = &self.recording_base {
+            r.from = Some(crate::history::to_base64(&base.bytes()?));
+        }
+        r.final_hash = Some(format!("{:016x}", self.state_hash()));
+        Ok(r)
     }
 
     fn act(&mut self, act: &Act) {
@@ -603,7 +658,7 @@ impl Sim {
                 character: Some(Box::new(ch)),
                 bomb: None,
                 lifetime: None,
-                region: None,
+                region: self.home_region(),
                 material: Default::default(),
                 hazard: None,
                 soft: None,
@@ -757,9 +812,16 @@ impl Sim {
         }
     }
 
-    /// Moves an entity (teleport), resetting its velocity. For characters `pos` is the feet.
+    /// Moves an entity (teleport), resetting its velocity. For characters `pos` is the feet; one who rides gets
+    /// out first (the vehicle stays where it is).
     pub fn set_position(&mut self, id: EntityId, pos: Vec3) -> bool {
         self.note(|| Act::Place(id, pos));
+        if let Some(vid) = self.state.entities.get(id).and_then(|e| e.character.as_ref()).and_then(|c| c.riding) {
+            // (One act, with all it does.)
+            let inside = std::mem::replace(&mut self.inside, true);
+            self.exit_vehicle(id, vid);
+            self.inside = inside;
+        }
         let Some(e) = self.state.entities.map.get_mut(&id) else { return false };
         let center = match &mut e.character {
             Some(ch) => {
@@ -828,6 +890,7 @@ impl Sim {
         self.seen.get_or_insert_with(|| self.config.clone());
         self.noticed();
         if self.recording_goes_on() {
+            self.forget_first_half();
             if self.recording.inputs.is_empty() {
                 // (Every setting as it is now: what was changed before is in them.)
                 self.recording.params = settings(&self.config);
@@ -1286,6 +1349,7 @@ impl Sim {
     pub fn commit_rewind(&mut self) {
         let t = self.state.tick;
         self.history.truncate_after(t);
+        self.recording_mid = self.recording_mid.take().filter(|m| m.0 <= t);
         // The replay recording restarts from scratch semantics: keep inputs up to `t`.
         // (Counted from where it began.)
         let keep = t.saturating_sub(self.recording_from);
@@ -1308,10 +1372,11 @@ impl Sim {
 
     /// The whole state with the settings, to go on from exactly here in another session.
     pub fn state_bytes(&self) -> Result<Vec<u8>> {
-        let saved = Saved { params: settings(&self.config), tuned: self.tuned.clone(), state: self.snapshot() };
-        let mut bytes = Vec::new();
-        ciborium::into_writer(&saved, &mut bytes).context("serializing state")?;
-        Ok(bytes)
+        self.saved().bytes()
+    }
+
+    fn saved(&self) -> Saved {
+        Saved { params: settings(&self.config), tuned: self.tuned.clone(), state: self.snapshot() }
     }
 
     /// Goes on from `state_bytes`: state, settings, and a recording that begins here.
@@ -1336,6 +1401,7 @@ impl Sim {
             ..Default::default()
         };
         self.recording_from = self.state.tick;
+        (self.recording_base, self.recording_mid) = (None, None);
         Ok(())
     }
 

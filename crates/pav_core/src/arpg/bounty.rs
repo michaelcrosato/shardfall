@@ -98,33 +98,43 @@ fn deal(d: &Data, sim: &mut Sim, hero: &Hero, last: Option<Bounty>) -> Option<Bo
 }
 
 impl Game {
+    /// Whose bounty it is: the first player's, also while a friend on their screen stands in the hero's place
+    /// (`with_member`): what either does counts.
+    fn on_bounty(&mut self) -> Option<&mut Hero> {
+        let heroes = std::iter::once(&mut self.hero).chain(self.party.iter_mut().map(|m| &mut m.hero));
+        heroes.into_iter().find(|h| h.bounty.is_some())
+    }
+
     /// The hero did `deed`: it may count toward their bounty, and end it.
     pub(crate) fn did(&mut self, sim: &mut Sim, deed: Deed, at: Vec3, events: &mut Vec<SimEvent>) {
-        if !self.keeps_hero() || !self.party.is_empty() {
+        if !self.keeps_hero() {
             return;
         }
         let d = data();
-        let level = self.hero.level;
+        let now = self.time;
         // (The first is dealt when they have arrived: it isn't done by that.)
-        let Some(mut b) = self.hero.bounty else { return };
+        let Some(hero) = self.on_bounty() else { return };
+        let level = hero.level;
+        let Some(b) = hero.bounty.as_mut() else { return };
         if b.deed == deed {
-            if deed == Deed::Crowd && !(0.0..=CROWD).contains(&(self.time - b.last)) {
+            if deed == Deed::Crowd && !(0.0..=CROWD).contains(&(now - b.last)) {
                 b.done = 0;
             }
-            b.last = self.time;
+            b.last = now;
             b.done += 1;
         }
         if b.done < b.need {
-            self.hero.bounty = Some(b);
             return;
         }
         // Done: gold and a find where they stand, and the next one.
+        let (b, id) = (*b, hero.new_id());
+        hero.bounties += 1;
+        hero.bounty = deal(&d, sim, hero, Some(b));
         let gold = (b.gold * (4.0 + level as f32 * 2.0)).round() as u64;
         for _ in 0..4 {
             let (pos, vel) = super::loot::pop(sim, at);
             self.gold.push(GoldPile { amount: (gold / 4).max(1), pos, vel: vel * 0.8, rest: false, age: 0.0 });
         }
-        let id = self.hero.new_id();
         let spec = RollSpec {
             level: self.level.as_ref().map_or(level, |l| l.monster_level),
             rarity: Some(b.find),
@@ -135,13 +145,11 @@ impl Game {
         }
         events.push(SimEvent::sound("loot.unique", at));
         self.say(crate::t!("bounty.done", what = b.what()), 3.0);
-        self.hero.bounties += 1;
-        self.hero.bounty = deal(&d, sim, &self.hero, Some(b));
     }
 
     /// Deals the first one, when a hero arrives without.
     pub(crate) fn first_bounty(&mut self, sim: &mut Sim) {
-        if self.hero.bounty.is_none() && self.keeps_hero() && self.party.is_empty() {
+        if self.keeps_hero() && self.on_bounty().is_none() {
             self.hero.bounty = deal(&data(), sim, &self.hero, None);
         }
     }

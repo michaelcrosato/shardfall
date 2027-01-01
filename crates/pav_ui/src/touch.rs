@@ -433,15 +433,23 @@ impl Touch {
             it.pressed |= b;
             it.held |= b;
         };
-        // Act the moment they go down: dodge, potion, use, jump, bomb.
-        for c in &downs {
-            match c {
-                Control::Dodge => press(&mut it, buttons::DODGE),
-                Control::Potion => press(&mut it, buttons::POTION),
-                Control::Use | Control::Interact => press(&mut it, buttons::INTERACT),
-                Control::Jump => press(&mut it, buttons::JUMP),
-                Control::Bomb => press(&mut it, buttons::USE),
-                _ => {}
+        // A button is pressed the moment a finger comes down on it, and held for as long as it stays: as a key is, for
+        // what the game makes of either.
+        const KEYS: [(Control, u32); 7] = [
+            (Control::Dodge, buttons::DODGE),
+            (Control::Potion, buttons::POTION),
+            (Control::Use, buttons::INTERACT),
+            (Control::Interact, buttons::INTERACT),
+            (Control::Jump, buttons::JUMP),
+            (Control::Crouch, buttons::CROUCH),
+            (Control::Bomb, buttons::USE),
+        ];
+        for (c, b) in KEYS {
+            if downs.contains(&c) {
+                press(&mut it, b);
+            }
+            if self.held_control(c).is_some() {
+                it.held |= b;
             }
         }
         for c in &taps {
@@ -450,11 +458,6 @@ impl Touch {
                 Control::Again => press(&mut it, buttons::PRIMARY),
                 Control::Leave => it.ui.push(Control::Menu),
                 _ => {}
-            }
-        }
-        for (c, b) in [(Control::Jump, buttons::JUMP), (Control::Crouch, buttons::CROUCH)] {
-            if self.held_control(c).is_some() {
-                it.held |= b;
             }
         }
         let Some((g, feet, facing)) = game else { return it };
@@ -1158,6 +1161,24 @@ mod tests {
         t.down(2, Pos2::new(700.0, 300.0), None);
         t.up(2, Pos2::new(700.0, 300.0), false);
         assert_eq!(look(&mut t), (false, true, true), "a tap is a press");
+    }
+
+    /// A button is to the game what a key is: pressed once, held while the finger stays (a blaster goes on firing, a
+    /// runner who ducks rolls).
+    #[test]
+    fn a_button_is_pressed_and_held_as_a_key_is() {
+        for (c, bit) in [(Control::Bomb, buttons::USE), (Control::Crouch, buttons::CROUCH), (Control::Jump, buttons::JUMP)] {
+            let rect = Rect::from_center_size(Pos2::new(700.0, 300.0), EVec2::splat(50.0));
+            let mut t = Touch { placed: vec![Placed { control: c, rect, round: true, top: false }], ..Default::default() };
+            t.down(1, rect.center(), None);
+            let look = |t: &mut Touch| {
+                let it = t.intent(None, |v| v, false);
+                (it.pressed & bit != 0, it.held & bit != 0)
+            };
+            assert_eq!([look(&mut t), look(&mut t), look(&mut t)], [(true, true), (false, true), (false, true)], "{c:?}");
+            t.up(1, rect.center(), false);
+            assert_eq!(look(&mut t), (false, false), "{c:?}");
+        }
     }
 
     /// Where kegs are to be blown up, a thumb's strike goes for them; anywhere else they are left alone.

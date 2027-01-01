@@ -136,6 +136,11 @@ impl Gfx {
         (self.config.width, self.config.height)
     }
 
+    /// How many times as wide as it is high the picture is.
+    pub fn aspect(&self) -> f32 {
+        self.config.width as f32 / self.config.height.max(1) as f32
+    }
+
     /// Renders the scene plus the egui overlay and presents. Texture updates are always
     /// applied (and the delta cleared), even when the frame is skipped.
     pub fn draw(&mut self, scene: &Scene, ui: Option<(&[egui::ClippedPrimitive], &mut egui::TexturesDelta, f32)>) -> bool {

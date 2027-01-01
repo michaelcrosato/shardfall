@@ -277,3 +277,26 @@ fn going_back_past_a_change_of_settings_is_recorded_as_it_was() {
         assert_eq!(again.state_hash(), sim.state_hash(), "back to {back}, {here}");
     }
 }
+
+/// A recording never stops: one that holds all it may goes on from a state on the way, and is as exact from there.
+#[test]
+fn a_long_recording_forgets_its_beginning() {
+    let mut sim = Sim::new("level/3", 2).unwrap();
+    sim.recording_most = 300;
+    let mut bot = pav_core::arpg::bot::Bot::default();
+    for t in 0..1000 {
+        let f = bot.input(&sim);
+        sim.step(&f);
+        // (What is done to the world besides is in it, in its place.)
+        if t % 130 == 0 {
+            set(&mut sim, "movement.speed", 5.0 + t as f64 * 0.001);
+            let (id, at) = (sim.state.player.unwrap(), sim.player().unwrap().pos);
+            sim.set_position(id, at + glam::Vec3::new(0.3, -0.85, 0.0));
+        }
+        if [80, 299, 300, 451, 999].contains(&t) {
+            let r = sim.recorded().unwrap();
+            assert!(r.ticks() > 150.min(t) && r.ticks() <= 300, "tick {t}: {} are kept", r.ticks());
+            assert_eq!(Sim::replay(&r).unwrap().state_hash(), sim.state_hash(), "tick {t}");
+        }
+    }
+}

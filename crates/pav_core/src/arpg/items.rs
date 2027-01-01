@@ -297,6 +297,9 @@ pub struct Item {
     /// Unique key (empty for other items).
     #[serde(default)]
     pub unique: String,
+    /// A guest on the first player's screen came in it (`Sim::set_party_level`): it goes when they do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lent: bool,
 }
 
 /// How much base numbers have grown at an item level (1 at level 1, ~45 at level 75).
@@ -366,6 +369,7 @@ impl Item {
             name: base.name.clone(),
             mods: Vec::new(),
             unique: String::new(),
+            lent: false,
         }
     }
 
@@ -512,17 +516,9 @@ impl Item {
 /// off for it: a ring takes the place of the weaker one, a two-hander costs the off hand and an
 /// off-hand a two-hander. None when that is no better, or too little so to stop for.
 pub fn upgrade(worn: &[Option<Item>], it: &Item, d: &super::data::Data) -> Option<(EquipSlot, f32)> {
-    let at = |e: EquipSlot| worn.get(e.index()).and_then(|w| w.as_ref());
-    let score = |e| at(e).map_or(0.0, |w| w.score(d));
-    let two_hand = |i: &Item| i.base_def(d).is_some_and(|b| b.two_hand);
-    let places = EquipSlot::ALL.into_iter().filter(|e| e.slot() == it.slot(d));
-    let to = places.min_by(|a, b| score(*a).total_cmp(&score(*b)))?;
-    let mut off = score(to);
-    if to == EquipSlot::Weapon && two_hand(it) {
-        off += score(EquipSlot::Offhand);
-    } else if to == EquipSlot::Offhand && at(EquipSlot::Weapon).is_some_and(two_hand) {
-        off += score(EquipSlot::Weapon);
-    }
+    let score = |e: EquipSlot| worn.get(e.index()).and_then(|w| w.as_ref()).map_or(0.0, |w| w.score(d));
+    let to = super::hero::slot_among(worn, d, it);
+    let off = score(to) + super::hero::also_off(worn, d, it, to).map_or(0.0, score);
     let gain = it.score(d) - off;
     (gain > off * 0.08).then_some((to, gain))
 }
@@ -692,6 +688,11 @@ fn roll_affix(d: &super::data::Data, rng: &mut Rng, item: &mut Item, base: &Base
     Some(i)
 }
 
+/// The item level from which there are unique items for a slot (before, one rolled unique is rare instead).
+pub fn uniques_from(d: &super::data::Data, slot: Slot) -> Option<u32> {
+    d.uniques.iter().filter(|u| d.base(&u.base).is_some_and(|b| b.slot == slot)).map(|u| u.level).min()
+}
+
 /// Rolls an item. `id` is the item's id in the game.
 pub fn roll_item(d: &super::data::Data, rng: &mut Rng, spec: RollSpec, id: u32) -> Option<Item> {
     let level = spec.level.max(1);
@@ -787,7 +788,8 @@ pub fn unique_item(d: &super::data::Data, rng: &mut Rng, u: &UniqueDef, level: u
             }
         })
         .collect();
-    Item { id, base: u.base.clone(), level, rarity: Rarity::Unique, name: u.name.clone(), mods, unique: u.key.clone() }
+    let (base, name, unique) = (u.base.clone(), u.name.clone(), u.key.clone());
+    Item { id, base, level, rarity: Rarity::Unique, name, mods, unique, lent: false }
 }
 
 /// Unique weapons' physical damage and armour pieces' armour work on the item itself.

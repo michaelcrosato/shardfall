@@ -28,8 +28,12 @@ use crate::simhost::SimHost;
 
 /// The seats local players take (the game's own hero is seat 0) and who they play.
 const SEATS: [(u32, &str); 3] = [(1, "kestrel"), (2, "ysolde"), (3, "wanderer")];
-/// Farther than this from the hero, a local player is brought back beside them.
+/// Farther than this from the hero, a local player is brought back beside them; and the farthest of them is when it would
+/// take the camera more than so many times as far back as it stands to have everybody in the picture.
 const LEASH: f32 = 15.0;
+const BACK: f32 = 2.0;
+/// Seconds the camera takes to draw back, or to come closer again.
+const DRAW: f32 = 0.12;
 /// Seconds Options is held to leave.
 const LEAVE_HOLD: f32 = 1.2;
 
@@ -66,6 +70,7 @@ impl Couch {
         now: &RenderFrame,
         host: &SimHost,
         rig: &CameraRig,
+        aspect: f32,
         dt: f32,
         allowed: bool,
     ) -> Vec<String> {
@@ -103,6 +108,13 @@ impl Couch {
         }
         self.waiting.retain(|id| !self.players.iter().any(|p| p.pad == *id));
         let hero = place(now, 0);
+        // Who has gone too far for everybody to be in the picture.
+        let standing = Self::standing(now);
+        let feet: Vec<Vec3> = standing.iter().map(|s| s.1).collect();
+        let most = self.base_distance.unwrap_or(rig.params.distance) * BACK;
+        let wide = self.picture(&feet, rig.target.y, rig, aspect).1 > most;
+        let far = |f: Vec3| hero.map_or(0.0, |h| (f - h).length());
+        let farthest = standing.iter().filter(|_| wide).max_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|s| s.0);
         let mut leaving = Vec::new();
         for p in self.players.iter_mut() {
             let Some(pad) = pads.iter().find(|x| x.id == p.pad) else { continue };
@@ -123,7 +135,7 @@ impl Couch {
             // (In Shardfall: where a player may be is another game's own business.)
             let id = game.and_then(|g| hero_id(g, seat));
             if let (Some(id), Some(f), Some(h)) = (id, feet, hero) {
-                if (f - h).length() > LEASH {
+                if (f - h).length() > LEASH || farthest == Some(seat) {
                     let at = h + Vec3::new(((seat as f32) - 2.0) * 1.2, 0.0, 1.0);
                     host.exec(move |sim| {
                         sim.set_position(id, at);
@@ -144,25 +156,34 @@ impl Couch {
         host.exec(move |sim| sim.leave(seat));
     }
 
-    /// The camera: the party's middle, and how far back to stand so everyone fits (the
-    /// distance grows with how spread out they are).
-    pub fn camera(&mut self, now: &RenderFrame, focus: Vec3, rig: &mut CameraRig) -> Vec3 {
+    /// The feet of everybody to be in the picture, by seat: who is up.
+    fn standing(now: &RenderFrame) -> Vec<(u32, Vec3)> {
+        let up = |id| now.game.as_ref().is_none_or(|g| g.actors.iter().any(|a| a.id == id && !a.dead));
+        now.seats.iter().filter(|s| up(s.1)).filter_map(|s| Some((s.0, place(now, s.0)?))).collect()
+    }
+
+    /// Where the camera looks, and from how far, to have them all in its picture (`CameraRig::take_in`).
+    fn picture(&self, feet: &[Vec3], height: f32, rig: &CameraRig, aspect: f32) -> (Vec3, f32) {
+        let mid = feet.iter().copied().sum::<Vec3>() / feet.len().max(1) as f32;
+        rig.take_in(feet, Vec3::new(mid.x, height, mid.z), self.base_distance.unwrap_or(rig.params.distance), aspect)
+    }
+
+    /// The camera: on the party's middle, and back and aside as it takes to have everyone in the picture.
+    pub fn camera(&mut self, now: &RenderFrame, focus: Vec3, rig: &mut CameraRig, aspect: f32, dt: f32) -> Vec3 {
         if !self.active() {
             if let Some(d) = self.base_distance.take() {
                 rig.params.distance = d;
             }
             return focus;
         }
-        let base = *self.base_distance.get_or_insert(rig.params.distance);
-        let up = |id| now.game.as_ref().is_none_or(|g| g.actors.iter().any(|a| a.id == id && !a.dead));
-        let feet: Vec<Vec3> = now.seats.iter().filter(|s| up(s.1)).filter_map(|s| place(now, s.0)).collect();
+        self.base_distance.get_or_insert(rig.params.distance);
+        let feet: Vec<Vec3> = Self::standing(now).into_iter().map(|s| s.1).collect();
         if feet.is_empty() {
             return focus;
         }
-        let mid = feet.iter().copied().sum::<Vec3>() / feet.len() as f32;
-        let spread = feet.iter().map(|f| (*f - mid).length()).fold(0.0, f32::max);
-        rig.params.distance = base * (1.0 + (spread / 10.0).clamp(0.0, 0.7));
-        Vec3::new(mid.x, focus.y, mid.z)
+        let (at, far) = self.picture(&feet, focus.y, rig, aspect);
+        rig.params.distance += (far - rig.params.distance) * (1.0 - (-dt / DRAW).exp());
+        at
     }
 
     /// Each local player's name over their character, in Shardfall their card too (top left,
@@ -305,14 +326,22 @@ mod tests {
             state: crate::input::PadState { left, ..Default::default() },
         };
         let now = |host: &SimHost| host.query(|sim| sim.frame()).unwrap();
-        couch.frame(&[pad(7, &[], Vec2::ZERO)], &now(&host), &host, &rig, 0.1, true);
+        couch.frame(&[pad(7, &[], Vec2::ZERO)], &now(&host), &host, &rig, 1.78, 0.1, true);
         assert_eq!((couch.players.len(), couch.waiting.len()), (0, 1), "it asks first");
-        couch.frame(&[pad(7, &[Pad::Cross], Vec2::ZERO), pad(8, &[Pad::Cross], Vec2::ZERO)], &now(&host), &host, &rig, 0.1, true);
+        couch.frame(
+            &[pad(7, &[Pad::Cross], Vec2::ZERO), pad(8, &[Pad::Cross], Vec2::ZERO)],
+            &now(&host),
+            &host,
+            &rig,
+            1.78,
+            0.1,
+            true,
+        );
         assert_eq!(couch.players.len(), 2);
         let walk = [pad(7, &[], Vec2::X), pad(8, &[], Vec2::ZERO)];
         let from = place(&now(&host), 1).unwrap();
         for _ in 0..30 {
-            couch.frame(&walk, &now(&host), &host, &rig, 1.0 / 60.0, true);
+            couch.frame(&walk, &now(&host), &host, &rig, 1.78, 1.0 / 60.0, true);
             let others = host.shared.others();
             host.exec(move |sim| {
                 others.iter().for_each(|(seat, i)| sim.steer(*seat, *i));
@@ -323,7 +352,46 @@ mod tests {
         assert!(place(&f, 1).unwrap().distance(from) > 1.0, "the first of them walks");
         assert_eq!(f.seats.len(), 3);
         // Unplugged: they go.
-        couch.frame(&walk[..1], &f, &host, &rig, 0.1, true);
+        couch.frame(&walk[..1], &f, &host, &rig, 1.78, 0.1, true);
         assert_eq!(now(&host).seats.iter().map(|s| s.0).collect::<Vec<_>>(), [0, 1]);
+    }
+    /// Friends who go apart are all in the picture, as far as it draws back; who goes farther is back beside the hero.
+    #[test]
+    fn friends_on_one_screen_are_all_in_its_picture() {
+        let host = SimHost::start(pav_core::Sim::new("town", 1).unwrap());
+        let (mut couch, mut rig) = (Couch::default(), CameraRig::default());
+        let pad = |id, taps: &[Pad]| ExtraPad { id, taps: taps.to_vec(), state: Default::default() };
+        let now = |host: &SimHost| host.query(|sim| sim.frame()).unwrap();
+        couch.frame(&[pad(7, &[Pad::Cross]), pad(8, &[Pad::Cross])], &now(&host), &host, &rig, 1.78, 0.1, true);
+        let pads = [pad(7, &[]), pad(8, &[])];
+        let put = |z: [f32; 2]| {
+            host.exec(move |sim| {
+                let hero = sim.feet(sim.state.player.unwrap()).unwrap();
+                let ids: Vec<_> = sim.state.game.as_ref().unwrap().party.iter().filter_map(|m| m.id).collect();
+                for (id, z) in ids.into_iter().zip(z) {
+                    sim.set_position(id, hero + Vec3::new(0.0, 0.0, z));
+                }
+            })
+        };
+        let apart = |host: &SimHost| {
+            let f = now(host);
+            [1, 2].map(|s| (place(&f, s).unwrap().z - place(&f, 0).unwrap().z).round() as i32)
+        };
+        put([-11.0, 11.0]);
+        for _ in 0..90 {
+            let f = now(&host);
+            couch.frame(&pads, &f, &host, &rig, 1.78, 1.0 / 60.0, true);
+            let at = couch.camera(&f, place(&f, 0).unwrap() + Vec3::Y * 0.9, &mut rig, 1.78, 1.0 / 60.0);
+            rig.update(at, 1.0 / 60.0);
+        }
+        assert_eq!(apart(&host), [-11, 11], "there is room for them");
+        let (f, to_screen) = (now(&host), rig.view_proj(1.78));
+        for seat in 0..3 {
+            let at = to_screen.project_point3(place(&f, seat).unwrap() + Vec3::Y);
+            assert!(at.x.abs() < 0.9 && at.y.abs() < 0.9, "player {seat} is at {at}");
+        }
+        put([-13.5, 14.5]);
+        couch.frame(&pads, &now(&host), &host, &rig, 1.78, 1.0 / 60.0, true);
+        assert_eq!(apart(&host).map(|z| z.abs() < 2), [false, true], "too far to have both: the farther one is back");
     }
 }
