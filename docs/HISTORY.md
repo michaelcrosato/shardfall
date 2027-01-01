@@ -5,6 +5,20 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## Three ways down, each with its price — 2027-01-01
+- **Omens** (`game/omens.toml`, `arpg/omens.rs`): a level ended in one exit, and the next one was the next one. From
+  the second level on two smaller rifts lie beside it, each with an omen: The Crowded Way (half again the foes, half
+  again the finds), The Iron Way (foes that won't go down, three times the gold), The Lightless Way... No menu: one reads
+  them from across the room and walks into the one one wants. An omen is a record of factors on what a level
+  already has (packs, rares, life, blows, pace, an affix for every foe, a mechanic, scarabs; finds, rarity, gold,
+  experience), so a new one is a few lines of data. A bounty asks for them.
+- Balance (`campaign omens=true`, the bot taking one at every chance, six seeds): all through, 37 to 52 minutes (26 to 44 by
+  the plain way), 11 to 36 falls (4 to 16). One that gave every foe the frost affix froze the hero to death 23 times on one
+  level and was dropped for lightning.
+- Decision: rounds, challenges and trials keep the plain way, so what players are compared by is the same for all.
+- **52in1's covers and its new way in**: `page.py --size 640x480 shot=title.jpg` makes the pictures it asks for, and the
+  guide says how an agent puts a game there itself, with a key of its person's (`lib/hub/publish.md`, new today).
+
 ## Walls stop light, and an edit costs a tenth — 2027-01-01
 - **Every light is stopped by walls** (`pav_render/src/walls.rs`). Only the nearest four lights with `shadows` had
   shadow maps; a lamp in a corridor lit the floors behind its walls, and pillars cast nothing. Now each light has the

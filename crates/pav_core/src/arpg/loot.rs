@@ -57,15 +57,19 @@ impl Game {
             Some(h) => (h.sheet.item_rarity, h.sheet.gold_find),
             None => (0.0, 0.0),
         };
+        // (What the omen over the level pays.)
+        let omen = self.omen_here(&d);
+        let (finds, rarer, richer) = omen.map_or((1.0, 0.0, 1.0), |o| (o.finds, o.rarity, o.gold));
+        let rate = self.loot_rate * finds;
         // How many items: bosses shower, rares drop a few, the rest sometimes.
         let rng = &mut sim.state.rng;
         let n = match rarity {
-            Rarity::Normal => (rng.f32() < 0.11 * self.loot_rate) as u32,
-            Rarity::Magic => (rng.f32() < 0.35 * self.loot_rate) as u32 + (rng.f32() < 0.08) as u32,
-            Rarity::Rare => 1 + (rng.f32() < 0.6) as u32 + (rng.f32() < 0.25) as u32,
+            Rarity::Normal => (rng.f32() < 0.11 * rate) as u32,
+            Rarity::Magic => (rng.f32() < 0.35 * rate) as u32 + (rng.f32() < 0.08) as u32,
+            Rarity::Rare => 1 + (rng.f32() < 0.6 * finds) as u32 + (rng.f32() < 0.25 * finds) as u32,
             Rarity::Unique => 3 + rng.below(3),
         };
-        let bonus = item_rarity + [0.0, 40.0, 120.0, 300.0][rarity as usize];
+        let bonus = item_rarity + rarer + [0.0, 40.0, 120.0, 300.0][rarity as usize];
         for i in 0..n {
             let id = self.hero.new_id();
             let mut spec = RollSpec { level, rarity_bonus: bonus, ..Default::default() };
@@ -81,7 +85,7 @@ impl Game {
         let chance = [0.4, 0.75, 1.0, 1.0][rarity as usize];
         if sim.state.rng.f32() < chance {
             let piles = [1, 1, 2, 5][rarity as usize];
-            self.drop_gold(sim, at, level, [1.0, 2.0, 4.0, 15.0][rarity as usize] * (1.0 + gold_find / 100.0), piles);
+            self.drop_gold(sim, at, level, [1.0, 2.0, 4.0, 15.0][rarity as usize] * (1.0 + gold_find / 100.0) * richer, piles);
         }
     }
 

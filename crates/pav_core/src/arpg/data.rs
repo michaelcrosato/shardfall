@@ -425,6 +425,8 @@ pub struct Data {
     pub trials: Vec<super::trials::TrialDef>,
     /// Small things to do on the way, for a reward (game/bounties.toml).
     pub bounties: Vec<super::bounty::BountyDef>,
+    /// What may lie over the outer ways down from a level (game/omens.toml).
+    pub omens: Vec<super::omens::Omen>,
     /// Playable characters (game/heroes.toml), in Hall of Heroes order.
     pub characters: Vec<CharacterDef>,
     /// Level dressing sets (game/props.toml), which themes name in `props`.
@@ -536,6 +538,7 @@ fn load_files() -> Result<Data, String> {
         levels: Vec::new(),
         trials: Vec::new(),
         bounties: Vec::new(),
+        omens: Vec::new(),
         characters: Vec::new(),
         props: BTreeMap::new(),
     };
@@ -700,6 +703,14 @@ fn load_files() -> Result<Data, String> {
         return Err(format!("game/bounties.toml: bounty {}: count is [least, most], from 1", i + 1));
     }
     d.bounties = file.bounty;
+    for (k, mut o) in table::<super::omens::Omen>("omens")? {
+        if let Some(a) = o.affix.as_ref().filter(|a| !d.monster_affixes.iter().any(|m| m.key == **a)) {
+            let all = d.monster_affixes.iter().map(|m| m.key.as_str());
+            return Err(format!("game/omens.toml: {k}: {}", crate::issue::unknown("monster affix", a, all)));
+        }
+        o.key = k;
+        d.omens.push(o);
+    }
     d.props = table("props")?;
     super::world::dress::check_sets(&d.props)?;
     for (k, t) in &d.themes {

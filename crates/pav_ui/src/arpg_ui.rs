@@ -998,6 +998,16 @@ fn level_hud(
             );
         }
         let y = y + 20.0;
+        // The omen over it, for as long as it lasts.
+        let y = match &l.omen {
+            Some((name, about, color)) => {
+                let color = Color32::from_hex(color).unwrap_or(GOLD);
+                let line = t!("hud.mechanic", name = name, hint = about);
+                text(p, Pos2::new(37.0, y + 22.0), Align2::LEFT_TOP, line, FontId::proportional(13.5), color);
+                y + 19.0
+            }
+            None => y,
+        };
         // What is special here, while the level is new (and on the big map).
         let a = if big { 1.0 } else { ((40.0 - l.time) / 3.0).clamp(0.0, 1.0) };
         if a > 0.0 {
@@ -1039,7 +1049,12 @@ fn level_hud(
             banner(&q, c, &l.name, title, Color32::from_rgb(255, 220, 160));
             let sub = Color32::from_rgba_unmultiplied(235, 225, 210, 230);
             let width = (screen.width() - if touch && wide { 270.0 * k } else { 32.0 }).min(620.0 * k);
-            let end = paragraph(&q, c + EVec2::new(0.0, title * 0.62), &l.about, sub_size, width, sub);
+            let mut end = paragraph(&q, c + EVec2::new(0.0, title * 0.62), &l.about, sub_size, width, sub);
+            if let Some((name, about, color)) = &l.omen {
+                let line = t!("hud.mechanic", name = name, hint = about);
+                let color = Color32::from_hex(color).unwrap_or(GOLD);
+                end = paragraph(&q, Pos2::new(c.x, end + 3.0 * k), &line, sub_size, width, color);
+            }
             if touch {
                 for (i, (name, hint)) in l.mechanics.iter().enumerate() {
                     text(

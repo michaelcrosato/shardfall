@@ -78,3 +78,10 @@ count = [6, 9]
 gold = 18
 find = "unique"
 from = 12
+
+[[bounty]]
+deed = "way"
+count = [1, 2]
+gold = 9
+find = "rare"
+from = 4

@@ -20,6 +20,7 @@ pub mod levelgen;
 pub mod lines;
 pub mod loot;
 pub mod mechanics;
+pub mod omens;
 pub mod party;
 pub mod powers;
 pub mod round;
@@ -152,6 +153,9 @@ pub struct Game {
     /// Where we are, and where we're going at the end of this tick.
     pub place: Place,
     pub travel: Option<u32>,
+    /// The omen over a depth (`omens`): which, and its key.
+    #[serde(default)]
+    pub omen: Option<(u32, String)>,
     /// Loot on the ground.
     pub loot: Vec<loot::GroundItem>,
     pub gold: Vec<loot::GoldPile>,
@@ -239,6 +243,7 @@ impl Game {
             level_flash: 10.0,
             place: Place::Arena,
             travel: None,
+            omen: None,
             loot: Vec::new(),
             gold: Vec::new(),
             loot_rate: 1.0,
@@ -631,6 +636,11 @@ pub fn spawn_spec_into(
         _ => 0,
     };
     let affixes = genome::roll_affixes(&d, &mut sim.state.rng, level, n_affixes);
+    let mut affixes = affixes;
+    // (What its omen gives every foe of the level.)
+    if let Some(a) = g.omen_here(&d).and_then(|o| o.affix.as_ref()).filter(|a| !affixes.contains(a)) {
+        affixes.push(a.clone());
+    }
     let mut spec = spec.clone();
     let (mods, affix_names) = genome::apply_affixes(&d, &mut spec, &affixes);
     let name = if rarity == Rarity::Rare { genome::rare_name(&mut sim.state.rng) } else { spec.name.clone() };
@@ -658,8 +668,11 @@ pub(crate) fn spawn_actor(
     let facing = sim.state.rng.range(-3.1, 3.1);
     let id = sim.spawn_npc(name, feet, facing, look.clone(), None, None);
     let diff = sim.config.difficulty.clone();
+    let d = data();
+    let omen = g.omen_here(&d);
+    let times = |of: fn(&omens::Omen) -> f32| omen.map_or(1.0, of);
     let base = Base {
-        life: monster_life(level) * spec.life * rarity.life_mult() * diff.enemy_life,
+        life: monster_life(level) * spec.life * rarity.life_mult() * diff.enemy_life * times(|o| o.life),
         mana: 100.0,
         life_regen: 0.0,
         mana_regen: 10.0,
@@ -672,11 +685,11 @@ pub(crate) fn spawn_actor(
     a.family = spec.key.clone();
     a.rarity = rarity;
     a.radius = spec.radius * look.scale;
-    a.base_damage = monster_damage(level) * spec.damage * rarity.damage_mult();
-    a.speed = spec.speed * MONSTER_PACE;
+    a.base_damage = monster_damage(level) * spec.damage * rarity.damage_mult() * times(|o| o.damage);
+    a.speed = spec.speed * MONSTER_PACE * times(|o| o.speed);
     a.skills = spec.skills.clone();
     a.brain = Some(Brain::new(spec.brain, feet));
-    a.xp = monster_xp(level) * spec.xp * rarity.xp_mult();
+    a.xp = monster_xp(level) * spec.xp * rarity.xp_mult() * times(|o| o.xp);
     a.pack = pack;
     a.powers = spec.powers.clone();
     a.tweaks = spec.tweaks.clone();

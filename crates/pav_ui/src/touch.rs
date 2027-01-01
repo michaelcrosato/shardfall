@@ -751,7 +751,7 @@ impl Touch {
             K::Stash => pav_core::t!("spot.button.stash"),
             K::Portal => pav_core::t!("spot.button.travel"),
             K::Exhibit => pav_core::t!("spot.button.examine"),
-            K::Exit => pav_core::t!("spot.button.descend"),
+            K::Exit | K::Omen => pav_core::t!("spot.button.descend"),
             K::Gamble => pav_core::t!("spot.button.gamble"),
             K::Alchemist => pav_core::t!("spot.button.brew"),
             K::Chest => pav_core::t!("spot.button.chest"),

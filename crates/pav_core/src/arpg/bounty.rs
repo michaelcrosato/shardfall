@@ -25,6 +25,8 @@ pub enum Deed {
     Chest,
     Level,
     Crowd,
+    /// An outer way down, with an omen over it.
+    Way,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -70,6 +72,7 @@ impl Bounty {
             Deed::Chest => "bounty.chest",
             Deed::Level => "bounty.level",
             Deed::Crowd => "bounty.crowd",
+            Deed::Way => "bounty.way",
         };
         super::lines::piece(id, &[("count", self.need.into())])
     }
@@ -82,7 +85,7 @@ fn to_be_had(d: &Data, hero: &Hero, deed: Deed) -> bool {
         Deed::Chest => somewhere(&|p| p.weight(Mechanic::CursedVaults) > 0.0),
         Deed::Shrine => somewhere(&|p| p.weight(Mechanic::Shrines) > 0.0),
         Deed::Boss => somewhere(&|p| p.boss.is_some()),
-        Deed::Slay | Deed::Elites | Deed::Level | Deed::Crowd => true,
+        Deed::Slay | Deed::Elites | Deed::Level | Deed::Crowd | Deed::Way => true,
     }
 }
 

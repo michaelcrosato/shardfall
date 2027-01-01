@@ -1274,12 +1274,26 @@ pub fn t_go(s: &mut Session, a: &Args) -> Result<Output> {
     if let Place::Level(n) = place {
         g.hero.max_depth = g.hero.max_depth.max(n);
     }
+    if let Some(key) = get_str(a, "omen") {
+        let d = data();
+        let all = || d.omens.iter().map(|o| o.key.as_str());
+        let Place::Level(n) = place else { bail!("omen= is over a level: place=level depth=N") };
+        if !all().any(|k| k == key) {
+            bail!("{}", pav_core::issue::unknown("omen", key, all()));
+        }
+        s.sim.state.game.as_mut().unwrap().omen = Some((n, key.into()));
+    }
     let said = run_cmd(s, GameCmd::Travel(place.code()));
     s.sync_camera();
     let g = game(s)?;
-    Ok(Output::Json(
-        json!({ "place": g.place.name(), "said": said, "scene": s.sim.state.scene, "monsters_alive": g.monsters_alive() }),
-    ))
+    let omen = g.omen_here(&data()).map(|o| o.name());
+    Ok(Output::Json(json!({
+        "place": g.place.name(),
+        "omen": omen,
+        "said": said,
+        "scene": s.sim.state.scene,
+        "monsters_alive": g.monsters_alive(),
+    })))
 }
 
 /// Puts the hero next to a level feature (shrine, keg, gate, totem, lava, well, chest, bubble,
