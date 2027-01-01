@@ -152,7 +152,7 @@ pub fn boss_spec(d: &Data, b: &BossDef, level: u32) -> Result<MonsterSpec, Strin
     }
     for s in &b.skills {
         if d.skill_id(s).is_none() {
-            return Err(format!("boss '{}': unknown skill '{s}'", b.key));
+            return Err(format!("boss '{}': {}", b.key, d.no_skill(s)));
         }
         if !g.skills.contains(s) {
             g.skills.push(s.clone());

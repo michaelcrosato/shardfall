@@ -346,16 +346,7 @@ fn slot(
     icon(p);
     if let Some((left, whole)) = cooldown.filter(|c| c.0 > 0.0 && c.1 > 0.0) {
         let f = (left / whole).clamp(0.0, 1.0);
-        let (c, r) = (rect.center(), rect.width() * 0.72);
-        let clip = p.with_clip_rect(rect);
-        const N: usize = 32;
-        let at = |k: usize| {
-            let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * f * k as f32 / N as f32;
-            c + EVec2::new(a.cos(), a.sin()) * r
-        };
-        for k in 0..N {
-            clip.add(Shape::convex_polygon(vec![c, at(k), at(k + 1)], Color32::from_black_alpha(165), Stroke::NONE));
-        }
+        pie(&p.with_clip_rect(rect), rect.center(), rect.width() * 0.72, f, Color32::from_black_alpha(165));
         let line = if left >= 1.0 { format!("{:.0}", left.ceil()) } else { format!("{left:.1}") };
         // (On a ground of its own: near the end little of the slot is still dark.)
         p.circle_filled(rect.center(), 13.0, Color32::from_black_alpha(170));
@@ -372,6 +363,22 @@ fn slot(
     );
     let glyphs = crate::controls::glyphs(action, device);
     crate::glyph::draw_all(p, rect.left_top() + EVec2::new(-5.0, 1.0), &glyphs, 20.0, crate::controls::current().1);
+}
+
+/// A clock's wedge: `f` of a turn from the top. (Triangles as they are: a polygon is drawn with soft edges,
+/// which shoot out of one as thin as a clock's that has nearly run down.)
+pub(crate) fn pie(p: &egui::Painter, c: Pos2, r: f32, f: f32, color: Color32) {
+    let n = (f * 40.0).ceil().max(1.0) as u32;
+    let mut wedge = egui::Mesh::default();
+    wedge.colored_vertex(c, color);
+    for k in 0..=n {
+        let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * f * k as f32 / n as f32;
+        wedge.colored_vertex(c + EVec2::angled(a) * r, color);
+        if k > 0 {
+            wedge.add_triangle(0, k, k + 1);
+        }
+    }
+    p.add(Shape::mesh(wedge));
 }
 
 /// A flask: full while there is a potion to drink.
@@ -537,6 +544,13 @@ pub fn hud(
     // The names nearest the hero first: one that would run into another isn't written.
     let me = g.actors.iter().find(|a| a.team == Team::Hero).map_or(Vec3::ZERO, |a| a.feet);
     let mut named: Vec<Rect> = Vec::new();
+    // (In a crowd the bars of the nearest, not one over the other; the hero shows through.)
+    let mut bars: Vec<Rect> = Vec::new();
+    let hero = g.actors.iter().find(|a| a.team == Team::Hero).and_then(|a| {
+        let (feet, head) = (proj.to_screen(a.feet)?, proj.to_screen(a.feet + Vec3::Y * a.height)?);
+        Some(Rect::from_two_pos(feet, head).expand2(EVec2::new(14.0, 0.0)))
+    });
+    let all = &p;
     let mut foes: Vec<_> = g.actors.iter().filter(|a| !a.dead && a.team == Team::Monster).collect();
     foes.sort_by(|a, b| b.rarity.cmp(&a.rarity).then(a.feet.distance(me).total_cmp(&b.feet.distance(me))));
     for a in foes {
@@ -554,6 +568,15 @@ pub fn hud(
             Rarity::Unique => 120.0,
         };
         let r = Rect::from_center_size(s, EVec2::new(w, 6.0));
+        let over = |b: &Rect| b.expand2(EVec2::new(0.0, 2.0)).intersect(r).is_positive() && (b.center().x - s.x).abs() < w * 0.7;
+        if a.rarity < Rarity::Rare && bars.iter().any(over) {
+            continue;
+        }
+        bars.push(r);
+        let mut p = all.clone();
+        if hero.is_some_and(|h| h.intersects(r)) {
+            p.multiply_opacity(0.55);
+        }
         p.rect_filled(r.expand(1.5), 2.0, Color32::from_black_alpha(190));
         let mut fill = r;
         fill.set_width(w * a.life);
@@ -805,18 +828,18 @@ fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: R
     use pav_core::arpg::trials::{Goal, MISSES};
     // On a touch screen under the bars and the corner buttons, or between them where it is wide.
     let wide = screen.width() > screen.height();
+    let room = match touch && wide {
+        true => Rect::from_min_max(screen.min + EVec2::new(254.0 * k, 0.0), screen.max - EVec2::new(104.0 * k, 0.0)),
+        false => screen,
+    };
     let top = match (touch, wide) {
         (true, false) => screen.center_top() + EVec2::new(0.0, 112.0 * k),
-        (true, true) => screen.center_top() + EVec2::new(20.0 * k, 26.0 * k),
+        (true, true) => room.center_top() + EVec2::new(0.0, 26.0 * k),
         _ => screen.center_top() + EVec2::new(0.0, 38.0 * k),
     };
     let size = if touch && wide { 19.0 } else { 25.0 };
-    let mut q = p.clone();
-    if touch && wide {
-        q.set_clip_rect(Rect::from_min_max(screen.min + EVec2::new(190.0 * k, 0.0), screen.max - EVec2::new(130.0 * k, 0.0)));
-    }
-    banner(&q, top, &t.title(), size * k, Color32::from_rgb(255, 222, 160));
-    let w = (screen.width() * 0.5).min(420.0 * k);
+    banner(&p.with_clip_rect(room), top, &t.title(), size * k, Color32::from_rgb(255, 222, 160));
+    let w = (screen.width() * 0.5).min(420.0 * k).min(room.width() - 16.0 * k);
     let bar = Rect::from_center_size(top + EVec2::new(0.0, 27.0 * k), EVec2::new(w, 9.0 * k));
     p.rect_filled(bar.expand(2.0), 4.0, Color32::from_black_alpha(210));
     let mut fill = bar;
@@ -859,7 +882,7 @@ fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: R
         ));
     }
     if run.over {
-        let c = screen.center() - EVec2::new(0.0, 40.0 * k);
+        let (c, _) = run_over_at(screen, k);
         let back =
             Rect::from_center_size(c + EVec2::new(0.0, 26.0 * k), EVec2::new((screen.width() - 24.0).min(560.0 * k), 170.0 * k));
         p.rect_filled(back, 12.0, Color32::from_black_alpha(170));
@@ -867,7 +890,10 @@ fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: R
         if run.beaten {
             banner(p, c + EVec2::new(0.0, 30.0 * k), &t!("trial.run.beaten"), 20.0 * k, Color32::from_rgb(150, 240, 160));
         }
-        rich(p, c + EVec2::new(0.0, 56.0 * k), Align2::CENTER_CENTER, &pav_core::t_rich!("trial.run.again"), 18.0 * k, INK);
+        // (By touch, two buttons: `touch`.)
+        if !touch {
+            rich(p, c + EVec2::new(0.0, 56.0 * k), Align2::CENTER_CENTER, &pav_core::t_rich!("trial.run.again"), 18.0 * k, INK);
+        }
     } else if let Some(won) = t.outcome {
         let (line, color) = if won {
             (t!("trial.cleared"), Color32::from_rgb(150, 240, 160))
@@ -876,6 +902,13 @@ fn trial_hud(p: &egui::Painter, t: &pav_core::arpg::trials::TrialView, screen: R
         };
         banner(p, screen.center() - EVec2::new(0.0, 70.0 * k), &line, 52.0 * k, color);
     }
+}
+
+/// Where the end of a run is written and, on a touch screen, its buttons: again, and leave.
+pub fn run_over_at(screen: Rect, k: f32) -> (Pos2, [Rect; 2]) {
+    let c = screen.center() - EVec2::new(0.0, 40.0 * k);
+    let button = |side: f32| Rect::from_center_size(c + EVec2::new(side * 92.0 * k, 76.0 * k), EVec2::new(168.0, 46.0) * k);
+    (c, [button(-1.0), button(1.0)])
 }
 
 /// Where a trial's goal is: a pulsing ring on each place in view, and an arrow at the screen's

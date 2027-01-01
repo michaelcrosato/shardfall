@@ -92,19 +92,39 @@ impl History {
         self.inputs.get(i).filter(|(t, _)| *t == tick).map(|(_, f)| *f)
     }
 
-    /// Forgets everything after `tick` (acting after a rewind starts a new timeline).
+    /// Forgets everything after `tick` (acting after a rewind starts a new timeline), but not what was
+    /// done at it: the world there is as it was after that.
     pub fn truncate_after(&mut self, tick: u64) {
         self.snapshots.retain(|s| s.tick <= tick);
         while self.inputs.back().is_some_and(|(t, _)| *t >= tick) {
             self.inputs.pop_back();
         }
-        self.acts.retain(|(t, _)| *t < tick);
+        self.acts.retain(|(t, _)| *t <= tick);
     }
 
     /// Rough memory use in bytes.
     pub fn approx_bytes(&self) -> usize {
         self.snapshots.iter().map(|s| s.approx_bytes()).sum::<usize>()
             + self.inputs.len() * std::mem::size_of::<(u64, InputFrame)>()
+    }
+}
+
+/// The world before something is tried (`Sim::before`, `Sim::undo`).
+pub struct Before {
+    pub(crate) state: SimState,
+    pub(crate) config: crate::sim::SimConfig,
+    /// How many acts were remembered, and recorded.
+    pub(crate) acts: [usize; 2],
+}
+
+impl Before {
+    pub fn tick(&self) -> u64 {
+        self.state.tick
+    }
+
+    /// Whether `now` is of the same scene, built the same.
+    pub fn same_place(&self, now: &SimState) -> bool {
+        (now.seed, &now.scene) == (self.state.seed, &self.state.scene)
     }
 }
 

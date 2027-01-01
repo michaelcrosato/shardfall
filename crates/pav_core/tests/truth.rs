@@ -98,12 +98,13 @@ fn a_party_goes_back_in_time_together_and_replays() {
         if k == 60 {
             sim.leave(2);
         }
-        sim.step(&steer(100 + k));
         at.push((sim.state.tick, sim.state_hash()));
+        sim.step(&steer(100 + k));
     }
+    at.push((sim.state.tick, sim.state_hash()));
     assert_eq!(replay(&sim).state_hash(), sim.state_hash());
     // Back to before the third player left, to the start of their play, and to the end again.
-    for k in [57, 13, 40, 89] {
+    for k in [57, 13, 40, 90] {
         assert!(sim.rewind_to(at[k].0));
         assert_eq!(sim.state_hash(), at[k].1, "after {k} steps");
     }
@@ -116,6 +117,67 @@ fn a_party_goes_back_in_time_together_and_replays() {
     assert_eq!(replay(&sim).state_hash(), end.1);
     assert!(sim.rewind_to(at[20].0) && sim.rewind_to(end.0));
     assert_eq!(sim.state_hash(), end.1);
+}
+
+/// Back to the tick a tool did something at is to the world after it did: what is played from there is
+/// recorded with it, and replays.
+#[test]
+fn going_back_to_what_a_tool_did_keeps_it() {
+    for scene in ["level/1", "starter"] {
+        let mut sim = Sim::new(scene, 1).unwrap();
+        walk(&mut sim, 27);
+        let id = sim.state.player.unwrap();
+        let to = sim.state.entities.get(id).unwrap().pos + glam::Vec3::new(1.5, 0.3, 0.0);
+        sim.set_position(id, to);
+        let (tick, moved) = (sim.state.tick, sim.state_hash());
+        walk(&mut sim, 30);
+        assert!(sim.rewind_to(tick));
+        assert_eq!(sim.state_hash(), moved, "{scene}: it has been moved");
+        sim.commit_rewind();
+        walk(&mut sim, 12);
+        assert_eq!(replay(&sim).state_hash(), sim.state_hash(), "{scene}");
+        let end = (sim.state.tick, sim.state_hash());
+        assert!(sim.rewind_to(10) && sim.rewind_to(end.0));
+        assert_eq!(sim.state_hash(), end.1, "{scene}: and there and back again");
+    }
+}
+
+/// A bot goes on from a saved level as it would have without.
+#[test]
+fn a_saved_level_is_taken_up_as_it_was_left() {
+    let mut a = Sim::new("level/1", 1).unwrap();
+    let mut bot = pav_core::arpg::bot::Bot::default();
+    for _ in 0..240 {
+        let i = bot.input(&a);
+        a.step(&i);
+    }
+    let mut b = Sim::new("level/1", 1).unwrap();
+    b.load_bytes(&a.state_bytes().unwrap()).unwrap();
+    let play = |sim: &mut Sim| {
+        let mut bot = pav_core::arpg::bot::Bot::default();
+        for _ in 0..240 {
+            let i = bot.input(sim);
+            sim.step(&i);
+        }
+        sim.state_hash()
+    };
+    assert_eq!(play(&mut a), play(&mut b));
+}
+
+#[test]
+fn what_was_not_possible_has_not_been() {
+    let mut sim = Sim::new("level/1", 1).unwrap();
+    walk(&mut sim, 20);
+    let (hash, speed) = (sim.state_hash(), sim.config.movement.speed);
+    let before = sim.before();
+    let id = sim.state.player.unwrap();
+    sim.set_position(id, glam::Vec3::new(3.0, 1.0, 0.0));
+    set(&mut sim, "movement.speed", 1.0);
+    sim.state.game = None;
+    sim.undo(before);
+    assert_eq!((sim.state_hash(), sim.config.movement.speed), (hash, speed));
+    walk(&mut sim, 20);
+    assert_eq!(replay(&sim).state_hash(), sim.state_hash());
 }
 
 #[test]

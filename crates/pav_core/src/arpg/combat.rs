@@ -183,8 +183,8 @@ pub struct Actor {
     pub speed: f32,
     pub skills: Vec<u16>,
     pub cast: Option<Cast>,
-    /// Next skill to perform after this one (buffered input): skill and target.
-    pub queued: Option<(u16, Vec3)>,
+    /// Next skill to perform after this one (buffered input): skill, target, and its button.
+    pub queued: Option<(u16, Vec3, u32)>,
     pub cooldowns: Vec<(u16, f32)>,
     pub combo: u32,
     pub combo_timer: f32,
@@ -285,6 +285,11 @@ impl Actor {
             Some(c) => c.1 = t,
             None => self.cooldowns.push((skill, t)),
         }
+    }
+
+    /// Whether anything can be done to it: it lives, and isn't under the floor.
+    pub fn within_reach(&self) -> bool {
+        !self.dead && self.tricks.under.is_none()
     }
 
     /// Whether it can pay what a skill costs: in mana, or with Blood Magic in life.

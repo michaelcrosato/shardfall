@@ -265,3 +265,24 @@ fn the_bot_picks_up_loot_nearby() {
         hero_feet(&sim)
     );
 }
+
+/// What bursts falls where it was: bits begin inside each other and inside the hero, and were thrown out of
+/// both at any speed, through the room and out of it.
+#[test]
+fn bits_of_monsters_stay_in_the_room() {
+    let mut seen = 0;
+    for seed in 0..3 {
+        let mut sim = Sim::new("trial/pack", seed).unwrap();
+        let mut bot = pav_core::arpg::bot::Bot::default();
+        for _ in 0..700 {
+            let i = bot.input(&sim);
+            sim.step(&i);
+            for e in sim.state.entities.iter().filter(|e| e.name == "~gib") {
+                seen += 1;
+                let v = sim.state.physics.bodies[e.body.unwrap()].linvel().length();
+                assert!(v < 20.0 && e.pos.x.abs().max(e.pos.z.abs()) < 13.0, "{} at {v} m/s", e.pos);
+            }
+        }
+    }
+    assert!(seen > 100, "there were some");
+}

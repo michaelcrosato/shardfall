@@ -67,6 +67,8 @@ pub struct FramePair {
 pub struct Shared {
     pub frames: Mutex<FramePair>,
     pub input: Mutex<InputFrame>,
+    /// What the others on this screen do, by seat (`couch`).
+    others: Mutex<Vec<(u32, InputFrame)>>,
     pub control: Mutex<TimeControl>,
     pub stats: Mutex<SimStats>,
     pub crashed: Mutex<Option<String>>,
@@ -87,6 +89,30 @@ impl Shared {
         if q.len() < 64 {
             q.push_back(c);
         }
+    }
+
+    /// What another player on this screen does from now on. (Like the first one's, it waits here for the
+    /// next tick, which there may be several frames to, or several of in one: a press is had once.)
+    pub fn steer(&self, seat: u32, input: InputFrame) {
+        let mut others = self.others.lock().unwrap();
+        match others.iter_mut().find(|o| o.0 == seat) {
+            Some((_, now)) => *now = input.after(now),
+            None => others.push((seat, input)),
+        }
+    }
+
+    /// They do nothing, or are gone.
+    pub fn rest(&self, seat: u32) {
+        let mut others = self.others.lock().unwrap();
+        others.iter_mut().filter(|o| o.0 == seat).for_each(|o| o.1 = InputFrame::default());
+    }
+
+    /// What they do in the next tick.
+    pub(crate) fn others(&self) -> Vec<(u32, InputFrame)> {
+        let mut others = self.others.lock().unwrap();
+        let now = others.clone();
+        others.iter_mut().for_each(|o| o.1.spend());
+        now
     }
 }
 
@@ -110,6 +136,7 @@ fn shared_for(sim: &mut Sim) -> Arc<Shared> {
     Arc::new(Shared {
         frames: Mutex::new(FramePair { prev: f.clone(), curr: f, curr_at: Instant::now(), tick_wall: sim.dt() }),
         input: Mutex::new(InputFrame::default()),
+        others: Mutex::default(),
         control: Mutex::new(TimeControl::default()),
         stats: Mutex::new(SimStats::default()),
         crashed: Mutex::new(None),
@@ -189,15 +216,13 @@ impl SimHost {
     pub fn exec(&self, f: impl FnOnce(&mut Sim) + 'static) {
         let mut sim = self.sim.borrow_mut();
         f(&mut sim);
-        let dt = sim.dt();
-        publish(&mut sim, &self.shared, dt, Instant::now());
+        refresh(&mut sim, &self.shared);
     }
 
     pub fn query<R: 'static>(&self, f: impl FnOnce(&mut Sim) -> R + 'static) -> Option<R> {
         let mut sim = self.sim.borrow_mut();
         let r = f(&mut sim);
-        let dt = sim.dt();
-        publish(&mut sim, &self.shared, dt, Instant::now());
+        refresh(&mut sim, &self.shared);
         Some(r)
     }
 
@@ -255,6 +280,18 @@ fn publish(sim: &mut Sim, sh: &Shared, tick_wall: f32, at: Instant) {
     f.prev = std::mem::replace(&mut f.curr, frame);
     f.curr_at = at;
     f.tick_wall = tick_wall;
+}
+
+/// Shows the world after a job. Between two ticks it is the same moment, drawn anew: the picture glides on
+/// from the tick before (a save a second, and every one would make it skip).
+fn refresh(sim: &mut Sim, sh: &Shared) {
+    if sh.frames.lock().unwrap().curr.tick != sim.state.tick {
+        let dt = sim.dt();
+        return publish(sim, sh, dt, Instant::now());
+    }
+    publish_events(sim, sh);
+    let frame = Arc::new(sim.frame());
+    sh.frames.lock().unwrap().curr = frame;
 }
 
 fn publish_events(sim: &mut Sim, sh: &Shared) {
@@ -317,6 +354,9 @@ impl Clock {
             };
             let stamp = if previewing { None } else { sh.input_stamp.lock().unwrap().take() };
             let t = Instant::now();
+            if !previewing {
+                sh.others().iter().for_each(|(seat, i)| sim.steer(*seat, *i));
+            }
             sim.step(&input);
             *busy += t.elapsed();
             if let Some(s) = stamp {
@@ -418,8 +458,7 @@ fn run(mut sim: Sim, rx: std::sync::mpsc::Receiver<Cmd>, sh: Arc<Shared>) {
             match rx.try_recv() {
                 Ok(Cmd::Run(job)) => {
                     job(&mut sim);
-                    let dt = sim.dt();
-                    publish(&mut sim, &sh, dt, Instant::now());
+                    refresh(&mut sim, &sh);
                 }
                 Ok(Cmd::Drive(job)) => job(&mut sim),
                 Ok(Cmd::Quit) => return,
@@ -431,8 +470,7 @@ fn run(mut sim: Sim, rx: std::sync::mpsc::Receiver<Cmd>, sh: Arc<Shared>) {
         match rx.recv_timeout(wait) {
             Ok(Cmd::Run(job)) => {
                 job(&mut sim);
-                let dt = sim.dt();
-                publish(&mut sim, &sh, dt, Instant::now());
+                refresh(&mut sim, &sh);
             }
             Ok(Cmd::Drive(job)) => job(&mut sim),
             Ok(Cmd::Quit) => return,
@@ -445,6 +483,41 @@ fn run(mut sim: Sim, rx: std::sync::mpsc::Receiver<Cmd>, sh: Arc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A screen faster than the ticks: another player's press is had by one tick, and by no more than one.
+    #[test]
+    fn a_press_of_another_player_waits_for_a_tick() {
+        use pav_core::input::buttons::{DODGE, SECONDARY};
+        let shared = shared_for(&mut Sim::empty(1));
+        let press = InputFrame { held: DODGE | SECONDARY, pressed: DODGE, ..Default::default() };
+        shared.steer(1, press);
+        shared.steer(1, InputFrame { held: SECONDARY, ..Default::default() });
+        shared.steer(2, InputFrame::default());
+        let had = |s: &Shared| s.others().iter().map(|(seat, i)| (*seat, i.held, i.pressed)).collect::<Vec<_>>();
+        assert_eq!(had(&shared), [(1, SECONDARY, DODGE), (2, 0, 0)]);
+        assert_eq!(had(&shared), [(1, SECONDARY, 0), (2, 0, 0)]);
+        shared.steer(1, press);
+        shared.rest(1);
+        assert_eq!(had(&shared)[0], (1, 0, 0));
+    }
+
+    /// A job between two ticks (a save, a teleport) doesn't make the picture skip: it is the same moment's.
+    #[test]
+    fn a_job_leaves_the_picture_gliding() {
+        let mut sim = Sim::new("starter", 1).unwrap();
+        let shared = shared_for(&mut sim);
+        for _ in 0..3 {
+            sim.step(&InputFrame::default());
+            publish(&mut sim, &shared, 1.0 / 60.0, Instant::now());
+        }
+        let id = sim.state.player.unwrap();
+        let at = shared.frames.lock().unwrap().curr_at;
+        sim.set_position(id, glam::Vec3::new(1.0, 0.0, 1.0));
+        refresh(&mut sim, &shared);
+        let f = shared.frames.lock().unwrap();
+        assert_eq!((f.prev.tick, f.curr.tick, f.curr_at), (2, 3, at));
+        assert!((f.curr.player.unwrap() == id) && f.curr.objects.iter().any(|o| o.id == id && (o.pos.x - 1.0).abs() < 0.01));
+    }
 
     #[test]
     fn preview_runs_over_a_paused_world_without_changing_its_time_controls() {

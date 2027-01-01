@@ -8,6 +8,14 @@ pub const TAG_ENTITY: u128 = 1 << 112;
 pub const TAG_BLOCK: u128 = 2 << 112;
 pub const TAG_MASK: u128 = 0xFFFF << 112;
 
+/// Bits of what has burst: they fall and stop at walls and things, but not at characters or at one another,
+/// which they begin inside of (they would be thrown out at any speed).
+pub const BITS: InteractionGroups =
+    InteractionGroups { memberships: Group::GROUP_31, filter: Group::GROUP_32, test_mode: InteractionTestMode::And };
+/// Characters meet everything but such bits.
+pub const WALKERS: InteractionGroups =
+    InteractionGroups { memberships: Group::GROUP_32.complement(), filter: Group::ALL, test_mode: InteractionTestMode::And };
+
 pub fn entity_tag(id: u32) -> u128 {
     TAG_ENTITY | id as u128
 }

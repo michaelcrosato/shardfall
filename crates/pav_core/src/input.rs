@@ -106,6 +106,18 @@ impl InputFrame {
         self.raw.look = Vec2::ZERO;
         (self.raw.menu, self.raw.choice, self.raw.turn) = (false, 0, 0);
     }
+    /// This one, with what was pressed in `before` as well, which no tick has had yet: where frames
+    /// come faster than ticks, a press in one of them isn't lost to the next.
+    pub fn after(mut self, before: &InputFrame) -> Self {
+        self.pressed |= before.pressed;
+        self.cmd = self.cmd.or(before.cmd);
+        self.raw.look += before.raw.look;
+        self.raw.menu |= before.raw.menu;
+        if self.raw.choice == 0 {
+            (self.raw.choice, self.raw.turn) = (before.raw.choice, before.raw.turn);
+        }
+        self
+    }
     pub fn down(&self, b: u32) -> bool {
         self.held & b != 0
     }

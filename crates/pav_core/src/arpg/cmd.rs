@@ -292,7 +292,7 @@ impl Game {
                 if def.monster || def.power {
                     return Err(format!("{} is not a hero skill", def.name));
                 }
-                if def.unlock > self.hero.level {
+                if !self.hero.knows(&d, def) {
                     return Err(crate::t!("error.skill_locked", skill = super::lines::skill_name(def), level = def.unlock));
                 }
                 // Swapping: if the skill is already on the bar, the slots trade places.

@@ -225,7 +225,8 @@ creature_status`.
 
 ### Adding a tool
 1. Write `fn t_name(s: &mut Session, a: &Args) -> Result<Output>` in the tool family's module
-   (`asset_tools.rs`, `game_tools.rs`, ...); it rejects unknown arguments, naming the nearest.
+   (`asset_tools.rs`, `game_tools.rs`, ...). An argument not in its `Tool` entry is refused before it
+   runs, an `Err` undoes what it did, and a panic ends only the call (`panics.rs`).
 2. Add a `Tool { .. }` entry to `TOOLS` in `tools.rs` (help ≤ 50 tokens, each argument ≤ 12
    words). It is then in the CLI, REPL and MCP.
 3. Put enums and op shapes in `schema()`; a new asset kind is a `KIND_ROUTES` row, not a new tool.

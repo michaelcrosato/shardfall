@@ -173,10 +173,37 @@ fn load_as<G: Game>(v: ciborium::Value) -> Result<GameBox, String> {
 /// `load` with no rebuild; else `built_in`, the copy embedded with `include_str!` (the browser,
 /// a shipped executable).
 pub fn level_text(key: &str, built_in: &'static str) -> std::borrow::Cow<'static, str> {
+    if let Some(text) = tried(key) {
+        return text.into();
+    }
     match repo_file(&format!("crates/pav_core/src/games/{key}.toml")) {
         Some(text) => text.into(),
         None => built_in.into(),
     }
+}
+
+thread_local! {
+    /// A level on trial (`try_level`): its file's name, its text, and whether the game has read it.
+    static TRIED: std::cell::RefCell<Option<(String, String, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn tried(key: &str) -> Option<String> {
+    TRIED.with_borrow_mut(|t| {
+        let (_, text, read) = t.as_mut().filter(|t| t.0 == key)?;
+        *read = true;
+        Some(text.clone())
+    })
+}
+
+/// What a game says of a level of its own (`<key>.toml`, or `<key>_<more>.toml`) whose text is `text`: it
+/// is built with it, its rules' numbers and all, and no file changes. None when no game reads such a file
+/// as it starts.
+pub fn try_level(file: &str, text: &str) -> Option<Result<()>> {
+    let of = |key: &str| file.strip_prefix(key).is_some_and(|more| more.is_empty() || more.starts_with('_'));
+    let game = GAMES.iter().filter(|g| of(g.key)).max_by_key(|g| g.key.len())?;
+    TRIED.set(Some((file.into(), text.into(), false)));
+    let built = Sim::new(game.key, 1).map(drop);
+    TRIED.take().is_some_and(|t| t.2).then_some(built)
 }
 
 /// A file of the repository as it is on disk now, when the program runs in it (from the root or

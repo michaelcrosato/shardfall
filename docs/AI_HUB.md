@@ -288,9 +288,10 @@ All players' heroes in one world, run by the host (`pav_app::coop`, `pav_core::a
 ## Saves
 AI Hub Saves v1 (`pav_app::save`): `shardfall_save` holds the hero and the others in the hall,
 `shardfall_best` the best run in the trials; `hub:saves` names both, and settings are under
-`shardfall_prefs`, which stays on the device. The hero is written within a second of a step forward
+`shardfall_prefs`, which stays on the device. The hero is written at every step forward, at once
 (a level, a find, a purchase, a skill, a place), every ten seconds while anything else changes, and
-as the page is hidden; never before play, and never a trial's or a round's hero. A save of a newer
+as the page is hidden; never before play, and never a trial's or a round's hero. What the storage
+refuses stays the player's in any scene, is tried again each second, and the player is told. A save of a newer
 build, or a damaged one, is left as it is: the rift asks before a new hero takes its place, as the
 menu does. A game of the hook keeps what `Game::keep` returns under `<key>_save`.
 

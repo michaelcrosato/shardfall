@@ -4,7 +4,7 @@ The current state, kept to one page because every session reads it (Claude Code 
 `CLAUDE.md`). The full journal (what was built, how it works, every decision) is
 `docs/HISTORY.md`, newest first: search it when you need the background on something.
 
-## Where things stand (2026-12-31)
+## Where things stand (2027-01-01)
 - All engine milestones (M1–M10) and Shardfall milestones (G1–G6) are done. Shardfall is the
   hack-and-slash showcase built on the engine (`docs/GAME.md`); the pavilion is the engine's
   tech demo (`docs/DESIGN.md`), and the game opens on its plaza (`rooms/_plaza.toml`): Shardfall
@@ -12,7 +12,8 @@ The current state, kept to one page because every session reads it (Claude Code 
 - **The audit** (2026-12-31, `docs/HISTORY.md`): speed, the first minute, trials and bounties, music
   and sound as text, a game's own screen on the hook, netcode that never waits, saves; then what
   outside auditors found: exact replays with a party, levels that work for everyone in it, fair
-  rounds, a smoother campaign; and a rule's edit playable in 6 seconds.
+  rounds, a smoother campaign, skills that come when asked for (2027-01-01); a rule's edit playable
+  in 6 seconds, and a session that survives a game's panic.
 - **Games on the engine** (`docs/MAKE_A_GAME.md`, the starter): HUD, menus, camera, input, sounds,
   saves and 52in1 rounds are data a game returns (`pav_core::games`); 28 built so far, their
   feedback in `docs/FEEDBACK.md`.
@@ -40,7 +41,7 @@ The current state, kept to one page because every session reads it (Claude Code 
   benchmark agent, and the triggers listed there, each with a small plan when it fires.
 
 ## Open issues
-- Balance: the `campaign` bot is through levels 1-12 in 29-49 game minutes on seeds 1-12 (2026-12-31),
+- Balance: the `campaign` bot is through levels 1-12 in 25-43 game minutes on seeds 1-12 (2027-01-01),
   by the luck of its finds; levels 4, 7, 8 and 10-12 are where an unlucky hero falls most.
 - Older known issues and limits: "Known issues and limits" in `docs/HISTORY.md`.
 

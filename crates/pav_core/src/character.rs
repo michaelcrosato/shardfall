@@ -558,7 +558,7 @@ pub fn tick(
     }
     let last_vel = ch.vel;
     let was_grounded = ch.grounded;
-    let filter = QueryFilter::default().exclude_rigid_body(body_h).exclude_sensors();
+    let filter = QueryFilter::default().exclude_rigid_body(body_h).exclude_sensors().groups(crate::physics::WALKERS);
 
     // --- timers and input
     ch.stun = (ch.stun - dt).max(0.0);

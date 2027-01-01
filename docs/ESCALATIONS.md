@@ -6,6 +6,17 @@ unanswered, and every call made without a response. Newest first.
 Each entry: the date, the principle or approval involved, the question, what was decided and by
 whom (the user, or the agent after 15 minutes without a response), and the PR.
 
+## 2027-01-01 — 52in1's microphone rule against the shout that works
+- **Question:** 52in1's checklist asks a game to take the microphone from `AIHubSettings` alone. Shout
+  to roar does, then opens the same device again itself with the browser's gain control off: through the
+  hub's own stream the ear hears no shout at all (measured, `docs/AI_HUB.md`), for Chrome can't turn
+  gain control off on an open track. An option in the hub's `openMicrophone()` (no gain control) would
+  settle both; it is the hub's interface, so the user's to decide. An outside audit raised it.
+- **Until then:** as it is. The player has allowed the microphone in 52in1 before either stream opens,
+  `muted` and the setting are kept, and nothing leaves the page.
+- **Decided by:** pending user.
+- **PR:** the PR that adds this entry.
+
 ## 2026-10-27 — Vercel: deploy on merge again?
 - **Question:** `CLAUDE.md` (2026-10-22) said never re-enable automatic deployments, and the user
   now said a merge should update the site. Main only with no-op builds skipped, or deploy only

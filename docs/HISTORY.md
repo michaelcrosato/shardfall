@@ -5,6 +5,48 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## Every press counts, and a session that survives — 2027-01-01
+The first outside auditor's second round: 22 findings, each run again here. 21 were as described and are fixed;
+one is the user's to decide (`docs/ESCALATIONS.md`: 52in1's microphone rule). Looking for the cause of one
+often showed something bigger beside it.
+- **More than half of the skills asked for in a swing never came.** (Found beside "auto-attack overrides a
+  held skill".) The main attack repeats while its button is held, on a phone nearly always, and a press of
+  another skill was heard only in the last 45% of a swing: 58-61% of them were lost, measured at every
+  tick of one. Now a press waits for what is under way, and the main attack gives way as soon as it has
+  struck (`skills::gives_way`): none is lost, the longest wait is 0.22 s, most start on the next tick. A
+  skill asked for in a roll waits for its end; a channel that waited goes with its button; the same skill
+  again early in itself doesn't count, or a tap too many would do it twice.
+- **Couch co-op: presses and smoothness.** What players two to four did went to the world as a job of its own
+  each frame, which overwrote a press no tick had seen, and showed the world anew with it: nothing was
+  blended between two ticks any more. It waits beside the first player's now (`Shared::steer`), and a job
+  (a save every second, too) leaves the picture gliding.
+- **Saves.** What the storage refuses is kept and stays the player's in every scene, is tried again each
+  second from wherever they are, and they are told. Steps forward are written at once. A new hero replaces
+  the one that is played, not everyone in the hall, and nobody starts anew from a trial.
+- **Rivals.** Versus stays versus on the next level; fire and poison count for who laid them on. Guests
+  in a full game of the hook were 506 ms behind and are 222: the newest ticks go in every packet, the older
+  ones a stretch at a time. A guest hears their own swings at once, and those of whoever stands beside them.
+- **On screen.** By touch the end of a run has two buttons; a trial's goal stands between the bars and the
+  buttons; in a crowd the life bars of the nearest are drawn, not all over each other; no portal's name over the
+  level's. The clock on a skill's button threw black spikes across the screen as it ran out (its wedge was
+  drawn with soft edges). Bits of monsters began inside each other and the hero and were thrown out of both,
+  some at 400 m/s: they meet the ground and the walls only (`physics::BITS`).
+- **For agents.** A tool that says no has changed nothing: not the world, the settings or the recording
+  (`Sim::before`, `undo`). Looking changes nothing (`hero` did). **A panic ends the call and not the session**
+  (`pav_tools::panics`): the answer says where it was, and the world stands at the beginning of that tick.
+  An argument a tool doesn't know is refused with the nearest it does (`capture widht=640` used to
+  answer as if nothing were wrong), and so is an unknown name, in the data files too (`issue::unknown`).
+  `room_check` has the game read its level (`games::try_level`), so a misspelled rule or `lives = 0` is
+  found there. The examples in the guides are run against the tools by a test.
+- **Going back to a tick** is to the world after what was done at it, always: with a snapshot of that tick
+  it was, without one it wasn't, and the recording had it neither way.
+- The campaign bot is through the twelve levels in 25-43 minutes on twelve seeds of twelve (29-49 before its
+  skills came when it asked).
+- Smaller: a saved level's walking grid is there for the first tick (a bot went another way); what changes hands
+  is numbered anew (the smith sold another item back); a hero's first skills can be put back; a bounty is for
+  what can be reached; a lit bomb stays where it was; a held key drinks one potion; Create and Options
+  together are 52in1's on every pad.
+
 ## A page a third lighter — 2026-12-31
 Everybody who opens Shardfall on 52in1 waited for 12.0 MB. Two things in it were for hardly anybody:
 - **The agents' toolbox.** The Animation Studio in the page asked for its edits through the tools' registry

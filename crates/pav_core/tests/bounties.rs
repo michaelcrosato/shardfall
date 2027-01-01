@@ -54,3 +54,30 @@ fn a_new_level_counts_on_arrival_and_trials_have_none() {
     trial.step(&InputFrame::default());
     assert!(trial.state.game.unwrap().hero.bounty.is_none());
 }
+
+/// Nobody is sent for what isn't there: chests stand deep down, and the first boss waits on the third level.
+#[test]
+fn a_bounty_can_be_had_where_the_hero_can_go() {
+    for (depth, level) in [(1, 12), (3, 12), (11, 12)] {
+        let mut dealt = std::collections::BTreeSet::new();
+        for seed in 0..60 {
+            let mut sim = Sim::new("town", seed).unwrap();
+            let g = sim.state.game.as_mut().unwrap();
+            (g.hero.level, g.hero.max_depth, g.hero.bounty) = (level, depth, None);
+            sim.step(&InputFrame::default());
+            dealt.insert(format!("{:?}", bounty(&sim).deed));
+        }
+        assert_eq!(dealt.contains("Chest"), depth >= 10, "depth {depth}: {dealt:?}");
+        assert_eq!(dealt.contains("Boss"), depth >= 2, "depth {depth}: {dealt:?}");
+    }
+    // One from an earlier build that has to wait goes when the hero arrives; one begun stays.
+    for (done, stays) in [(0, false), (1, true)] {
+        let mut hero = Sim::new("town", 1).unwrap().state.game.unwrap().hero.clone();
+        let b = serde_json::json!({ "deed": "chest", "need": 2, "done": done, "gold": 5.0, "find": "rare" });
+        hero.bounty = Some(serde_json::from_value(b).unwrap());
+        let mut sim = Sim::new("town", 1).unwrap();
+        sim.load_hero(hero);
+        sim.step(&InputFrame::default());
+        assert_eq!(bounty(&sim).deed == Deed::Chest, stays);
+    }
+}

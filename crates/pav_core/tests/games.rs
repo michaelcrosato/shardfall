@@ -240,6 +240,7 @@ body = "dynamic"
     sim.run(90, &InputFrame::default());
     let moved = sim.state.entities.get(barrel).unwrap().pos;
     let (tick, hash) = (sim.state.tick, sim.state_hash());
+    sim.run(1, &InputFrame::default());
 
     assert!(sim.enter_set("starter", ""));
     sim.run(30, &InputFrame::default());
@@ -265,4 +266,22 @@ fn game_keys_name_one_scene_each() {
         assert!(!g.key.contains('/'), "'{}': `<key>/<rest>` passes the rest to the game", g.key);
         assert!(Sim::new(g.key, 1).unwrap().play().is_some_and(|p| p.key() == g.key));
     }
+}
+
+/// A level's text is checked by the game that reads it, with no file changed: a misspelled number, one the
+/// rules can't be played with, and a good one.
+#[test]
+fn a_game_says_what_is_wrong_with_its_level() {
+    use pav_core::games::try_level;
+    let good = include_str!("../src/games/starter.toml");
+    assert!(try_level("starter", good).unwrap().is_ok());
+    assert!(try_level("nobody", good).is_none() && try_level("starter_2", good).is_none(), "no game reads these");
+    let said = |text: String| format!("{:#}", try_level("starter", &text).unwrap().unwrap_err());
+    let table = |line: &str| good.replacen("[game]", &format!("[game]\n{line}"), 1);
+    let spelled = said(table("slime_speeed = 0.4"));
+    assert!(spelled.contains("slime_speeed"), "{spelled}");
+    let lives = good.lines().map(|l| if l.starts_with("lives") { "lives = 0" } else { l }).collect::<Vec<_>>().join("\n");
+    let none = said(if lives.contains("lives = 0") { lives } else { table("lives = 0") });
+    assert!(none.contains("lives = 0"), "{none}");
+    assert!(pav_core::Sim::new("starter", 1).is_ok(), "and the game itself is as it was");
 }

@@ -127,7 +127,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "menu.screenshot" = "Screenshot"
 "menu.quit" = "Quit"
 "menu.new_hero" = "New hero"
-"menu.new_hero.asks" = "{name}, level {level}, and the other heroes in the hall are gone for good. Your best runs in the trials stay."
+"menu.new_hero.asks" = "{name}, level {level}, starts again from nothing, for good. The stash, the other heroes in the hall and your best runs in the trials stay."
 "menu.new_hero.unreadable" = "This version of Shardfall can't read the hero saved here: a newer version may have made it. A new hero takes its place for good."
 "menu.new_hero.start" = "Start a new hero"
 "menu.saved" = "The hero is saved as you play."
@@ -261,6 +261,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "trial.run.best" = "Best: {count}"
 "trial.run.beaten" = "A new best!"
 "trial.run.again" = "{key:skill1}: again · {key:menu}: leave"
+"trial.again" = "Again"
+"trial.leave" = "Leave"
 
 # Places, and the spots the hero can use in them (their names over their heads).
 "place.town" = "Emberwatch"
@@ -991,6 +993,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "drive.reverse" = "The reverse gear on a car's dial, where the gear number shows: a letter or the sign a dashboard uses."
 "touch.jump" = "A round touch-screen button in the engine's rooms: one short word, in capitals where the language has them."
 "touch.cancel" = "Over a skill button while aiming by hand, when letting go there cancels the skill."
+"trial.again" = "A button when a run of short challenges is over: play another run."
+"trial.leave" = "The button beside it: stop, and open the menu."
 
 [max]
 "spot.button.trade" = 10
@@ -1010,6 +1014,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "touch.bomb" = 6
 "touch.duck" = 6
 "touch.use" = 6
+"trial.again" = 14
+"trial.leave" = 14
 "drive.gear" = 8
 "drive.reverse" = 2
 "doll.weapon" = 8

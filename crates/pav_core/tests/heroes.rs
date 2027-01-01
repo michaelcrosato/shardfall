@@ -242,3 +242,21 @@ fn per_swing_names_read_as_one_or_a_list() {
     let json = serde_json::to_string(&p).unwrap();
     assert_eq!(serde_json::from_str::<PuppetDef>(&json).unwrap(), p);
 }
+
+/// A new hero is the character that is played from the start again: what is in the stash stays, and so does
+/// everyone else in the hall.
+#[test]
+fn who_starts_anew_leaves_the_others_alone() {
+    let d = data();
+    let mut sim = arena_as("kestrel");
+    let g = sim.state.game.as_mut().unwrap();
+    let kept = pav_core::arpg::items::Item::plain(900, d.base("rusted_sword").unwrap(), 31);
+    g.hero.stash.push(kept);
+    (g.hero.gold, g.hero.max_depth) = (500, 7);
+    let hero = g.hero.anew(&d);
+    assert_eq!((hero.character_key(&d), hero.level, hero.gold, hero.max_depth), ("kestrel", 1, 0, 0));
+    assert_eq!(hero.stash.iter().map(|i| i.level).collect::<Vec<_>>(), [31]);
+    let ids: Vec<u32> = hero.stash.iter().chain(&hero.inventory).chain(hero.equipment.iter().flatten()).map(|i| i.id).collect();
+    assert_eq!(ids.iter().collect::<std::collections::BTreeSet<_>>().len(), ids.len(), "each has its number");
+    assert!(g.roster.contains_key("wanderer"));
+}

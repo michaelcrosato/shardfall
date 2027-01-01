@@ -127,6 +127,86 @@ fn whirlwind_lasts_while_held() {
     assert!(game(&sim).hero_actor().unwrap().cast.is_none(), "let go: stops");
 }
 
+/// A channel asked for while another skill ends waits for it, but not without its button: let go, it never
+/// starts, and held, it stops when it is let go.
+#[test]
+fn a_whirlwind_that_waited_goes_with_its_button() {
+    for held in [false, true] {
+        let mut sim = arena(63);
+        sim.state.game.as_mut().unwrap().hero.bar[1] = "whirlwind".into();
+        let press = |b| InputFrame { held: b, pressed: b, ..Default::default() };
+        sim.step(&press(buttons::PRIMARY));
+        let queued = |sim: &Sim| game(sim).hero_actor().unwrap().queued.is_some();
+        // Into the swing's end, where the next skill may be asked for.
+        for _ in 0..60 {
+            sim.step(&press(buttons::SECONDARY));
+            if queued(&sim) {
+                break;
+            }
+        }
+        assert!(queued(&sim), "it waits its turn");
+        let on = InputFrame { held: if held { buttons::SECONDARY } else { 0 }, ..Default::default() };
+        sim.run(60, &on);
+        let spins = |sim: &Sim| game(sim).hero_actor().unwrap().cast.as_ref().is_some_and(|c| c.pulses > 0);
+        assert_eq!(spins(&sim), held, "held: {held}");
+        sim.run(2, &InputFrame::default());
+        assert!(!spins(&sim), "let go: stops");
+    }
+}
+
+/// The main attack repeats by itself while its button is held (on a phone it nearly always does). A skill
+/// asked for at any moment of a swing comes, as soon as the swing has struck; so does one asked for in a
+/// roll. (More than half of them used to be lost.)
+#[test]
+fn a_skill_asked_for_in_a_swing_comes() {
+    let d = data();
+    let skill = d.skill_id("cleave").unwrap();
+    let runs = |sim: &Sim| game(sim).hero_actor().unwrap().cast.as_ref().is_some_and(|c| c.skill == skill);
+    let waits = |roll: bool, phase: u64| {
+        let mut sim = arena(64);
+        sim.state.game.as_mut().unwrap().hero.bar[1] = "cleave".into();
+        let aim = Some(hero_feet(&sim) + Vec3::X * 2.0);
+        let hold = InputFrame { held: if roll { 0 } else { buttons::PRIMARY }, aim, ..Default::default() };
+        if roll {
+            sim.step(&InputFrame { pressed: buttons::DODGE, held: buttons::DODGE, move_dir: Vec2::X, ..hold });
+        }
+        sim.run(phase, &hold);
+        sim.step(&InputFrame { pressed: buttons::SECONDARY, held: hold.held | buttons::SECONDARY, ..hold });
+        (0..90).find(|_| {
+            let now = runs(&sim);
+            sim.step(&hold);
+            now
+        })
+    };
+    for phase in 0..40 {
+        let wait = waits(false, 40 + phase);
+        assert!(wait.is_some_and(|t| t <= 18), "{phase} ticks into a swing: {wait:?}");
+    }
+    for phase in 0..12 {
+        assert!(waits(true, phase).is_some_and(|t| t <= 18), "{phase} ticks into a roll");
+    }
+}
+
+/// What a hero began with can go off the bar and back on, whatever level it is said to come at.
+#[test]
+fn a_heros_first_skills_can_be_put_back() {
+    let d = data();
+    for c in &d.characters {
+        let mut sim = Sim::new("arena", 5).unwrap();
+        sim.state.game.as_mut().unwrap().hero = pav_core::arpg::hero::Hero::new_character(&d, &c.key);
+        sim.step(&InputFrame::default());
+        let bar = game(&sim).hero.bar.clone();
+        for (slot, key) in bar.iter().enumerate().filter(|(_, k)| !k.is_empty()) {
+            let other = d.hero_skills().into_iter().find(|s| d.skill(*s).unlock <= 1 && !bar.contains(&d.skill(*s).key));
+            let Some(other) = other else { continue };
+            cmd(&mut sim, GameCmd::Bar(slot as u8, other));
+            assert_ne!(&game(&sim).hero.bar[slot], key);
+            cmd(&mut sim, GameCmd::Bar(slot as u8, d.skill_id(key).unwrap()));
+            assert_eq!(&game(&sim).hero.bar[slot], key, "{}: back on", c.key);
+        }
+    }
+}
+
 #[test]
 fn war_cry_buffs_and_blink_moves() {
     let mut sim = arena(62);

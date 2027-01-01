@@ -215,7 +215,7 @@ impl Game {
         let mut moved = false;
         while !self.hero.bag_full() && !self.party[i].hero.inventory.is_empty() {
             let it = self.party[i].hero.inventory.remove(0);
-            self.hero.stow(it);
+            self.stow(it);
             moved = true;
         }
         if moved {
@@ -238,8 +238,7 @@ pub(crate) fn member_inputs(
         let input = g.party[i].input;
         // A press or a command acts once: the next tick hears only what is still held (a local
         // player's input is set once a frame, and a frame can span two ticks).
-        g.party[i].input.pressed = 0;
-        g.party[i].input.cmd = None;
+        g.party[i].input.spend();
         g.with_member(sim, i, |g, sim| {
             if let Some(c) = input.cmd {
                 g.command(sim, c, events);

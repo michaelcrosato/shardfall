@@ -97,7 +97,11 @@ impl Game {
     }
 
     /// Puts an item on the ground near `at` (popping out).
-    pub fn drop_item(&mut self, sim: &mut Sim, item: Item, at: Vec3, events: &mut Vec<SimEvent>) {
+    pub fn drop_item(&mut self, sim: &mut Sim, mut item: Item, at: Vec3, events: &mut Vec<SimEvent>) {
+        // (Each hero numbers their own: two may drop a second item each.)
+        if self.loot.iter().any(|g| g.item.id == item.id) {
+            item.id = self.loot.iter().map(|g| g.item.id).max().unwrap_or(0).max(self.hero.next_item) + 1;
+        }
         let (pos, vel) = pop(sim, at);
         events.push(SimEvent::Loot { pos: at, rarity: item.rarity as u8 });
         self.loot.push(GroundItem { item, pos, vel, rest: false, age: 0.0 });
@@ -206,6 +210,15 @@ impl Game {
         }
     }
 
+    /// An item comes into the hero's bag from elsewhere. Each hero numbers their own: another's may have the
+    /// number of something of theirs, or of what the smith has for them.
+    pub(crate) fn stow(&mut self, mut it: Item) {
+        if self.vendor.iter().chain(&self.buyback).any(|x| x.id == it.id) {
+            it.id = self.hero.new_id();
+        }
+        self.hero.stow(it);
+    }
+
     /// Moves a ground item into the bag.
     pub(crate) fn take_ground(&mut self, sim: &mut Sim, id: u32, events: &mut Vec<SimEvent>) -> bool {
         let Some(i) = self.loot.iter().position(|g| g.item.id == id) else { return false };
@@ -215,7 +228,7 @@ impl Game {
         let g = self.loot.remove(i);
         events.push(SimEvent::Pickup { pos: g.pos, rarity: g.item.rarity as u8 });
         let _ = sim;
-        self.hero.stow(g.item);
+        self.stow(g.item);
         self.inv_changed();
         true
     }

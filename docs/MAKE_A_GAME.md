@@ -208,7 +208,7 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 | Where is everything? | `entities`, `player`, `status` (with the state hash) |
 | Same every time? | `record_save path=out/r.json` (`matches`: it plays it again at once), `replay path=out/r.json`; `rewind`, `snapshot_save`/`snapshot_load` |
 | Is the level valid? | `room_check path=crates/pav_core/src/games/<key>.toml` |
-| Does it run fast? | `bench scene=<key> ticks=1200` |
+| Is it fast? | `pav bench scene=<key> ticks=1200` |
 | Does it still pass? | `cargo test -p pav_core --test <key>`, `cargo clippy -p pav_core --all-targets -- -D warnings`, `cargo fmt --all` |
 
 ## Ship it
