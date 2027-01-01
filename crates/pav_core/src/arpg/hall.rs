@@ -7,6 +7,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 use super::cmd::{Spot, SpotKind};
+use super::combat::{Actor, Team};
 use super::data::{Behavior, CharacterDef, Data, data};
 use super::hero::Hero;
 use super::{Game, refresh_hero};
@@ -272,10 +273,10 @@ pub fn switch(g: &mut Game, sim: &mut Sim, key: &str) -> Result<(), String> {
     old.character = playing.clone();
     g.roster.insert(playing, old);
     g.buyback.clear();
+    // (Another person: what the last one had cast, and the way down they had chosen, is none of theirs.)
+    g.omen = None;
     if let Some(a) = g.hero_id.and_then(|h| g.actors.get_mut(&h)) {
-        a.buffs.clear();
-        a.cast = None;
-        a.queued = None;
+        *a = Actor { radius: a.radius, ..Actor::new(Team::Hero, &g.hero.name, g.hero.level, g.hero.sheet()) };
     }
     refresh_hero(sim, g, true);
     if g.place == super::cmd::Place::Town {

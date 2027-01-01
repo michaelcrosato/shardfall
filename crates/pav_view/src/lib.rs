@@ -9,6 +9,7 @@ pub mod fx;
 pub mod look;
 pub mod materials;
 pub mod place;
+pub mod split;
 pub mod vehicles;
 pub mod water;
 

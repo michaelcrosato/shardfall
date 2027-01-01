@@ -1,5 +1,6 @@
 //! Ways down with an omen (game/omens.toml): where they lie, what they do, and that the plain way stays plain.
 
+use pav_core::arpg::combat::Rarity;
 use pav_core::arpg::data::data;
 use pav_core::arpg::{GameCmd, Place, SpotKind};
 use pav_core::{InputFrame, Sim};
@@ -106,8 +107,24 @@ fn every_omen_does_what_it_says() {
             assert!(more > 1.0 + (o.packs - 1.0) * 0.4, "{}: x{more} foes", o.key);
         }
         if let Some(a) = &o.affix {
-            let marked = monsters(&sim).iter().filter(|m| m.boss.is_none()).all(|m| !m.affixes.is_empty());
-            assert!(marked, "{}: every foe is {a}", o.key);
+            assert!(monsters(&sim).iter().all(|m| !m.affixes.is_empty()), "{}: every foe is {a}, the guardian too", o.key);
+        }
+        if o.elites >= 2.0 {
+            // In every room with foes in it one is more than the rest.
+            for seed in 1..=6 {
+                let sim = on(Some(&o.key), seed);
+                let g = sim.state.game.as_ref().unwrap();
+                let rooms = &g.level.as_ref().unwrap().layout.rooms;
+                let mut best = std::collections::BTreeMap::new();
+                for (id, a) in g.actors.iter().filter(|(_, a)| a.team == pav_core::arpg::combat::Team::Monster) {
+                    let at = sim.feet(*id).unwrap();
+                    if let Some(r) = rooms.iter().position(|r| r.rect.contains(glam::Vec2::new(at.x, at.z))) {
+                        let b = best.entry(r).or_insert(a.rarity);
+                        *b = (*b).max(a.rarity);
+                    }
+                }
+                assert!(best.len() > 3 && best.values().all(|r| *r >= Rarity::Magic), "{} (seed {seed}): {best:?}", o.key);
+            }
         }
         if let Some(m) = o.mechanic {
             assert!(here.level.as_ref().unwrap().mechanics.contains(&m), "{}", o.key);

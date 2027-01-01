@@ -60,7 +60,7 @@ for or worked around, most first, and where it stands (2026-12-31):
 | Playing a page in real time to see its end | **done** (2027-01-01): `page.py .. bot=300 shot` |
 | What happened in a bot's run, and when (prints added to the rules, taken out again) | **done** (2027-01-01): `play bot=true log=true` |
 | A level's misspelt key that changes nothing and says nothing | **done** (2027-01-01): refused, with the line and the nearest name |
-| Split screen | waiting |
+| Split screen | **done** (2027-01-01): `Screen::split` (`pav_view/src/split.rs`) |
 | A build after every edit: minutes on few cores | **done** (2026-12-31): incremental, seconds |
 | Music that follows the game, a bot that can steer a boat | **done** (2026-12-31): `Game::ambience`, `Sim::stick_to` |
 | Vehicles on uneven ground; a boat; rivals and a game's own steering; riders seen in their seats | **done** (2026-12-31): `vehicle.rs`, `Sim::drive`, `drive_to`, `seats`, `route` (`rooms/harbour.toml`) |

@@ -42,6 +42,9 @@ const SILENT: u32 = 30;
 /// worlds sent, at least.
 const WORLD: u32 = u32::MAX;
 const MENDED: f64 = 3.0;
+/// Seconds between two pieces of a world to the same guest: 30 KB a second beside the 33 of the ticks, of the 66 the hub
+/// lets a copy send each other one.
+const PIECE_EVERY: f64 = 0.4;
 /// A guest this many ticks behind is sent what it lacks reliably.
 const FAR_BEHIND: u32 = 50;
 /// The newest ticks go out at once whatever else there is to send: each in three packets running.
@@ -125,6 +128,16 @@ struct Remote {
     astray: bool,
 }
 
+/// A world on its way to those whose own is another: the tick it is of, its pieces as they are sent, which of them each
+/// (by their place among the seats) gets next, and the seconds until then.
+#[derive(Clone, Debug, Default)]
+struct Mending {
+    tick: u32,
+    pieces: Vec<String>,
+    to: Vec<(usize, usize)>,
+    wait: f64,
+}
+
 /// The host's side.
 #[derive(Clone, Debug, Default)]
 pub struct Host {
@@ -144,8 +157,8 @@ pub struct Host {
     pace: Pace,
     /// Where the next stretch of older ticks starts.
     sweep: u32,
-    /// The world as it was at a tick, packed, for whoever is astray; and when one was last made.
-    world: Option<(u32, Vec<u8>)>,
+    /// The world for whoever is astray, and when the last one was sent.
+    world: Option<Mending>,
     mended: f64,
 }
 
@@ -256,11 +269,20 @@ impl Host {
             }
         }
         // Somebody's world is another: they get this one.
-        if self.remotes.iter().any(|m| m.here && m.astray) && self.time - self.mended > MENDED && n > 0 {
-            self.mended = self.time;
+        let astray: Vec<_> = self.remotes.iter().enumerate().filter(|(_, m)| m.here && m.astray).map(|(k, _)| (k, 0)).collect();
+        // (Or the one on its way, whoever had heard of no tick after it when they said so.)
+        if let Some(w) = &mut self.world {
+            let too = astray.iter().filter(|(k, _)| self.remotes[*k].have <= w.tick && !w.to.iter().any(|t| t.0 == *k));
+            let too: Vec<_> = too.copied().collect();
+            w.to.extend(too);
+        }
+        if !astray.is_empty() && self.world.is_none() && self.time - self.mended > MENDED && n > 0 {
             match sim.state_bytes() {
-                Ok(b) => self.world = Some((self.tick, miniz_oxide::deflate::compress_to_vec(&b, 3))),
-                Err(e) => log::warn!("shared world: {e:#}"),
+                Ok(b) => self.world = Some(Self::packed(self.tick, &b, astray)),
+                Err(e) => {
+                    self.mended = self.time;
+                    log::warn!("shared world: {e:#}");
+                }
             }
         }
         // What everyone has is done with.
@@ -270,6 +292,49 @@ impl Host {
             self.log_from += 1;
         }
         self.clock.fract() as f32
+    }
+
+    fn packed(tick: u32, world: &[u8], to: Vec<(usize, usize)>) -> Mending {
+        let packed = miniz_oxide::deflate::compress_to_vec(world, 6);
+        let pieces = packed.chunks(CATCH_UP);
+        let n = pieces.len() as u16;
+        let piece = |(k, piece): (usize, &[u8])| {
+            let mut w = Writer::default();
+            w.u32(WORLD);
+            w.u32(tick);
+            w.u16(k as u16);
+            w.u16(n);
+            w.bytes(piece);
+            w.text()
+        };
+        Mending { tick, pieces: pieces.enumerate().map(piece).collect(), to, wait: 0.0 }
+    }
+
+    /// The next piece of the world, for each who waits for one: a few a second, beside the ticks.
+    fn send_world(&mut self, dt: f64, out: &mut Vec<Out>) {
+        let Some(m) = &mut self.world else { return };
+        m.wait -= dt;
+        if m.wait > 0.0 {
+            return;
+        }
+        m.wait += PIECE_EVERY;
+        let remotes = &mut self.remotes;
+        m.to.retain_mut(|(k, next)| {
+            let Some(text) = m.pieces.get(*next).filter(|_| remotes[*k].here) else { return false };
+            // (Who was just sent the ticks they lacked waits with this.)
+            if self.time - remotes[*k].caught_up < PIECE_EVERY {
+                return true;
+            }
+            out.push(Out { to: Some(self.seats[*k]), text: text.clone(), reliable: true });
+            *next += 1;
+            let more = *next < m.pieces.len();
+            remotes[*k].astray &= more;
+            more
+        });
+        if m.to.is_empty() {
+            log::info!("shared world: the world of tick {} sent", m.tick);
+            (self.world, self.mended) = (None, self.time);
+        }
     }
 
     /// A message: how the world stands, then stretches of ticks.
@@ -329,22 +394,7 @@ impl Host {
     /// What goes out this frame: the ticks some guest still lacks, over thirty times a second.
     pub fn send(&mut self, dt: f64) -> Vec<Out> {
         let mut out = Vec::new();
-        if let Some((tick, world)) = self.world.take() {
-            let pieces = world.chunks(CATCH_UP);
-            let n = pieces.len() as u16;
-            for (k, piece) in pieces.enumerate() {
-                let mut w = Writer::default();
-                w.u32(WORLD);
-                w.u32(tick);
-                w.u16(k as u16);
-                w.u16(n);
-                w.bytes(piece);
-                let text = w.text();
-                let astray = self.remotes.iter_mut().zip(&self.seats).filter(|(m, _)| m.here && m.astray);
-                out.extend(astray.map(|(_, seat)| Out { to: Some(*seat), text: text.clone(), reliable: true }));
-            }
-            self.remotes.iter_mut().for_each(|m| m.astray = false);
-        }
+        self.send_world(dt, &mut out);
         let here: Vec<(u32, u32, f64)> =
             self.remotes.iter().enumerate().filter(|(_, m)| m.here).map(|(k, m)| (self.seats[k], m.have, m.caught_up)).collect();
         for (seat, have, last) in &here {
@@ -939,27 +989,31 @@ mod tests {
         assert!(kbs < 66.0 * 4.0);
     }
 
-    /// A copy whose world has become another, for whatever reason, is one with the host's again within seconds, and
-    /// the others don't notice.
+    /// Copies whose worlds have become others, for whatever reason, are one with the host's again within seconds, and
+    /// the rest don't notice; and what mends them keeps to what the hub lets a copy send.
     #[test]
-    fn a_copy_that_went_astray_finds_back() {
+    fn copies_that_went_astray_find_back() {
         for game in ["shardfall", "starter"] {
-            let seats = [0u32, 1, 2];
+            let seats = [0u32, 1, 2, 3];
             let mut host = Host::new(seats.to_vec(), Some(0));
-            let mut guests = [Guest::new(seats.to_vec(), Some(1)), Guest::new(seats.to_vec(), Some(2))];
-            let mut sims = [build(game, &seats), build(game, &seats), build(game, &seats)];
+            let mut guests: Vec<Guest> = (1..4).map(|k| Guest::new(seats.to_vec(), Some(k))).collect();
+            let mut sims: Vec<Sim> = seats.iter().map(|_| build(game, &seats)).collect();
             let mut net = Net::new(8);
             let (mut hosts, mut wrong, mut right) = (BTreeMap::new(), 0, 0);
             let mut hurt = false;
-            for f in 0..60 * 14 {
+            // What the host has sent: when, to whom (or all), how much.
+            let mut sent: Vec<(f64, Option<u32>, usize)> = Vec::new();
+            for f in 0..60 * 20 {
                 let now = f as f64 / 60.0;
                 if now > 4.0 && !std::mem::replace(&mut hurt, true) {
-                    // Something in this world is not as in the others.
-                    let id = sims[1].character_of(2).unwrap();
-                    let at = sims[1].state.entities.get(id).unwrap().pos;
-                    sims[1].set_position(id, at + Vec3::new(1.5, 0.0, 0.5));
+                    // Something in these worlds is not as in the others.
+                    for sim in &mut sims[1..3] {
+                        let id = sim.character_of(2).unwrap();
+                        let at = sim.state.entities.get(id).unwrap().pos;
+                        sim.set_position(id, at + Vec3::new(1.5, 0.0, 0.5));
+                    }
                 }
-                for c in 0..3 {
+                for c in 0..4 {
                     for (from, text) in net.arrived(now, c) {
                         match c {
                             0 => host.message(&text, seats[from]),
@@ -975,7 +1029,7 @@ mod tests {
                     };
                     match c {
                         0 => hosts.extend(seen),
-                        1 if now > 9.0 => {
+                        1 | 2 if now > 15.0 => {
                             let same = seen.iter().filter(|(t, h)| hosts.get(t) == Some(h)).count();
                             (right, wrong) = (right + same, wrong + seen.len() - same);
                         }
@@ -983,6 +1037,9 @@ mod tests {
                     }
                     let out = if c == 0 { host.send(1.0 / 60.0) } else { guests[c - 1].send(1.0 / 60.0) };
                     for o in out {
+                        if c == 0 {
+                            sent.push((now, o.to, o.text.len() + 8));
+                        }
                         for (to, seat) in seats.iter().enumerate() {
                             if if c == 0 { to != 0 && o.to.is_none_or(|t| t == *seat) } else { to == 0 } {
                                 net.send(now, c, to, &o);
@@ -991,11 +1048,16 @@ mod tests {
                     }
                 }
             }
-            assert_eq!([guests[0].mended, guests[1].mended], [1, 0], "{game}: once, and only who needed it");
-            assert!(
-                wrong == 0 && right > 200,
-                "{game}: {wrong} ticks of another world five seconds later, {right} of the host's"
-            );
+            let mended: Vec<u32> = guests.iter().map(|g| g.mended).collect();
+            assert_eq!(mended, [1, 1, 0], "{game}: once, and only who needed it");
+            assert!(wrong == 0 && right > 400, "{game}: {wrong} ticks of another world in the end, {right} of the host's");
+            // In any second: at most 60 messages, and 66 KB to each.
+            for (from, ..) in &sent {
+                let then = || sent.iter().filter(|s| (*from..from + 1.0).contains(&s.0));
+                let to = |seat| then().filter(|s| s.1.is_none_or(|t| t == seat)).map(|s| s.2).sum::<usize>();
+                assert!(then().count() <= 60, "{game}: {} messages in a second", then().count());
+                assert!(to(1).max(to(2)) <= 66_000, "{game}: {} bytes in a second", to(1).max(to(2)));
+            }
         }
     }
 

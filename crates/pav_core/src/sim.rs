@@ -1349,7 +1349,8 @@ impl Sim {
     pub fn commit_rewind(&mut self) {
         let t = self.state.tick;
         self.history.truncate_after(t);
-        self.recording_mid = self.recording_mid.take().filter(|m| m.0 <= t);
+        // (What is done at that tick from now on is not in the world kept there.)
+        self.recording_mid = self.recording_mid.take().filter(|m| m.0 < t);
         // The replay recording restarts from scratch semantics: keep inputs up to `t`.
         // (Counted from where it began.)
         let keep = t.saturating_sub(self.recording_from);
@@ -1482,6 +1483,22 @@ impl Sim {
 
     /// What is to be seen now: `frame().hud.screen` is a game's own screen, for tests.
     pub fn frame(&mut self) -> RenderFrame {
+        let mut f = self.seen_now();
+        // Split screen: everybody at this machine has eyes of their own. (In a shared world each has a screen.)
+        if self.viewer.is_none() && f.hud.screen.as_ref().is_some_and(|s| s.split) {
+            for seat in self.players().into_iter().map(|p| p.seat) {
+                if seat == self.state.players.first {
+                    continue;
+                }
+                self.viewer = Some(seat);
+                f.beside.push((seat, RenderFrame { events: Vec::new(), ..self.seen_now() }));
+            }
+            self.viewer = None;
+        }
+        f
+    }
+
+    fn seen_now(&mut self) -> RenderFrame {
         if *self.config_arc != self.config {
             self.config_arc = std::sync::Arc::new(self.config.clone());
         }
@@ -1641,6 +1658,7 @@ impl Sim {
             prop_preview: None,
             creature_preview: None,
             creature: None,
+            beside: Vec::new(),
         }
     }
 

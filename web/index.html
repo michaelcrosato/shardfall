@@ -207,6 +207,19 @@
     };
   })();
 
+  // A page nobody sees makes no sound: a phone in the pocket, a tab left open. (The game stands still there too. As the
+  // browser has it: 52in1 says "hidden" to a game whose page it is about to take away, and may not.)
+  (() => {
+    const Ctx = window.AudioContext, unseen = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+    if (!Ctx || !unseen) return;
+    const sounding = [];
+    window.AudioContext = class extends Ctx { constructor(...how) { super(...how); sounding.push(this); } };
+    document.addEventListener('visibilitychange', () => {
+      const off = unseen.get.call(document);
+      for (const c of sounding) if (c.state !== 'closed') (off ? c.suspend() : c.resume()).catch(() => {});
+    });
+  })();
+
   // Any controller: a pad the browser leaves unmapped (mapping '', a generic DirectInput pad) is
   // read in the standard mapping's order (face, shoulders, triggers, select and start, sticks),
   // its hat switch (an axis: 9 in Chrome) as the D-pad, so it plays as a mapped pad does; a

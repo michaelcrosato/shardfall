@@ -2,7 +2,8 @@ use anyhow::Result;
 use glam::Vec3;
 use pav_core::params::{ParamVisitor, Tunable, nested};
 use pav_core::{InputFrame, RenderFrame, Sim, SimConfig};
-use pav_render::{Renderer, gpu::Headless};
+use pav_render::renderer::Part;
+use pav_render::{Renderer, Scene, gpu::Headless};
 use pav_view::{CameraParams, CameraRig, ViewBuilder, ViewSettings};
 
 pub struct Gpu {
@@ -52,6 +53,8 @@ impl Gpu {
 pub struct Session {
     pub sim: Sim,
     pub camera: CameraRig,
+    /// The other players' cameras in a split screen.
+    beside: pav_view::split::Beside,
     /// Where captures are taken from, when not from the game's camera (`camera eye=`).
     pub free_camera: Option<pav_core::games::screen::Camera>,
     /// A preset was asked for (`camera preset=`): it also stands in for a game's own camera.
@@ -70,6 +73,8 @@ pub struct Session {
     /// What `set path=view.*` has changed of the look: it stays as well.
     pub(crate) view_set: pav_core::history::ParamMap,
     cue_serial: u64,
+    /// When the camera cue that holds came (seconds of the scene).
+    cue_since: f64,
     cue_base: Option<CameraParams>,
     /// The last moments' events, each with its tick: they become particles and shockwaves in a
     /// capture. Older ones would have faded, and are dropped (`take_events`).
@@ -127,6 +132,7 @@ impl Session {
         let mut s = Self {
             sim,
             camera,
+            beside: Default::default(),
             free_camera: None,
             preset: false,
             opening: None,
@@ -138,6 +144,7 @@ impl Session {
             played: CameraParams::default(),
             view_set: Default::default(),
             cue_serial: 0,
+            cue_since: 0.0,
             cue_base: None,
             events: Vec::new(),
             kept_at: 0,
@@ -221,6 +228,7 @@ impl Session {
         Self {
             sim,
             camera,
+            beside: Default::default(),
             free_camera: None,
             preset: false,
             opening: None,
@@ -232,6 +240,7 @@ impl Session {
             played: CameraParams::default(),
             view_set: Default::default(),
             cue_serial: 0,
+            cue_since: 0.0,
             cue_base: None,
             events: Vec::new(),
             kept_at: 0,
@@ -334,30 +343,21 @@ impl Session {
     pub fn sync_camera(&mut self) {
         let own = self.sim.play().filter(|_| !self.preset).and_then(|g| g.screen(&self.sim).camera);
         self.camera.own = self.free_camera.or(own);
-        use pav_core::params::{ParamValue, apply_map};
         if self.live || self.sim.studio_active() {
             return;
         }
         let set_by_a_tool = self.camera.params != self.played;
-        let c = &self.sim.state.courses;
+        // Like the game: each cue applies on top of the camera from before the first cue, and what it has going to and fro
+        // goes on.
+        let (c, now) = (&self.sim.state.courses, self.sim.time());
+        let quarters = self.sim.state.world.scenery().map_or(0, |r| r.quarters);
         if c.cue_serial != self.cue_serial {
             self.cue_serial = c.cue_serial;
-            // Like the game: each cue applies on top of the camera from before the first cue;
-            // sweeps start at their `from` value (captures are single moments).
+            self.cue_since = now;
             match c.cue() {
                 Some(cue) => {
-                    let q = self.sim.state.world.scenery().map(|r| r.quarters).unwrap_or(0);
-                    let base = self.cue_base.get_or_insert_with(|| self.played.clone()).clone();
-                    let mut set = cue.set.clone();
-                    for sw in &cue.sweep {
-                        set.insert(sw.param.clone(), ParamValue::Float(sw.from as f64));
-                    }
-                    if let Some(y) = set.get("yaw").and_then(|v| v.as_f64()) {
-                        let turned = (y + q as f64 * 90.0 + 540.0).rem_euclid(360.0) - 180.0;
-                        set.insert("yaw".into(), ParamValue::Float(turned));
-                    }
-                    self.played = base;
-                    apply_map(&mut self.played, &set);
+                    self.played = self.cue_base.get_or_insert_with(|| self.played.clone()).clone();
+                    self.played.cue_sets(&cue, quarters);
                 }
                 None => {
                     if let Some(b) = self.cue_base.take() {
@@ -365,6 +365,9 @@ impl Session {
                     }
                 }
             }
+        }
+        if let Some(cue) = c.cue() {
+            self.played.cue_moves(&cue, (now - self.cue_since) as f32, quarters);
         }
         // (After the cues: leaving a room clears its cue first, then its camera comes off.)
         let here = pav_view::place::Here::in_sim(&self.sim);
@@ -392,20 +395,40 @@ impl Session {
 
     /// Renders the current state to RGBA8 pixels.
     pub fn render(&mut self, width: u32, height: u32) -> Result<Vec<u8>> {
-        let frame = self.sim.frame();
-        let focus = frame.focus;
-        self.camera.snap(focus);
+        let (_, scenes) = self.scenes(width, height)?;
+        pav_render::capture::render_parts_to_rgba(&mut self.gpu()?.renderer, &scenes, width, height, |_, _, _, _| {})
+    }
+
+    /// The moment as it is seen: by everybody at this machine in a split screen, but not from a camera a tool put up.
+    fn seen(&mut self) -> RenderFrame {
+        let mut frame = self.sim.frame();
+        if self.free_camera.is_some() || self.preset {
+            frame.beside.clear();
+        }
+        frame
+    }
+
+    /// What is to be seen: the player's picture, and in a split screen those of the others beside it.
+    fn scenes(&mut self, width: u32, height: u32) -> Result<(RenderFrame, Vec<(Scene, Part)>)> {
+        let frame = self.seen();
+        self.camera.snap(frame.focus);
         let view = self.view_for();
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
+        self.beside.follow(&camera, &frame, &frame, 1.0, None);
         let events = self.take_events();
-        let gpu = self.gpu()?;
+        self.gpu()?;
+        let (gpu, beside) = (self.gpu.as_mut().unwrap(), &self.beside);
         gpu.prepare_frame(&frame);
         if !frame.studio_active() {
             gpu.builder.add_events(&events);
         }
-        let scene = gpu.builder.build(&frame, &frame, 1.0, &camera, width as f32 / height as f32, &view, focus);
-        pav_render::capture::render_to_rgba(&mut gpu.renderer, &scene, width, height)
+        let first = pav_view::split::of(&frame, (width, height))[0];
+        let aspect = first[2] as f32 / first[3] as f32;
+        let scene = gpu.builder.build(&frame, &frame, 1.0, &camera, aspect, &view, frame.focus);
+        let mut all = vec![(scene, first)];
+        all.extend(beside.build(&mut gpu.builder, &frame, &frame, 1.0, (width, height), &view));
+        Ok((frame, all))
     }
 
     /// Renders like `render` with the game UI over it (when a game runs: Shardfall, or a
@@ -417,34 +440,28 @@ impl Session {
         height: u32,
         input: pav_ui::headless::Input,
     ) -> Result<(Vec<u8>, Option<pav_ui::headless::Drawn>)> {
-        let frame = self.sim.frame();
-        let focus = frame.focus;
-        self.camera.snap(focus);
-        let view = self.view_for();
-        self.camera.max_reach = view.camera_reach();
-        let camera = self.camera.clone();
-        let events = self.take_events();
-        let gpu = self.gpu()?;
-        gpu.prepare_frame(&frame);
-        if !frame.studio_active() {
-            gpu.builder.add_events(&events);
-        }
-        let scene = gpu.builder.build(&frame, &frame, 1.0, &camera, width as f32 / height as f32, &view, focus);
-        let vp = scene.camera.proj * scene.camera.view;
-        let drawn = has_ui(&frame).then(|| self.ui.frame(frame.game.as_deref(), &frame.hud, vp, width, height, input));
+        let (frame, scenes) = self.scenes(width, height)?;
+        let looks = |s: &Scene| s.camera.proj * s.camera.view;
+        let beside: Vec<_> = (frame.beside.iter().zip(&scenes[1..]))
+            .map(|((_, f), (scene, part))| pav_ui::screen::Beside { hud: &f.hud, vp: looks(scene), part: *part })
+            .collect();
+        let vp = looks(&scenes[0].0);
+        let drawn = has_ui(&frame).then(|| self.ui.frame(frame.game.as_deref(), &frame.hud, vp, &beside, width, height, input));
         let gpu = self.gpu.as_mut().unwrap();
-        let Some(paint) = drawn.as_ref().map(|d| &d.paint) else {
-            return Ok((pav_render::capture::render_to_rgba(&mut gpu.renderer, &scene, width, height)?, None));
-        };
         let device = gpu.renderer.device().clone();
         let overlay =
             gpu.overlay.get_or_insert_with(|| pav_ui::headless::Overlay::new(&device, pav_render::capture::CAPTURE_FORMAT));
-        let rgba = pav_render::capture::render_to_rgba_with(
+        let paint = drawn.as_ref().map(|d| &d.paint);
+        let rgba = pav_render::capture::render_parts_to_rgba(
             &mut gpu.renderer,
-            &scene,
+            &scenes,
             width,
             height,
-            |device, queue, encoder, target| overlay.paint(device, queue, encoder, target, (width, height), paint),
+            |device, queue, encoder, target| {
+                if let Some(paint) = paint {
+                    overlay.paint(device, queue, encoder, target, (width, height), paint);
+                }
+            },
         )?;
         Ok((rgba, drawn))
     }
@@ -503,14 +520,21 @@ impl Session {
     /// The game UI's reading without rendering (no GPU): what is on screen at `width` x
     /// `height` from the session's camera. `None` without a game.
     pub fn read_ui(&mut self, width: u32, height: u32, input: pav_ui::headless::Input) -> Option<pav_ui::headless::Drawn> {
-        let frame = self.sim.frame();
+        let frame = self.seen();
         if !has_ui(&frame) {
             return None;
         }
         self.camera.snap(frame.focus);
         self.camera.max_reach = self.view_for().camera_reach();
-        let vp = self.camera.view_proj(width as f32 / height.max(1) as f32);
-        Some(self.ui.frame(frame.game.as_deref(), &frame.hud, vp, width, height, input))
+        let (camera, size) = (self.camera.clone(), (width, height));
+        self.beside.follow(&camera, &frame, &frame, 1.0, None);
+        let views = self.beside.views(&frame, size);
+        let beside: Vec<_> = (frame.beside.iter().zip(views))
+            .map(|((_, f), (vp, part))| pav_ui::screen::Beside { hud: &f.hud, vp, part })
+            .collect();
+        let first = pav_view::split::of(&frame, size)[0];
+        let vp = self.camera.view_proj(first[2] as f32 / first[3].max(1) as f32);
+        Some(self.ui.frame(frame.game.as_deref(), &frame.hud, vp, &beside, width, height, input))
     }
 
     /// Renders `frame`, a stage the simulation does not hold (a material swatch), from the
@@ -527,21 +551,10 @@ impl Session {
 
     /// Renders like `render` and also returns the camera's view-projection (to place marks).
     pub fn render_with_camera(&mut self, width: u32, height: u32) -> Result<(Vec<u8>, glam::Mat4)> {
-        let frame = self.sim.frame();
-        let focus = frame.focus;
-        self.camera.snap(focus);
-        let view = self.view_for();
-        self.camera.max_reach = view.camera_reach();
-        let camera = self.camera.clone();
-        let events = self.take_events();
-        let gpu = self.gpu()?;
-        gpu.prepare_frame(&frame);
-        if !frame.studio_active() {
-            gpu.builder.add_events(&events);
-        }
-        let scene = gpu.builder.build(&frame, &frame, 1.0, &camera, width as f32 / height as f32, &view, focus);
-        let vp = scene.camera.proj * scene.camera.view;
-        Ok((pav_render::capture::render_to_rgba(&mut gpu.renderer, &scene, width, height)?, vp))
+        let (_, scenes) = self.scenes(width, height)?;
+        let vp = scenes[0].0.camera.proj * scenes[0].0.camera.view;
+        let renderer = &mut self.gpu()?.renderer;
+        Ok((pav_render::capture::render_parts_to_rgba(renderer, &scenes, width, height, |_, _, _, _| {})?, vp))
     }
 
     pub fn camera_eye(&self) -> Vec3 {

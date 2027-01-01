@@ -570,10 +570,10 @@ pub fn rare_name(rng: &mut Rng) -> String {
 
 /// A grown boss's name ("Gorefang, Ember Ghoul"): a rare name's first part and what it is. It
 /// draws from `rng` as `rare_name` does.
-pub fn generated_boss_name(rng: &mut Rng, kind: &str) -> String {
+pub fn generated_boss_name(rng: &mut Rng, kind: &str) -> (String, String) {
     let given = rare_given_name(rng);
     rng.below(RARE_EPITHET.len() as u32);
-    super::lines::piece("boss.name.generated", &[("name", given.into()), ("kind", kind.into())])
+    (super::lines::piece("boss.name.generated", &[("name", given.clone().into()), ("kind", kind.into())]), given)
 }
 
 /// The first part of a rare monster's name ("Gorefang"), in the language in use.

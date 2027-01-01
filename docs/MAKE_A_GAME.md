@@ -198,7 +198,9 @@ s.camera = Some(Camera { fov: 70.0, ..Camera::new(eye, looked_at) }); // instead
 `const SEATS: u32 = 4`, and your rules go over `sim.players()` (each one's `seat`, character `id` and
 `input` this tick) instead of `sim.state.player`. `screen`, `score` and `bot` are about
 `sim.me()`, the player whose screen it is. Friends on 52in1 then play in one world over any network,
-each one's own character answering at once, and more controllers join on one screen.
+each one's own character answering at once, and more controllers join on one screen: one picture with
+everybody in it, or with `s.split = true` in `screen` one each, with the camera and HUD you say for them (two side
+by side, four in quarters; the starter: `split = true` in its level).
 `join` and `leave` have defaults; `games::players::seat_color(seat)` colours your HUD;
 `sim.state.players.versus`: they play against each other (`score` ranks them).
 `play players=3 bot=true seeds=10` plays it headless. The starter seats four.
@@ -245,7 +247,7 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 - **On 52in1:** copy `crates/pav_core/src/games/starter.hub.json`, change every line, and add `--hub FILE --model
   "THE MODEL THAT WROTE IT" --effort LEVEL`. With a `score()` your game plays rounds side by side
   (`parallel`) and, where somebody walks, against the others' ghosts (`ghost`) with nothing else to write, and with `SEATS`
-  in one world (`shared-world co-op 2-4`, `versus`, `same-screen co-op 2-4`);
+  in one world (`shared-world co-op 2-4`, `versus`, `same-screen co-op 2-4`, with `s.split` `split-screen`);
   `scripts/hub-check.sh out/mygame.html` plays them in the hub's own harness. Covers:
   `page.py out/mygame.html --size 640x480 wait=2 shot=title.jpg`, then two of play. Putting it there is your
   person's to say: they do it at https://52in1.com/upload, or you with a key of theirs

@@ -335,6 +335,7 @@ impl PreviewState {
             prop_preview: None,
             creature_preview: None,
             creature: None,
+            beside: Vec::new(),
         }
     }
 }

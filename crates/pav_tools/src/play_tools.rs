@@ -313,12 +313,14 @@ impl Log {
         let restless: Vec<&str> = times.iter().filter(|(whose, n)| restless(whose, **n)).map(|t| *t.0).collect();
         let rows: Vec<_> = self.rows.iter().filter(|r| !restless.contains(&&r.1[..])).collect();
         let within = |span: f64| {
-            let mut told: Vec<(u64, Vec<(&str, &str, String, usize)>)> = Vec::new();
+            // (From when to when, and what.)
+            let mut told: Vec<([u64; 2], Vec<(&str, &str, String, usize)>)> = Vec::new();
             for (t, whose, [from, to]) in rows.iter().copied() {
-                if told.last().is_none_or(|l| (*t - l.0) as f64 / hz >= span) {
-                    told.push((*t, Vec::new()));
+                if told.last().is_none_or(|l| *t > l.0[1] && (*t - l.0[0]) as f64 / hz >= span) {
+                    told.push(([*t; 2], Vec::new()));
                 }
-                let row = &mut told.last_mut().unwrap().1;
+                let (when, row) = told.last_mut().unwrap();
+                when[1] = *t;
                 match row.iter_mut().find(|r| r.0 == whose && (!whose.is_empty() || r.1 == from)) {
                     Some(r) => (r.2, r.3) = (to.clone(), r.3 + 1),
                     None => row.push((whose, from, to.clone(), 1)),
@@ -326,18 +328,24 @@ impl Log {
             }
             told
         };
-        let spans = [0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 120.0];
+        // (Every tick by itself, where there is room for that.)
+        let spans = [0.0, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 120.0];
         let told = spans.iter().map(|s| within(*s)).find(|t| t.len() <= Self::ROWS).unwrap_or_else(|| within(600.0));
         let lines: Vec<String> = told
             .into_iter()
-            .map(|(t, row)| {
+            .map(|([t, last], row)| {
+                let when = if last > t {
+                    format!("{:.2}-{:.2}", t as f64 / hz, last as f64 / hz)
+                } else {
+                    format!("{:.2}", t as f64 / hz)
+                };
                 let words = row.into_iter().filter(|(whose, from, to, _)| whose.is_empty() || from != to);
                 let words = words.map(|(whose, from, to, n)| match (whose.is_empty(), n) {
                     (true, 1) => from.to_owned(),
                     (true, n) => format!("{from} x{n}"),
                     (false, _) => format!("{whose} {from} -> {to}"),
                 });
-                format!("{:.1} {}", t as f64 / hz, words.collect::<Vec<_>>().join(", "))
+                format!("{when} {}", words.collect::<Vec<_>>().join(", "))
             })
             .collect();
         let mut out = json!({ "seconds what": lines });

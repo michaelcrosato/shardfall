@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::combat::Rarity;
 use super::powers::Power;
 use super::stats::{Mods, Stat, describe};
+use super::worth::Worth;
 use crate::puppet::{OffhandKind, WeaponKind};
 use crate::rng::Rng;
 
@@ -494,17 +495,6 @@ impl Item {
         t
     }
 
-    /// A rough worth for comparing items in the same slot (bots and the "upgrade" frame):
-    /// weapon damage counts most, then stats, armour and powers.
-    pub fn score(&self, d: &super::data::Data) -> f32 {
-        let s = self.stats(d);
-        let dps = (s.phys[0] + s.phys[1]) * 0.5 * s.aps;
-        s.mods.0.iter().map(|(k, v)| if *k == Stat::Armor { 0.0 } else { *v }).sum::<f32>() * 0.4
-            + dps * 2.0
-            + s.armor * 0.5
-            + if s.power.is_some() { 50.0 } else { 0.0 }
-    }
-
     /// Gold value (what vendors pay; they charge more).
     pub fn value(&self) -> u64 {
         let r = [1.0, 2.5, 6.0, 18.0][self.rarity as usize];
@@ -512,20 +502,20 @@ impl Item {
     }
 }
 
-/// Where `it` would be worn, and how much more it is worth there (`Item::score`) than what comes
-/// off for it: a ring takes the place of the weaker one, a two-hander costs the off hand and an
-/// off-hand a two-hander. None when that is no better, or too little so to stop for.
-pub fn upgrade(worn: &[Option<Item>], it: &Item, d: &super::data::Data) -> Option<(EquipSlot, f32)> {
-    let score = |e: EquipSlot| worn.get(e.index()).and_then(|w| w.as_ref()).map_or(0.0, |w| w.score(d));
-    let to = super::hero::slot_among(worn, d, it);
-    let off = score(to) + super::hero::also_off(worn, d, it, to).map_or(0.0, score);
-    let gain = it.score(d) - off;
-    (gain > off * 0.08).then_some((to, gain))
+/// Where `it` would be worn, and how much stronger its hero is for it there, with what comes off for it taken into account
+/// (`Worth`): a ring takes the place of the lesser one, a two-hander costs the off hand and an off-hand a two-hander.
+/// None when that is no better, or too little so to stop for.
+pub fn upgrade(worn: &[Option<Item>], it: &Item, d: &super::data::Data, worth: &Worth) -> Option<(EquipSlot, f32)> {
+    let of = |e: EquipSlot| worn.get(e.index()).and_then(|w| w.as_ref()).map_or(0.0, |w| worth.of(w, d));
+    let to = super::hero::slot_among(worn, d, it, worth);
+    let gain = worth.of(it, d) - of(to) - super::hero::also_off(worn, d, it, to).map_or(0.0, of);
+    (gain > super::worth::WORTHWHILE).then_some((to, gain))
 }
 
 /// The items of `bag` worth wearing and where (their number and place), the best first.
-pub fn upgrades(worn: &[Option<Item>], bag: &[Item], d: &super::data::Data) -> Vec<(u32, EquipSlot)> {
-    let mut better: Vec<_> = bag.iter().filter_map(|it| upgrade(worn, it, d).map(|(to, gain)| (gain, it.id, to))).collect();
+pub fn upgrades(worn: &[Option<Item>], bag: &[Item], d: &super::data::Data, worth: &Worth) -> Vec<(u32, EquipSlot)> {
+    let mut better: Vec<_> =
+        bag.iter().filter_map(|it| upgrade(worn, it, d, worth).map(|(to, gain)| (gain, it.id, to))).collect();
     better.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     better.into_iter().map(|(_, id, to)| (id, to)).collect()
 }

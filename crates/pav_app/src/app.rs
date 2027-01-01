@@ -1436,7 +1436,10 @@ impl App {
             }
         }
         // Game input -> the simulation thread.
-        let (w, h) = self.gfx.as_ref().unwrap().size();
+        // (This player's picture: in a split screen a part of the window, at its top left.)
+        let window = self.gfx.as_ref().unwrap().size();
+        let part = pav_view::split::of(&curr, window)[0];
+        let (w, h) = (part[2], part[3]);
         let size = Vec2::new(w as f32, h as f32);
         let over_ui = self.egui_ctx.egui_wants_pointer_input();
         let left_tap = self.input.take_mouse_tap(MouseButton::Left) && !over_ui;
@@ -1714,8 +1717,8 @@ impl App {
             false => focus,
         };
         self.rig.update(focus, dt);
-        let own = |f: &pav_core::RenderFrame| f.hud.screen.as_ref().and_then(|s| s.camera);
-        self.rig.own = own(&curr).filter(|_| !studio_active).map(|c| own(&prev).map_or(c, |p| p.toward(&c, alpha)));
+        self.rig.own = pav_view::split::own_camera(&prev, &curr, alpha).filter(|_| !studio_active);
+        self.couch.beside.follow(&self.rig, &prev, &curr, alpha, Some(dt));
         self.builder.now = self.started.elapsed().as_secs_f64();
         let events: Vec<_> = std::mem::take(&mut *host.shared.events.lock().unwrap());
         // (What happens while a check has the bot run on is no one's to see or hear.)
@@ -1790,7 +1793,6 @@ impl App {
         let software = self.round.is_some()
             && self.gfx.as_ref().is_some_and(|g| g.adapter.get_info().device_type == pav_render::wgpu::DeviceType::Cpu);
         let quality = if software { crate::quality::Quality::Low } else { self.prefs.quality };
-        let window = self.gfx.as_ref().unwrap().size();
         let plan = self.scaler.update(quality, self.touch_screen, wall * 1000.0, window);
         plan.effects.trim(&mut view);
         // A low camera zoomed far out comes in to stay inside the fog (and the loaded world).
@@ -1864,6 +1866,8 @@ impl App {
                 });
             }
         }
+        let mut scenes = vec![(scene, part)];
+        scenes.extend(self.couch.beside.build(&mut self.builder, &prev, &curr, alpha, window, &view));
 
         // UI.
         let stats = *host.shared.stats.lock().unwrap();
@@ -1913,7 +1917,7 @@ impl App {
         pav_ui::controls::set_current(device, self.prefs.pad_style);
         // Ten feet from a TV: the UI grows with the screen (the studios keep a desk's size).
         let studio_open = studio_active || self.animation_ui.open || self.asset_ui.open || self.creature_ui.open;
-        let points = [w, h].map(|v| v as f32 / gfx.window.scale_factor() as f32);
+        let points = [window.0, window.1].map(|v| v as f32 / gfx.window.scale_factor() as f32);
         let zoom = if studio_open { 1.0 } else { pav_ui::ten_foot_zoom(points, self.prefs.ui_size, touch_ui) };
         if (zoom - self.ui_zoom).abs() > 0.005 {
             self.ui_zoom = zoom;
@@ -1961,6 +1965,10 @@ impl App {
         let app_before = self.app_settings.clone();
         let panel = &mut self.panel;
         let view_proj = self.rig.view_proj(w as f32 / h.max(1) as f32);
+        let views = self.couch.beside.views(&curr, window);
+        let beside: Vec<_> = (curr.beside.iter().zip(views))
+            .map(|((_, f), (vp, part))| pav_ui::screen::Beside { hud: &f.hud, vp, part })
+            .collect();
         let mut root = Root {
             sim: &mut self.sim_config,
             camera: &mut self.rig.params,
@@ -2109,12 +2117,14 @@ impl App {
             }
             crate::hud::course_hud(&ctx, &hud_ctx);
             pav_ui::game_lines(&ctx, hud_ctx.hud);
+            let own = pav_ui::screen::Part::first(&ctx, &beside);
+            pav_ui::screen::prompts(&ctx, &own, &hud_ctx.hud.prompts);
             if let Some(s) = hud_ctx.hud.screen.as_ref().filter(|_| !menu_open) {
                 let ppp = ctx.pixels_per_point();
                 let mouse = (device == crate::input::Device::KeyboardMouse).then(|| egui::pos2(cursor.x, cursor.y) / ppp);
-                let proj = pav_ui::arpg_ui::Projector { vp: view_proj, size: egui::vec2(w as f32, h as f32) / ppp };
-                let menu = s.menu.as_ref().filter(|_| round.is_none());
-                game_choice = pav_ui::screen::draw(&ctx, s, menu, &proj, pointing, mouse).or(game_choice);
+                let (proj, menu) = (own.projector(view_proj), s.menu.as_ref().filter(|_| round.is_none()));
+                game_choice = pav_ui::screen::draw(&ctx, &own, s, menu, &proj, pointing, mouse).or(game_choice);
+                pav_ui::screen::draw_beside(&ctx, &beside);
             }
             if let Some(d) = hud_ctx.hud.drive.as_ref().filter(|_| !menu_open) {
                 pav_ui::drive::gear(&ctx, d, touch_ui);
@@ -2340,7 +2350,7 @@ impl App {
                 "shardfall-{}.png",
                 web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
             ));
-            let r = pav_render::capture::render_to_rgba(&mut gfx.renderer, &scene, w, h)
+            let r = pav_render::capture::render_parts_to_rgba(&mut gfx.renderer, &scenes, w, h, |_, _, _, _| {})
                 .and_then(|px| pav_render::capture::save_png(&path, w, h, &px));
             self.toast = Some((
                 match r {
@@ -2355,7 +2365,7 @@ impl App {
             && boot::diag().stages.lock().map(|s| !s.iter().any(|s| s.name == "first frame")).unwrap_or(false);
         let submitted = if first {
             let submitted = stage("first frame", || {
-                let submitted = gfx.draw(&scene, Some((&prims, &mut textures, ppp)));
+                let submitted = gfx.draw(&scenes, Some((&prims, &mut textures, ppp)));
                 Ok((submitted, format!("{} meshes, {} sdf", gfx.renderer.stats.mesh_instances, gfx.renderer.stats.sdf_instances)))
             });
             self.boot_done_at = Some(Instant::now());
@@ -2363,7 +2373,7 @@ impl App {
             log::info!("boot complete in {:.0} ms", boot::diag().start.elapsed().as_secs_f64() * 1000.0);
             submitted.unwrap_or(false)
         } else {
-            gfx.draw(&scene, Some((&prims, &mut textures, ppp)))
+            gfx.draw(&scenes, Some((&prims, &mut textures, ppp)))
         };
         #[cfg(not(target_arch = "wasm32"))]
         if submitted {
@@ -2395,7 +2405,7 @@ impl App {
         if save_room {
             if let (Some(host), Some(id)) = (&self.host, room_id) {
                 let msg = match crate::edit::save_room(host, id) {
-                    Ok(p) => format!("saved {}", p.display()),
+                    Ok(p) => format!("saved {p}"),
                     Err(e) => format!("save failed: {e:#}"),
                 };
                 self.editor.status = msg.clone();

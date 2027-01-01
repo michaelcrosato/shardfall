@@ -198,6 +198,9 @@ pub struct LevelState {
     pub time: f32,
     /// When a room was last found.
     pub seen_at: f32,
+    /// When the first blow fell.
+    #[serde(default)]
+    pub fought_at: Option<f32>,
     pub pulse: f32,
     /// Where one can walk (built on first use from the level's blocks), and the way to the
     /// hero from everywhere near them (rebuilt when the hero moves to another cell).
@@ -252,6 +255,7 @@ impl LevelState {
             folded: BTreeMap::new(),
             time: 0.0,
             seen_at: 0.0,
+            fought_at: None,
             pulse: 0.0,
             nav: None,
             flow: None,
@@ -1076,6 +1080,8 @@ pub struct LevelView {
     pub exit_open: bool,
     pub boss_name: String,
     pub time: f32,
+    /// When the first blow fell: what is written over the middle makes way then.
+    pub fought_at: Option<f32>,
     /// Where to go on, for a player who seems not to know.
     pub way: Option<Vec3>,
 }
@@ -1155,6 +1161,7 @@ impl LevelState {
             marks,
             exit_open: self.exit_open,
             boss_name: self.boss_name.clone(),
+            fought_at: self.fought_at,
             time: self.time,
             way,
         }

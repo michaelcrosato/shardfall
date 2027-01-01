@@ -69,6 +69,9 @@ small generators, and every system has an agent tool to build and inspect it.
   `armor`), tiers `[ilvl, min, max]`; past the last tier values grow by `grow` per level
   (percent stats cap with `grow = 0`). `local` affixes change the item itself (weapon damage,
   attack speed, crit; armour). Magic: 1-2 affixes, rare: 3-6 (max 3 per side).
+- **What is better** (`arpg/worth.rs`): a stat is worth what a little more of it adds to this hero's strength, by their own
+  skills, passives and gear. The green frame, the find on offer, where a ring goes, a friend's gear and passives on the same
+  screen, and the bot go by it.
 - **Uniques** (`game/uniques.toml`, 19): fixed stats scaled to the drop level and a **power**.
   Powers (`arpg/powers.rs`, 16 kinds: corpse burst, frost crits, blood magic, execute, fire
   trail, orbiting blades, echo strike, dodge reset, storm call, block nova, ignite aura, stand
@@ -159,8 +162,8 @@ the track in, a boss brings its own, the town, the plaza and the trials have the
   harder blows, every foe burning, dark halls) and what it pays (finds, rarer ones, gold, experience).
   Its price and prize stand under its name; the hero walks into the one they want. Ten of them, two
   drawn by the level's seed. Rounds and trials have the plain way only. `go place=level depth=7
-  omen=iron` tries one, `campaign omens=true` has the bot take them (2.5 times the falls of the plain way,
-  more gold, a level or two more).
+  omen=iron` tries one, `campaign omens=true` has the bot take them (three falls in twelve levels where the
+  plain way costs it two, more gold, a level or two more).
 - **Dressing**: each room gets 3-6 library props (embedded `LIB/core` assets, in the theme's
   `$wall`, `$pillar`, `$accent` and `$light` colours) from the sets its theme names in `props`.
   The sets are `game/props.toml`. Dressing runs last, from its own random stream, so editing it
@@ -190,8 +193,9 @@ the track in, a boss brings its own, the town, the plaza and the trials have the
 
 - **The Depths** (13 onward, forever): a theme turned around the colour wheel and lit by
   another, two to four mechanics at once, monsters grown with the depth's favoured
-  archetypes, a boss every third depth. "The Howling Molten Caverns" is always Depth N; its
-  rooms are new every visit.
+  archetypes, a boss every third depth, grown from a seed, whose fight goes in one of five ways (`boss::generated`: with
+  its brood, as a hunter, as a storm, behind ward totems to be broken, with two champions). "The Howling Molten
+  Caverns" is always Depth N; its rooms are new every visit.
 - **Mechanics are optional**: every level can be cleared by fighting. Exploits: chain kegs
   through packs, ride the wind, kite monsters into lava or over spikes, freeze them on ice and
   shatter them, let them fall through the floor you broke, light wells mid-fight, fight inside

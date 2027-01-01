@@ -350,6 +350,11 @@ pub struct PadState {
     pub r2: f32,
 }
 
+/// How far a right stick turns a view in `dt` seconds (radians): slowly near its middle.
+pub fn turned(right: Vec2, dt: f32) -> Vec2 {
+    right * right.length() * 3.2 * dt
+}
+
 /// Another controller than the player's own: a local player's in same-screen co-op
 /// (`crate::couch`), or one waiting to join. Sticks with their dead zones.
 #[derive(Clone, Debug, Default)]
@@ -634,8 +639,7 @@ impl Input {
     /// stick, and by the mouse while it is held for that.
     pub fn look(&mut self, mouse: bool, dt: f32) -> Vec2 {
         let moved = std::mem::take(&mut self.motion);
-        let r = self.pad.right;
-        let stick = r * r.length() * 3.2 * dt;
+        let stick = turned(self.pad.right, dt);
         if mouse { stick + Vec2::new(moved.x, -moved.y) * 0.0022 } else { stick }
     }
 

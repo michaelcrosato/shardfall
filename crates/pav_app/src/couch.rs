@@ -11,8 +11,8 @@
 //! the hero's (`Game::look_after`). Online rounds (52in1 sessions) have the hub's modes instead.
 //!
 //! A game of the hook with seats for several (`Game::SEATS`) has it with nothing to write: a
-//! controller joins the next seat and plays as the first does (the camera frames everyone,
-//! unless the game has its own).
+//! controller joins the next seat and plays as the first does. The camera frames everyone, unless the
+//! game has its own; or each has a picture of their own (`Screen::split`, `pav_view::split`).
 
 use glam::{Vec2, Vec3};
 use pav_core::InputFrame;
@@ -54,6 +54,8 @@ pub struct Couch {
     pub waiting: Vec<usize>,
     /// The camera's distance before the party spread it.
     base_distance: Option<f32>,
+    /// Their own cameras, in a split screen.
+    pub beside: pav_view::split::Beside,
 }
 
 impl Couch {
@@ -112,7 +114,7 @@ impl Couch {
         let standing = Self::standing(now);
         let feet: Vec<Vec3> = standing.iter().map(|s| s.1).collect();
         let most = self.base_distance.unwrap_or(rig.params.distance) * BACK;
-        let wide = self.picture(&feet, rig.target.y, rig, aspect).1 > most;
+        let wide = now.beside.is_empty() && self.picture(&feet, rig.target.y, rig, aspect).1 > most;
         let far = |f: Vec3| hero.map_or(0.0, |h| (f - h).length());
         let farthest = standing.iter().filter(|_| wide).max_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|s| s.0);
         let mut leaving = Vec::new();
@@ -127,8 +129,13 @@ impl Couch {
             }
             let feet = place(now, p.seat);
             let seat = p.seat;
+            let rig = self.beside.rig(seat).unwrap_or(rig);
             match allowed {
-                true => host.shared.steer(seat, local_input(st, &pad.taps, rig, feet, &mut p.aim, game.is_some())),
+                true => {
+                    let mut input = local_input(st, &pad.taps, rig, feet, &mut p.aim, game.is_some());
+                    input.raw.look = if game.is_some() { Vec2::ZERO } else { crate::input::turned(st.right, dt) };
+                    host.shared.steer(seat, input);
+                }
                 false => host.shared.rest(seat),
             }
             // A straggler (or one left behind by the hero's travel) comes back beside the hero.
@@ -170,18 +177,20 @@ impl Couch {
 
     /// The camera: on the party's middle, and back and aside as it takes to have everyone in the picture.
     pub fn camera(&mut self, now: &RenderFrame, focus: Vec3, rig: &mut CameraRig, aspect: f32, dt: f32) -> Vec3 {
-        if !self.active() {
+        if !self.active() || !now.beside.is_empty() {
             if let Some(d) = self.base_distance.take() {
                 rig.params.distance = d;
             }
             return focus;
         }
-        self.base_distance.get_or_insert(rig.params.distance);
+        let base = *self.base_distance.get_or_insert(rig.params.distance);
         let feet: Vec<Vec3> = Self::standing(now).into_iter().map(|s| s.1).collect();
         if feet.is_empty() {
             return focus;
         }
         let (at, far) = self.picture(&feet, focus.y, rig, aspect);
+        // (A game that lets them go anywhere gets no map of it.)
+        let far = far.min(base * BACK * 2.0);
         rig.params.distance += (far - rig.params.distance) * (1.0 - (-dt / DRAW).exp());
         at
     }
@@ -191,7 +200,8 @@ impl Couch {
     pub fn hud(&self, ctx: &egui::Context, now: &RenderFrame, proj: &pav_ui::arpg_ui::Projector, style: PadStyle, allowed: bool) {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("couch")));
         let screen = ctx.content_rect();
-        for (k, pl) in self.players.iter().enumerate() {
+        // (In a split screen each has a picture of their own, and no name over themselves.)
+        for (k, pl) in self.players.iter().enumerate().filter(|_| now.beside.is_empty()) {
             let color = crate::round::seat_color(pl.seat);
             let name = pav_core::t!("couch.player", player = pl.seat as i64 + 1);
             let actor = now.game.as_ref().and_then(|g| hero_id(g, pl.seat).and_then(|id| g.actors.iter().find(|a| a.id == id)));

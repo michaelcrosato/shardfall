@@ -302,6 +302,7 @@ impl PropPreviewState {
             prop_preview: Some(info),
             creature_preview: None,
             creature: None,
+            beside: Vec::new(),
         }
     }
 }

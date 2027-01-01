@@ -1,7 +1,8 @@
 //! The camera rig: every parameter is live. "2D top-down" is just tilt 90 + orthographic.
 
 use glam::{Mat4, Vec2, Vec3};
-use pav_core::params::{ParamVisitor, Tunable};
+use pav_core::params::{self, ParamValue, ParamVisitor, Tunable};
+use pav_core::zones::CameraCue;
 use pav_render::CameraData;
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +71,35 @@ impl CameraParams {
             follow_lag: l(self.follow_lag, o.follow_lag),
             height_offset: l(self.height_offset, o.height_offset),
         }
+    }
+}
+
+impl CameraParams {
+    /// What a level's camera cue (a pad, a zone) sets, in a place that stands turned by so many `quarters`: its yaw goes by that.
+    pub fn cue_sets(&mut self, cue: &CameraCue, quarters: u8) {
+        for (k, v) in &cue.set {
+            match v.as_f64() {
+                Some(f) if k != "ortho" => self.cued(k, f as f32, quarters),
+                _ => drop(params::set(self, k, v.clone())),
+            }
+        }
+    }
+
+    /// What a cue has going to and fro, `t` seconds after it came.
+    pub fn cue_moves(&mut self, cue: &CameraCue, t: f32, quarters: u8) {
+        for s in &cue.sweep {
+            let u = (t / s.period.max(0.1) + s.phase) * std::f32::consts::TAU;
+            self.cued(&s.param, s.from + (s.to - s.from) * (0.5 - 0.5 * u.cos()), quarters);
+        }
+        if cue.flip_ortho > 0.0 {
+            let at_first = cue.set.get("ortho").and_then(|v| v.as_bool()).unwrap_or(false);
+            self.ortho = at_first ^ (((t / cue.flip_ortho) as i64) % 2 == 1);
+        }
+    }
+
+    fn cued(&mut self, key: &str, v: f32, quarters: u8) {
+        let v = if key == "yaw" { ((v + quarters as f32 * 90.0 + 540.0).rem_euclid(360.0)) - 180.0 } else { v };
+        let _ = params::set(self, key, ParamValue::Float(v as f64));
     }
 }
 

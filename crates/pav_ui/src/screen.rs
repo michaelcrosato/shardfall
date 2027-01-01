@@ -6,20 +6,117 @@ use pav_core::games::screen::{Anchor, Draw, Menu, Place, Screen};
 use crate::arpg_ui::{Projector, text};
 use crate::pointing::Pointing;
 
-/// Draws it, with `of` for its menu (`Screen::menu`, or none where the game has no say in what
+const WHOLE: &str = "game_screen";
+
+/// The part of the window a player's picture has: all of it, or beside others' (split screen).
+pub struct Part {
+    /// As they see it: its corner is at zero.
+    rect: Rect,
+    layer: egui::LayerId,
+}
+
+impl Part {
+    pub fn whole(ctx: &egui::Context) -> Self {
+        Self { rect: ctx.content_rect(), layer: layer(WHOLE) }
+    }
+
+    /// The `k`th player's, from 0, in pixels (`pav_render::renderer::parts`).
+    pub fn of(ctx: &egui::Context, k: usize, pixels: [u32; 4]) -> Self {
+        let [x, y, w, h] = pixels.map(|v| v as f32 / ctx.pixels_per_point());
+        let layer = layer(&format!("game_screen_{k}"));
+        ctx.set_transform_layer(layer, egui::emath::TSTransform::from_translation(EVec2::new(x, y)));
+        Self { rect: Rect::from_min_size(egui::Pos2::ZERO, EVec2::new(w, h)), layer }
+    }
+
+    fn painter(&self, ctx: &egui::Context) -> egui::Painter {
+        ctx.layer_painter(self.layer).with_clip_rect(self.rect)
+    }
+
+    /// The first player's: all of the window, or in a split screen the part that is theirs.
+    pub fn first(ctx: &egui::Context, beside: &[Beside]) -> Self {
+        beside.first().map_or_else(|| Self::whole(ctx), |o| Self::of(ctx, 0, [0, 0, o.part[2], o.part[3]]))
+    }
+
+    /// The size of a point of a game's screen here: as 720 of them fill it from top to bottom, and 480 from side to side;
+    /// in a quarter of a window a little larger, to be read.
+    fn scale(&self) -> f32 {
+        let k = (self.rect.height() / 720.0).min(self.rect.width() / 480.0);
+        if self.layer == layer(WHOLE) { k } else { k.max(0.7) }
+    }
+
+    /// How points of the world get into it.
+    pub fn projector(&self, vp: glam::Mat4) -> Projector {
+        Projector { vp, size: self.rect.size() }
+    }
+}
+
+fn layer(name: &str) -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Background, egui::Id::new(name))
+}
+
+/// A game's prompts (`Game::prompts`), in the device's own glyphs along the bottom of the first player's picture.
+pub fn prompts(ctx: &egui::Context, part: &Part, prompts: &[(String, String)]) {
+    let (device, style) = crate::controls::current();
+    let all: Vec<crate::glyph::Prompt> = prompts
+        .iter()
+        .map(|(action, what)| crate::glyph::Prompt { glyphs: crate::controls::glyphs(action, device), label: what.clone() })
+        .filter(|p| !p.glyphs.is_empty())
+        .collect();
+    if !all.is_empty() {
+        let at = part.rect.center_bottom() - EVec2::new(0.0, 44.0);
+        // (A line too long for the picture is made to fit it.)
+        let size = 24.0 * (part.rect.width() / 560.0).min(1.0);
+        crate::glyph::row(&part.painter(ctx), at, Align2::CENTER_BOTTOM, &all, size, style, Color32::WHITE);
+    }
+}
+
+/// Another player's picture in a split screen: what is on it, through which camera, and where it is (pixels).
+pub struct Beside<'a> {
+    pub hud: &'a pav_core::frame::HudFrame,
+    pub vp: glam::Mat4,
+    pub part: [u32; 4],
+}
+
+/// The others' screens in a split screen, and the seams between all of them. (Their menus and buttons are the first
+/// player's to use, and only there.)
+pub fn draw_beside(ctx: &egui::Context, others: &[Beside]) {
+    for (k, o) in others.iter().enumerate() {
+        let part = Part::of(ctx, k + 1, o.part);
+        let (p, proj) = (part.painter(ctx), part.projector(o.vp));
+        for (i, line) in o.hud.lines.iter().enumerate() {
+            let at = egui::pos2(16.0, 14.0 + i as f32 * 24.0);
+            text(&p, at, Align2::LEFT_TOP, line, FontId::monospace(18.0), Color32::WHITE);
+        }
+        if let Some(s) = &o.hud.screen {
+            draw(ctx, &part, s, None, &proj, &mut Pointing::default(), None);
+        }
+    }
+    let seams = ctx.layer_painter(layer("game_screen_seams"));
+    for o in others {
+        let [x, y, w, h] = o.part.map(|v| v as f32 / ctx.pixels_per_point());
+        let r = Rect::from_min_size(egui::pos2(x, y), EVec2::new(w, h));
+        for (a, b, there) in [(r.left_top(), r.left_bottom(), x > 0.0), (r.left_top(), r.right_top(), y > 0.0)] {
+            if there {
+                seams.line_segment([a, b], Stroke::new(4.0, Color32::BLACK));
+            }
+        }
+    }
+}
+
+/// Draws it into `part`, with `of` for its menu (`Screen::menu`, or none where the game has no say in what
 /// comes next: a round on 52in1); returns the row the player took (from 1) and which way they
 /// turned it. Its buttons are `pointing`'s, `mouse` where that points.
 pub fn draw(
     ctx: &egui::Context,
+    part: &Part,
     s: &Screen,
     of: Option<&Menu>,
     proj: &Projector,
     pointing: &mut Pointing,
     mouse: Option<egui::Pos2>,
 ) -> Option<(u8, i8)> {
-    let screen = ctx.content_rect();
-    let k = (screen.height() / 720.0).min(screen.width() / 480.0);
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("game_screen")));
+    let (screen, k) = (part.rect, part.scale());
+    let p = part.painter(ctx);
     let (device, style) = crate::controls::current();
     // (A touch screen's pause button has the top right corner.)
     let pause = if device == crate::Device::Touch { 60.0 * crate::arpg_ui::touch_scale(screen).0 } else { 0.0 };
@@ -115,7 +212,7 @@ pub fn draw(
     // (Under a menu nothing else can be taken.)
     let mouse = mouse.filter(|_| of.is_none());
     pointing.draw(&p, s, proj, k, mouse, pause);
-    of.and_then(|m| menu(ctx, m, screen))
+    of.and_then(|m| menu(ctx, m, ctx.content_rect()))
 }
 
 /// How far down the top centre is taken by a game's own words and bars (points): a message goes under them.
@@ -148,11 +245,7 @@ fn align(a: Anchor) -> Align2 {
 }
 
 fn menu(ctx: &egui::Context, m: &Menu, screen: Rect) -> Option<(u8, i8)> {
-    ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("game_screen"))).rect_filled(
-        screen,
-        0.0,
-        Color32::from_black_alpha(120),
-    );
+    ctx.layer_painter(layer("game_screen_dark")).rect_filled(screen, 0.0, Color32::from_black_alpha(120));
     let w = (screen.width() - 32.0).min(440.0);
     let mut taken = None;
     egui::Window::new("game_menu")

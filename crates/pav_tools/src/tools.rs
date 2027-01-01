@@ -970,6 +970,7 @@ pub static TOOLS: &[Tool] = &[
             arg("hero_level", "integer", "set the hero's level first"),
             arg("wall", "number", "stop after this many real seconds and report (default 300)"),
             arg("omens", "boolean", "the bot takes an outer way down wherever there is one"),
+            arg("town", "boolean", "false: it never goes to town to sell, buy, brew"),
         ],
         run: crate::agent_tools::t_campaign,
     },

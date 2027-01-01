@@ -185,6 +185,23 @@ pub struct RenderStats {
     pub shadow_passes: usize,
 }
 
+/// A part of a target: x, y, width and height in pixels.
+pub type Part = [u32; 4];
+
+/// Where the pictures of so many players go in one of `size`, the first at the top left: two side by side (one over the
+/// other where that is taller than wide), three and four in quarters.
+pub fn parts(players: usize, size: (u32, u32)) -> Vec<Part> {
+    let (w, h) = size;
+    let (columns, rows) = match players {
+        0 | 1 => (1, 1),
+        2 if w >= h => (2, 1),
+        2 => (1, 2),
+        _ => (2, 2),
+    };
+    let (pw, ph) = ((w / columns).max(1), (h / rows).max(1));
+    (0..players.clamp(1, 4) as u32).map(|i| [i % columns * pw, i / columns * ph, pw, ph]).collect()
+}
+
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -1132,6 +1149,29 @@ impl Renderer {
         target_format: wgpu::TextureFormat,
         size: (u32, u32),
     ) {
+        self.render_in(encoder, scene, target, target_format, size, None);
+    }
+
+    /// Several pictures beside each other in one target (split screen; one fills it), each given to the GPU by itself:
+    /// they share the renderer's buffers.
+    pub fn render_parts(&mut self, parts: &[(Scene, Part)], target: &wgpu::TextureView, target_format: wgpu::TextureFormat) {
+        for (i, (scene, part)) in parts.iter().enumerate() {
+            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("part") });
+            let beside = (parts.len() > 1).then_some((*part, i == 0));
+            self.render_in(&mut encoder, scene, target, target_format, (part[2], part[3]), beside);
+            self.queue.submit([encoder.finish()]);
+        }
+    }
+
+    fn render_in(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &Scene,
+        target: &wgpu::TextureView,
+        target_format: wgpu::TextureFormat,
+        size: (u32, u32),
+        part: Option<(Part, bool)>,
+    ) {
         let full = size;
         let size = self.internal_size(full);
         self.ensure_targets(size);
@@ -1730,8 +1770,8 @@ impl Renderer {
         };
         self.queue.write_buffer(&self.post_buf, 0, bytemuck::bytes_of(&post));
         self.post_pipeline(target_format);
-        // Below full resolution the composite writes a smaller image, stretched over the target.
-        let small = (size != full).then(|| self.upscale.target(&self.device, target_format, size));
+        // Below full resolution the composite writes a smaller image, stretched over the target (or its part of it).
+        let small = (size != full || part.is_some()).then(|| self.upscale.target(&self.device, target_format, size));
         let t = self.targets.as_ref().expect("targets");
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1753,7 +1793,7 @@ impl Renderer {
             draw_calls += 1;
         }
         if small.is_some() {
-            self.upscale.draw(&self.device, encoder, target);
+            self.upscale.draw(&self.device, encoder, target, part);
             draw_calls += 1;
         }
 

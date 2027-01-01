@@ -22,6 +22,29 @@ pub fn render_to_rgba_with(
     height: u32,
     overlay: impl FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView),
 ) -> Result<Vec<u8>> {
+    let (device, queue, texture, view) = capture_target(renderer, width, height);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("capture") });
+    renderer.render(&mut encoder, scene, &view, CAPTURE_FORMAT, (width, height));
+    overlay(&device, &queue, &mut encoder, &view);
+    read_texture(&device, &queue, encoder, &texture, width, height)
+}
+
+/// Like `render_to_rgba_with`, of several pictures beside each other (`Renderer::render_parts`).
+pub fn render_parts_to_rgba(
+    renderer: &mut Renderer,
+    parts: &[(Scene, crate::renderer::Part)],
+    width: u32,
+    height: u32,
+    overlay: impl FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView),
+) -> Result<Vec<u8>> {
+    let (device, queue, texture, view) = capture_target(renderer, width, height);
+    renderer.render_parts(parts, &view, CAPTURE_FORMAT);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("capture") });
+    overlay(&device, &queue, &mut encoder, &view);
+    read_texture(&device, &queue, encoder, &texture, width, height)
+}
+
+fn capture_target(renderer: &Renderer, width: u32, height: u32) -> (wgpu::Device, wgpu::Queue, wgpu::Texture, wgpu::TextureView) {
     let device = renderer.device().clone();
     let queue = renderer.queue().clone();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -35,10 +58,7 @@ pub fn render_to_rgba_with(
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("capture") });
-    renderer.render(&mut encoder, scene, &view, CAPTURE_FORMAT, (width, height));
-    overlay(&device, &queue, &mut encoder, &view);
-    read_texture(&device, &queue, encoder, &texture, width, height)
+    (device, queue, texture, view)
 }
 
 /// Copies an RGBA8 texture back to the CPU (submits `encoder` first).

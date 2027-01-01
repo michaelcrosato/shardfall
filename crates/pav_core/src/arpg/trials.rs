@@ -394,6 +394,8 @@ fn set_up(sim: &mut Sim, t: &TrialDef, seed: u64, run: Option<TrialRun>) {
         // sword one starts with.)
         hero.gear_up(&d);
     }
+    // (Their passives are taken: nobody has time for that here.)
+    hero.grow(&d);
     hero.potions = hero.potion_max;
     let mut g = Game::new(hero);
     g.round_seed = Some(seed);

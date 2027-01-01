@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::combat::Team;
 use super::data::{Behavior, data};
+use super::worth::Worth;
 use super::{TeleShape, feet_of, flat};
 use crate::input::{InputFrame, buttons};
 use crate::nav::NavGrid;
@@ -37,6 +38,13 @@ pub struct Bot {
     pub goal: Option<Vec3>,
     /// Levels: it takes an outer way down, with its omen, where there is one.
     pub dares: bool,
+    /// It goes to town as it comes to a level with something to do there, as a player would: to sell what it won't wear,
+    /// to buy what is better, to have more and stronger potions.
+    pub shops: bool,
+    /// What it is about there: the level it goes back to, since when, and the town's walkable grid.
+    errand: Option<(u32, u64, Arc<NavGrid>)>,
+    /// The last level it went from.
+    went: u32,
     /// Levels: the way to the exit room (waypoints), when it was planned, and where the hero
     /// was a moment ago (to notice being stuck).
     route: Vec<Vec3>,
@@ -93,7 +101,7 @@ impl Bot {
         }
         // Wear upgrades now and then.
         if f.cmd.is_none() && self.stats.ticks % 90 == 45 {
-            let finds = super::items::upgrades(&g.hero.equipment, &g.hero.inventory, &d);
+            let finds = super::items::upgrades(&g.hero.equipment, &g.hero.inventory, &d, &Worth::to(&g.hero, &d));
             f.cmd = finds.first().map(|(id, to)| super::GameCmd::EquipTo(*id, to.index() as u8));
         }
         // Low life: drink.
@@ -128,6 +136,9 @@ impl Bot {
             }
         }
         if let Some(f) = self.play_trial(sim, g, me, f) {
+            return f;
+        }
+        if let Some(f) = self.errands(sim, g, me) {
             return f;
         }
         // Target: the nearest living monster (in levels: one close by, or one already fighting).
@@ -218,7 +229,7 @@ impl Bot {
             if s.behavior == Behavior::Blink && dist < 7.0 {
                 continue;
             }
-            let reach = super::skills::reach(&s) + r;
+            let reach = super::skills::reach(&super::skills::sized(hero, Some(g.hero.weapon.reach), &s)) + r;
             if dist <= reach && best.is_none_or(|b| s.cooldown + s.cost * 0.01 > b.1) {
                 best = Some((slot, s.cooldown + s.cost * 0.01));
             }
@@ -238,6 +249,62 @@ impl Bot {
             }
         }
         f
+    }
+
+    /// To town and about it, when there is something to do there.
+    fn errands(&mut self, sim: &Sim, g: &super::Game, me: Vec3) -> Option<InputFrame> {
+        use super::{GameCmd, Place, SpotKind};
+        let does = |cmd| Some(InputFrame { cmd: Some(cmd), ..Default::default() });
+        let (h, d) = (&g.hero, data());
+        let brew = [0, 1].into_iter().find(|k| super::scene::brew_price(h, *k).is_some_and(|p| h.gold >= p));
+        if let Place::Level(depth) = g.place {
+            self.errand = None;
+            let early = g.level.as_ref().is_some_and(|l| l.time < 2.0) && g.travel.is_none();
+            let wants = h.inventory.len() * 2 >= super::hero::INVENTORY_SIZE || brew.is_some();
+            if !(self.shops && early && wants && self.went != depth && g.keeps_hero()) {
+                return None;
+            }
+            self.went = depth;
+            return does(GameCmd::Travel(Place::Town.code()));
+        }
+        if !self.shops || g.place != Place::Town || self.went == 0 || g.travel.is_some() {
+            return None;
+        }
+        if self.errand.is_none() {
+            let (lo, hi) = (Vec2::splat(-24.0), Vec2::splat(24.0));
+            let grid = NavGrid::build(sim, lo, hi, 0.5, 0.4, &|_| false);
+            self.errand = Some((self.went, self.stats.ticks, Arc::new(grid)));
+        }
+        let (depth, since, grid) = self.errand.clone()?;
+        let back = GameCmd::Travel(Place::Level(depth).code());
+        // (Not for ever: somebody may stand in the way.)
+        if self.stats.ticks > since + 60 * 90 {
+            return does(back);
+        }
+        let worth = Worth::to(h, &d);
+        // What is better goes on, with room in the bag for what comes off; the rest is sold.
+        let wear = super::items::upgrades(&h.equipment, &h.inventory, &d, &worth).first().copied();
+        if let Some((id, to)) = wear.filter(|_| h.inventory.len() < super::hero::INVENTORY_SIZE) {
+            return does(GameCmd::EquipTo(id, to.index() as u8));
+        }
+        let sell = h.inventory.iter().find(|it| wear.is_none_or(|w| w.0 != it.id));
+        let better = |it: &&super::items::Item| {
+            super::cmd::buy_price(it) <= h.gold && super::items::upgrade(&h.equipment, it, &d, &worth).is_some_and(|u| u.1 > 0.05)
+        };
+        let (kind, cmd) = match (sell, g.vendor.iter().find(better), brew) {
+            (Some(it), ..) => (SpotKind::Vendor, GameCmd::Sell(it.id)),
+            (_, Some(it), _) => (SpotKind::Vendor, GameCmd::Buy(it.id)),
+            (.., Some(kind)) => (SpotKind::Alchemist, GameCmd::Brew(kind)),
+            _ => return does(back),
+        };
+        let Some(at) = g.spots.iter().position(|s| s.kind == kind) else { return does(back) };
+        if g.near_spot(sim) == Some(at) {
+            return does(cmd);
+        }
+        let (way, _) = grid.path_near(me, g.spots[at].pos);
+        let next = way.into_iter().find(|p| flat(*p - me).length() > 0.7).unwrap_or(g.spots[at].pos);
+        let to = steer(sim, me, flat(next - me).normalize_or_zero(), flat(next - me).length().min(1.2));
+        Some(InputFrame { move_dir: Vec2::new(to.x, to.z), ..Default::default() })
     }
 
     /// A trial whose goal is not a fight: along the way to the mark (waiting for spikes to

@@ -44,9 +44,9 @@ The current state, kept to one page because every session reads it (Claude Code 
   benchmark agent, and the triggers listed there, each with a small plan when it fires.
 
 ## Open issues
-- Balance: the `campaign` bot is through levels 1-12 in 27-49 game minutes on nine seeds (2027-01-01), falling
-  7 to 28 times (12 on average), mostly on levels 7 and 10-12; by the outer ways down, with their omens, it
-  takes 37-52 and falls 11 to 36 times.
+- Balance: the `campaign` bot, which shops and picks what suits its hero (`arpg/worth.rs`), is through levels 1-12 in
+  19-32 game minutes and falls 0 to 5 times (1.8 on average: three heroes, three seeds, 2027-01-01), by the outer ways 3.0
+  times; to depth 30 in 50-110 minutes with 7 to 22 falls. A hero nobody looks after falls a dozen times by level 12.
 - Older known issues and limits: "Known issues and limits" in `docs/HISTORY.md`.
 
 ## Keeping this page current

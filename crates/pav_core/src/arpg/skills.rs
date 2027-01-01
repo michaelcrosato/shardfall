@@ -171,7 +171,24 @@ pub fn skill_of(a: &Actor, id: u16) -> SkillDef {
     tuned(d.skill(id), &a.tweaks)
 }
 
-/// How far from its user a skill hits (add the target's radius): bots and auto-targeting use
+/// A skill with the size it has for who uses it: a blow reaches as far as a hero's `weapon` lets it, or a monster's own
+/// size, and what covers ground grows with their area of effect. What is hit, what is warned of and how far it is
+/// said to reach all go by this.
+pub fn sized(a: &Actor, weapon: Option<f32>, def: &SkillDef) -> SkillDef {
+    let grows = a.sheet.area.max(0.1).sqrt();
+    let mut s = def.clone();
+    match s.behavior {
+        Behavior::Melee => s.range *= grows * weapon.unwrap_or(a.radius / 0.42 * 0.5 + 0.5),
+        // (A missile is as large for everybody, its burst isn't.)
+        Behavior::Projectile => s.explode *= grows,
+        Behavior::Dash | Behavior::Charge | Behavior::Blink | Behavior::Call => {}
+        Behavior::Rain => (s.radius, s.scatter) = (s.radius * grows, s.scatter.max(0.5) * grows),
+        _ => s.radius *= grows,
+    }
+    s
+}
+
+/// How far from its user a skill hits (add the target's radius), of one that is `sized`: bots and auto-targeting use
 /// it to tell whether a foe is in range.
 pub fn reach(s: &SkillDef) -> f32 {
     match s.behavior {
@@ -558,8 +575,9 @@ pub(crate) fn fire_cast(
     let Some(a) = g.actors.get(&id) else { return };
     let team = a.team;
     let sheet = a.sheet.clone();
-    let is_hero = g.profile(id).is_some();
-    let reach = g.profile(id).map_or(1.0, |h| h.weapon.reach);
+    let weapon = g.profile(id).map(|h| h.weapon.reach);
+    let is_hero = weapon.is_some();
+    let size = sized(a, weapon, def);
     let area = sheet.area.max(0.1);
     let color = def.rgb();
     let el_color = def.element.color();
@@ -568,11 +586,7 @@ pub(crate) fn fire_cast(
     let mut center = feet;
     match def.behavior {
         Behavior::Melee => {
-            let range = def.range
-                * reach
-                * area.sqrt()
-                * if last { 1.25 } else { 1.0 }
-                * if is_hero { 1.0 } else { a.radius / 0.42 * 0.5 + 0.5 };
+            let range = size.range * if last { 1.25 } else { 1.0 };
             let half = (def.angle * if last { 1.2 } else { 1.0 }).to_radians() * 0.5;
             let dir = c.dir;
             center = feet + dir * range * 0.6;
@@ -606,7 +620,7 @@ pub(crate) fn fire_cast(
         }
         Behavior::Slam | Behavior::Leap => {
             center = if def.behavior == Behavior::Slam { feet + c.dir * def.range * 0.8 } else { feet };
-            let r = def.radius * area.sqrt();
+            let r = size.radius;
             circle_hit(g, sim, id, def, center, r, mult, events);
             g.effects.push(Effect {
                 kind: EffectKind::Ring,
@@ -636,7 +650,7 @@ pub(crate) fn fire_cast(
             events.push(SimEvent::Slam { pos: center, radius: r });
         }
         Behavior::Nova => {
-            let r = def.radius * area.sqrt();
+            let r = size.radius;
             circle_hit(g, sim, id, def, feet, r, mult, events);
             g.effects.push(Effect {
                 kind: EffectKind::Ring,
@@ -674,7 +688,7 @@ pub(crate) fn fire_cast(
                     dmg,
                     pierce: def.pierce + if is_hero { sheet.pierce } else { 0 },
                     chain: def.chain + if is_hero { sheet.chain } else { 0 },
-                    explode: def.explode * area.sqrt(),
+                    explode: size.explode,
                     hit: Vec::new(),
                     color: if def.color == "#ffffff" { el_color } else { color },
                     orbit: None,
@@ -689,7 +703,7 @@ pub(crate) fn fire_cast(
         // Channels pulse in `channel`.
         Behavior::Channel => {}
         Behavior::Wave => {
-            let r = def.radius * area.sqrt();
+            let r = size.radius;
             let n = def.count.max(1);
             for i in 0..n {
                 let at = feet + c.dir * (1.2 + i as f32 * r * 1.45);
@@ -712,7 +726,7 @@ pub(crate) fn fire_cast(
             events.push(SimEvent::Slam { pos: feet + c.dir * 1.2, radius: r });
         }
         Behavior::Buff => {
-            let r = def.radius * area.sqrt();
+            let r = size.radius;
             let time = def.duration * sheet.duration;
             // The user and its allies near it. (Players against each other have none.)
             let alone = team == Team::Hero && sim.state.players.versus;
@@ -758,7 +772,7 @@ pub(crate) fn fire_cast(
             events.push(SimEvent::Spell { pos: feet, element: 0 });
         }
         Behavior::Meteor => {
-            let r = def.radius * area.sqrt();
+            let r = size.radius;
             let dmg = roll_damage(g, sim, id, def, mult);
             g.effects.push(Effect {
                 kind: EffectKind::Meteor,
@@ -776,7 +790,7 @@ pub(crate) fn fire_cast(
             events.push(SimEvent::Spell { pos: feet, element: def.element as u8 });
         }
         Behavior::Field => {
-            let r = def.radius * area.sqrt();
+            let r = size.radius;
             // Damage per pulse (four pulses a second).
             let dmg = roll_damage(g, sim, id, def, mult * 0.25);
             g.effects.push(Effect {
@@ -795,8 +809,8 @@ pub(crate) fn fire_cast(
             events.push(SimEvent::Spell { pos: c.target, element: def.element as u8 });
         }
         Behavior::Rain => {
-            let r = def.radius * area.sqrt();
-            let spread = def.scatter.max(0.5) * area.sqrt();
+            let r = size.radius;
+            let spread = size.scatter;
             for i in 0..def.count.max(1) {
                 let rng = &mut sim.state.rng;
                 let a = rng.range(0.0, std::f32::consts::TAU);
@@ -896,8 +910,7 @@ fn channel(g: &mut Game, sim: &mut Sim, id: EntityId, def: &SkillDef, events: &m
     let Some(a) = g.actors.get(&id) else { return };
     let Some(c) = a.cast.clone() else { return };
     let team = a.team;
-    let area = a.sheet.area.max(0.1).sqrt();
-    let r = def.radius * area;
+    let r = sized(a, None, def).radius;
     circle_hit(g, sim, id, def, feet, r, 1.0, events);
     g.effects.push(Effect {
         kind: EffectKind::Ring,
@@ -1132,10 +1145,10 @@ pub fn update_effects(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<Sim
 
 /// Where a monster's wind-up will land.
 pub fn telegraph(a: &Actor, c: &Cast, feet: Vec3) -> Option<Telegraph> {
-    let def = skill_of(a, c.skill);
     if c.fired || a.team != Team::Monster {
         return None;
     }
+    let def = sized(a, None, &skill_of(a, c.skill));
     // Monsters casting the big skills always warn (hero skills have no `telegraph` flag).
     let big = matches!(
         def.behavior,
@@ -1146,9 +1159,7 @@ pub fn telegraph(a: &Actor, c: &Cast, feet: Vec3) -> Option<Telegraph> {
     }
     let progress = (c.t / c.hit_at.max(1e-3)).clamp(0.0, 1.0);
     let shape = match def.behavior {
-        Behavior::Melee => {
-            TeleShape::Arc { center: feet, dir: c.dir, range: def.range * (a.radius / 0.42 * 0.5 + 0.5) + 0.3, angle: def.angle }
-        }
+        Behavior::Melee => TeleShape::Arc { center: feet, dir: c.dir, range: def.range + 0.3, angle: def.angle },
         Behavior::Slam => TeleShape::Circle { center: feet + c.dir * def.range * 0.8, radius: def.radius },
         Behavior::Nova => TeleShape::Circle { center: feet, radius: def.radius },
         Behavior::Charge | Behavior::Dash => {
@@ -1157,7 +1168,7 @@ pub fn telegraph(a: &Actor, c: &Cast, feet: Vec3) -> Option<Telegraph> {
         Behavior::Projectile => TeleShape::Line { from: feet, dir: c.dir, length: def.range.min(8.0), width: 0.35 },
         Behavior::Leap => TeleShape::Circle { center: c.target, radius: def.radius },
         Behavior::Meteor | Behavior::Field => TeleShape::Circle { center: c.target, radius: def.radius },
-        Behavior::Rain => TeleShape::Circle { center: c.target, radius: def.scatter.max(def.radius) },
+        Behavior::Rain => TeleShape::Circle { center: c.target, radius: def.scatter + def.radius },
         Behavior::Channel | Behavior::Buff => TeleShape::Circle { center: feet, radius: def.radius },
         Behavior::Wave => TeleShape::Line {
             from: feet,

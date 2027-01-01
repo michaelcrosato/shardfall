@@ -104,29 +104,8 @@ pub fn game_style(ctx: &egui::Context, touch: bool, studio: bool) {
     });
 }
 
-/// A `pav_core::games` game's HUD lines (`Game::hud`), top left, and its prompts
-/// (`Game::prompts`) along the bottom in the device's own glyphs.
+/// A `pav_core::games` game's HUD lines (`Game::hud`), top left.
 pub fn game_lines(ctx: &egui::Context, h: &pav_core::frame::HudFrame) {
-    let (device, style) = controls::current();
-    let prompts: Vec<glyph::Prompt> = h
-        .prompts
-        .iter()
-        .map(|(action, what)| glyph::Prompt { glyphs: controls::glyphs(action, device), label: what.clone() })
-        .filter(|p| !p.glyphs.is_empty())
-        .collect();
-    if !prompts.is_empty() {
-        let screen = ctx.content_rect();
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("game_prompts")));
-        glyph::row(
-            &p,
-            screen.center_bottom() - egui::vec2(0.0, 44.0),
-            egui::Align2::CENTER_BOTTOM,
-            &prompts,
-            24.0,
-            style,
-            egui::Color32::WHITE,
-        );
-    }
     if h.lines.is_empty() {
         return;
     }

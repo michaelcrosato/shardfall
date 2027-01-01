@@ -222,7 +222,7 @@ foes = [
 id = "wards"
 kind = "moment"
 verb = "destroy"
-seconds = 14
+seconds = 15
 goal = "break"
 level = 14
 text = "Smash the two ward totems"
@@ -230,7 +230,7 @@ theme = "overgrown_ruins"
 rooms = [[-12, -10, 12, 10]]
 hero = [0, 7]
 totems = [[-8, -5], [8, -5]]
-foes = [{ family = ["ghoul"], at = [0, -4], n = 5, level = 8, awake = true }]
+foes = [{ family = ["ghoul"], at = [0, -4], n = 4, level = 8, awake = true }]
 
 [[trial]]
 id = "rift-pick"

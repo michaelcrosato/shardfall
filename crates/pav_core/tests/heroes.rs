@@ -260,3 +260,23 @@ fn who_starts_anew_leaves_the_others_alone() {
     assert_eq!(ids.iter().collect::<std::collections::BTreeSet<_>>().len(), ids.len(), "each has its number");
     assert!(g.roster.contains_key("wanderer"));
 }
+
+/// Another hero comes as they are: nothing the last one cast is still cooling down for them, and the way down that one
+/// chose isn't theirs.
+#[test]
+fn another_hero_starts_afresh() {
+    use pav_core::input::buttons;
+    let mut sim = Sim::new("town", 2).unwrap();
+    let d = data();
+    let nova = d.skill_id("frost_nova").unwrap();
+    sim.state.game.as_mut().unwrap().hero.level = 5;
+    sim.run(2, &InputFrame::default());
+    sim.step(&InputFrame { pressed: buttons::SKILL5, held: buttons::SKILL5, ..Default::default() });
+    sim.run(35, &InputFrame::default());
+    assert!(game(&sim).hero_actor().unwrap().cooldown(nova) > 1.0, "the Wanderer's is under way");
+    sim.state.game.as_mut().unwrap().omen = Some((3, "crowded".into()));
+    cmd(&mut sim, GameCmd::Character(index("ysolde")));
+    let g = game(&sim);
+    assert_eq!((g.hero_actor().unwrap().cooldown(nova), &g.omen), (0.0, &None));
+    assert!(g.hero_actor().unwrap().radius > 0.3 && g.hero_actor().unwrap().life > 50.0);
+}
