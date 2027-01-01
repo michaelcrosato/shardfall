@@ -131,3 +131,23 @@ fn rounds_and_trials_have_the_plain_way() {
         assert!(outer(&sim).is_empty(), "{}", t.id);
     }
 }
+
+/// What a bounty for going down pays lies where one arrives: paid at the way down, it would stay on the level one
+/// has left.
+#[test]
+fn bounties_for_going_down_are_paid_where_one_arrives() {
+    use pav_core::arpg::bounty::Bounty;
+    for deed in ["way", "level"] {
+        let mut sim = level(4, 5);
+        sim.step(&InputFrame::default());
+        let (spot, ..) = outer(&sim)[0].clone();
+        let owed = serde_json::json!({ "deed": deed, "need": 1, "done": 0, "gold": 9.0, "find": "rare" });
+        let g = sim.state.game.as_mut().unwrap();
+        (g.hero.bounty, g.hero.gold) = (Some(serde_json::from_value::<Bounty>(owed).unwrap()), 0);
+        let done = g.hero.bounties;
+        take(&mut sim, spot);
+        let g = sim.state.game.as_ref().unwrap();
+        assert_eq!((g.place, g.hero.bounties), (Place::Level(5), done + 1), "{deed}");
+        assert!(!g.gold.is_empty() && !g.loot.is_empty(), "{deed}: gold and a find at the hero's feet");
+    }
+}

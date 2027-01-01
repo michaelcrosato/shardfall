@@ -395,10 +395,7 @@ impl Game {
                 }
                 match s.kind {
                     SpotKind::Exit => super::mechanics::use_exit(self, None)?,
-                    SpotKind::Omen => {
-                        super::mechanics::use_exit(self, s.info.first().cloned())?;
-                        self.did(sim, super::bounty::Deed::Way, feet, events);
-                    }
+                    SpotKind::Omen => super::mechanics::use_exit(self, s.info.first().cloned())?,
                     SpotKind::Chest => super::mechanics::open_chest(self, i as usize)?,
                     _ => return Err("nothing to do there".into()),
                 }

@@ -1004,6 +1004,7 @@ pub(crate) fn use_exit(g: &mut Game, omen: Option<String>) -> Result<(), String>
     g.hero.max_depth = g.hero.max_depth.max(next);
     g.inv_changed();
     g.travel = Some(Place::Level(next).code());
+    g.by_omen = omen.is_some();
     g.omen = omen.map(|key| (next, key));
     Ok(())
 }
