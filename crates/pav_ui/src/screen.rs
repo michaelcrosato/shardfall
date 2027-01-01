@@ -5,8 +5,10 @@ use pav_core::games::screen::{Anchor, Draw, Menu, Place, Screen};
 
 use crate::arpg_ui::{Projector, text};
 
-/// Draws it; returns the menu's row the player took (from 1) and which way they turned it.
-pub fn draw(ctx: &egui::Context, s: &Screen, proj: &Projector) -> Option<(u8, i8)> {
+/// Draws it, with `of` for its menu (`Screen::menu`, or none where the game has no say in what
+/// comes next: a round on 52in1); returns the row the player took (from 1) and which way they
+/// turned it.
+pub fn draw(ctx: &egui::Context, s: &Screen, of: Option<&Menu>, proj: &Projector) -> Option<(u8, i8)> {
     let screen = ctx.content_rect();
     let k = (screen.height() / 720.0).min(screen.width() / 480.0);
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("game_screen")));
@@ -95,7 +97,7 @@ pub fn draw(ctx: &egui::Context, s: &Screen, proj: &Projector) -> Option<(u8, i8
             },
         }
     }
-    s.menu.as_ref().and_then(|m| menu(ctx, m, screen))
+    of.and_then(|m| menu(ctx, m, screen))
 }
 
 fn align(a: Anchor) -> Align2 {

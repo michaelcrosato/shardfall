@@ -231,7 +231,9 @@ fn settings_page(
     choice(ui, w, &t!("menu.show_fps"), show_fps, &on_off());
     ui.horizontal(|ui| {
         let bw = (w - ui.spacing().item_spacing.x) / 2.0;
-        if ui.add_sized([bw, 40.0], egui::Button::new(RichText::new(t!("title.language")).size(18.0))).clicked() {
+        if crate::lang::menu_shown()
+            && ui.add_sized([bw, 40.0], egui::Button::new(RichText::new(t!("title.language")).size(18.0))).clicked()
+        {
             *action = Some(MenuAction::Language);
         }
         if cfg!(target_arch = "wasm32")

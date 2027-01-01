@@ -283,6 +283,21 @@ impl Actor {
         }
     }
 
+    /// Whether it can pay what a skill costs: in mana, or with Blood Magic in life.
+    pub fn can_pay(&self, cost: f32) -> bool {
+        if self.has_power(super::powers::PowerKind::BloodMagic) { self.life - 1.0 >= cost } else { self.mana >= cost }
+    }
+
+    /// Pays it, if it can.
+    pub fn pay(&mut self, cost: f32) -> bool {
+        let can = self.can_pay(cost);
+        if can {
+            let blood = self.has_power(super::powers::PowerKind::BloodMagic);
+            *(if blood { &mut self.life } else { &mut self.mana }) -= cost;
+        }
+        can
+    }
+
     pub fn frozen(&self) -> bool {
         self.ailments.freeze > 0.0
     }

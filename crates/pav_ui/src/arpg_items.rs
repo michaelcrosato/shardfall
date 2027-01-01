@@ -64,7 +64,9 @@ enum Picked {
 fn fit<'a>(w: egui::Window<'a>, ctx: &egui::Context, touch: bool) -> egui::Window<'a> {
     let s = ctx.content_rect();
     if touch {
-        return w.vscroll(true).max_height((s.height() - 66.0).max(120.0)).max_width(s.width() - 16.0);
+        // (As tall as what is in it needs, up to the whole screen: egui's own guess is 400.)
+        let most = (s.height() - 66.0).max(120.0);
+        return w.vscroll(true).default_height(most).max_height(most).max_width(s.width() - 16.0);
     }
     if s.height() > 719.0 {
         return w;
@@ -456,6 +458,15 @@ impl GameUi {
         self.choosing = None;
         self.panel = None;
         self.tree.open = false;
+    }
+
+    /// Where the open panels at the sides are. (On a touch screen they cover the HUD.)
+    pub fn panels(&self, ctx: &egui::Context) -> Vec<Rect> {
+        let traders = [(SpotKind::Vendor, "vendor"), (SpotKind::Stash, "stash"), (SpotKind::Gamble, "gamble")];
+        let open = traders.into_iter().filter(|(k, _)| self.panel == Some(*k)).map(|(_, id)| id);
+        let own = [(self.inventory, "inventory"), (self.character, "character")].into_iter().filter(|w| w.0).map(|(_, id)| id);
+        let rects = open.chain(own).filter_map(|id| ctx.memory(|m| m.area_rect(egui::Id::new(id))));
+        rects.filter(|_| !self.touch).collect()
     }
 
     /// Circle or Esc: back out of what is on top (the skill chooser, a mastery's options), or
@@ -1242,7 +1253,7 @@ fn character_window(ctx: &egui::Context, open: &mut bool, inv: &InvView, g: &Gam
         .open(open)
         .resizable(false)
         .collapsible(false)
-        .anchor(Align2::LEFT_TOP, if touch { EVec2::new(8.0, TOUCH_TOP) } else { EVec2::new(16.0, 60.0) })
+        .anchor(Align2::LEFT_TOP, if touch { EVec2::new(8.0, TOUCH_TOP) } else { EVec2::new(16.0, 74.0) })
         .show(ctx, |ui| {
             panel_tabs(ui, 1, inv.points);
             if let Some(h) = &g.hero {
@@ -1756,6 +1767,8 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
     }
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("spot_labels")));
     let intro = g.level.as_ref().is_some_and(|l| l.time < crate::arpg_ui::intro_time(touch));
+    // (Nor where a touch screen has its bars and its buttons.)
+    let covered = if touch { crate::touch::covers(ctx.content_rect()) } else { Vec::new() };
     for (i, s) in g.spots.iter().enumerate() {
         let Some(at) = proj.to_screen(s.pos + Vec3::Y * 2.5) else { continue };
         let near = g.near == Some(i);
@@ -1763,7 +1776,8 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
         let name = p.layout_no_wrap(spot_name(&s.name), FontId::proportional(15.0), c);
         // (A place farther off is named once the level has been, and where its name fits.)
         let rect = Rect::from_center_size(at, name.size());
-        if !near && (intro || !ctx.content_rect().contains_rect(rect)) {
+        let covered = covered.iter().any(|c| c.intersects(rect));
+        if !near && (intro || covered || !ctx.content_rect().contains_rect(rect)) {
             continue;
         }
         p.galley_with_override_text_color(rect.min + EVec2::splat(1.0), name.clone(), Color32::from_black_alpha(200));

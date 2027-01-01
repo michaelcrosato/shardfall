@@ -1,8 +1,7 @@
 # Make a game on Pavilion
 
-For an agent asked to build a game on this engine. Read this page whole (about 4.5k tokens); it
-is the only one you need to start. Search the others when a step points to them. The engine
-was made for agents: everything runs, renders and checks headless, and every tool is a CLI
+For an agent asked to build a game on this engine. Read this page whole; it is the
+only one you need to start. Everything runs, renders and checks headless, and every tool is a CLI
 command, a REPL line and an MCP tool.
 
 ## What you get
@@ -14,10 +13,10 @@ command, a REPL line and an MCP tool.
   rounds on 52in1 are data your game returns. You never touch the app.
 - **Tools** (`pav`): capture a frame, step time, drive the player, run your bot over many seeds,
   hear a sound as a picture. Images come back as PNGs you can look at.
-- **Three builds** from one source: Linux and Windows windows, and one self-contained HTML file.
+- **Three builds** from one source: Linux, Windows, and one self-contained HTML file.
 
-Shardfall (`crates/pav_core/src/arpg/`) and the pavilion's demo rooms are built on the same engine:
-examples, not starting points. Start from the **starter game**.
+Start from the **starter game**. Shardfall (`arpg/`) and the pavilion's rooms are examples, not
+starting points.
 
 ## Read this, skip that
 - **Use:** this page; `crates/pav_core/src/games/` (the hook and the starter, about 600
@@ -38,11 +37,10 @@ printf 'load scene=starter\ninput move=[1,0] ticks=60\nplay\ncapture out=out/a.p
 cargo test -p pav_core --test games                    # the starter's tests
 cargo run -p pav_app -- --scene starter                # the window (WASD; needs a display)
 ```
-`START_HERE.md` has the Linux packages to install. Look at captures, small ones. With MCP (`.mcp.json`), the same tools are `mcp__shardfall__*`.
+`START_HERE.md` has the Linux packages to install. With MCP (`.mcp.json`), the same tools are `mcp__shardfall__*`.
 
 **The edit loop.** `pav` reads your level file at every `load`, so the map and its `[game]` numbers
-need no rebuild. A change to Rust code rebuilds `pav` (about 2 minutes on 4 cores) and a test binary:
-batch code edits, and put balance numbers in `[game]`.
+need no rebuild. After a change to your rules, `cargo build -p pav_tools --bin pav` takes seconds.
 
 ## Your game in six steps
 1. **Copy the starter.** `crates/pav_core/src/games/starter.rs` and `starter.toml` to
@@ -96,6 +94,7 @@ impl Game for MyGame {
     fn post(&mut self, sim: &mut Sim, dt: f32, events: &mut Vec<SimEvent>); // after physics: rules
     fn screen(&self, sim: &Sim) -> Screen;          // your HUD, menu, camera, mouse look (below)
     const SOUNDS: &'static str = include_str!("mygame.sounds.toml"); // your sounds and music
+    fn ambience(&self, sim: &Sim, level: Ambience) -> Ambience; // the music now: raise `intensity` as it gets tense
     fn keep(&self) -> Option<Value>;                // what the player keeps between visits...
     fn restore(&mut self, kept: &Value);            // ...handed back when the game starts
     fn score(&self, sim: &Sim) -> Option<(f64, String)>; // for rounds on 52in1: higher is better
@@ -159,17 +158,17 @@ each one's own character answering at once, and more controllers join on one scr
 ## Building blocks
 | You need | Use |
 |---|---|
-| The player | `sim.state.player`; it walks by the keys' `InputFrame` (`move_dir`, `buttons::JUMP`, `PRIMARY`...); `sim.feet(id)` is where a character stands (`pos` is its centre) |
+| The player | `sim.state.player`; it walks by the keys' `InputFrame` (`move_dir`; `held` and `pressed` bits: `buttons::JUMP`...); `sim.feet(id)` is where a character stands (`pos` is its centre) |
 | Characters | `[[npc]]` in the level, or `sim.spawn_npc(name, feet, facing, PuppetDef::preset(BodyPlan::Blob), None, None)`; drive them from `pre` |
 | Pickups, hazards, scenery | `sim.spawn(Spawn::new("name", pos).visual(Visual::new(shape, Color::hex("#7fe3ff"))).behavior(Behavior::Spin { speed }))`; `sim.despawn(id)`; `sim.set_position(id, feet)` |
 | Moving platforms, emitters, spinners | `Behavior::Move`, `Rotate`, `Emitter`, `Spawner` (`entity.rs`), or `[[object]]` in the level |
-| Vehicles | `vehicle = { kind = "car" }` (`"boat"`, `"helicopter"`; `seats`, `route`: `rooms/harbour.toml`) on an `[[object]]`, or `sim.spawn_vehicle`; E gets in. `sim.drive(id, Controls { .. })` is your own steering, `sim.drive_to(id, point, pace)` a rival's |
+| Vehicles | `vehicle = { kind = "car" }` (`"boat"`, `"helicopter"`; `seats`, `route`: `rooms/harbour.toml`) on an `[[object]]`, or `sim.spawn_vehicle("boat", VehicleDef::preset(VehicleKind::Boat), feet, rot, None)`. E gets in and out (clear it from the input `pre` returns to keep them in), `sim.enter_vehicle(who, id)` seats them. Your `bot` holds `sim.stick_to(id, point)`; `sim.drive(id, Controls { .. })` is your own steering, `sim.drive_to(id, point, pace)` a rival's |
 | Shots | `sim.state.projectiles.spawn(Projectile { pos, vel, radius, life, color, knockback, gravity, owner, team, damage })`: plain structs, stopped by walls; `Team::Enemy` shots hit characters (a `Hit` event), `Team::Player` shots hit things with `health` |
 | Pathfinding | `nav::NavGrid::for_room(sim)` (the level's walkable grid, up and down steps and ramps too; `build_from` for another storey); `grid.path(from, to)` (None: no way; `path_near` goes as far as one can); `grid.flow(goal, reach)` steers many chasers at once; `grid.walkable(p)` |
 | Messages | `sim.say("text")`: centre top for a few seconds |
 | Effects | push `SimEvent`s from `pre`/`post`: `Coin`, `Pickup`, `Hit`, `Explosion`, `Shot`, `Jump`, `Land`...: they are seen and heard |
 | Sounds | `events.push(SimEvent::sound("name", pos))` plays one of `sound/sounds.toml` or of your `SOUNDS` (`[sound.NAME]`, the same format). `audio_capture sound=NAME picture=out/s.png` shows it |
-| Music | the level's `[sound] music = "depths"` (`sound/music.toml`), or your own `[music.NAME]` in `SOUNDS`: bars of notes, parts that come in by `intensity` |
+| Music | the level's `[sound] music = "depths"` (`sound/music.toml`), or your own `[music.NAME]` in `SOUNDS`: bars of notes, parts that come in by `intensity` (`Game::ambience`) |
 | Tuning | your numbers: the level's `[game]`; the engine's: `pav params`, `pav set path=movement.speed value=4.5` (movement, physics, camera, view), and a level's `[params]` set them while in it |
 | Looks | the level's `[view]`; `pav look` lists looks and filters; `rooms/mix_match.toml` mixes styles per part |
 | Animation | characters animate procedurally; motion clips: `pav assets shelf=clip`, then `clips = ["SET/Clip"]` on an `[[npc]]` |
@@ -200,7 +199,7 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 ## Check your work (no screen needed)
 | Question | Command (`pav <tool>` or a `pav repl` line) |
 |---|---|
-| Can it be won? Lost? | `play bot=true seeds=10` (wins, seconds, the state of every run not won) |
+| Can it be won? Lost? | `play bot=true seeds=10` (wins, seconds, the state of every run not won; each gets 60 s: `ticks=7200` is 120) |
 | What's on screen? | `capture width=640 height=360 out=out/a.png`; `filmstrip` for motion in one image; to watch the bot, repeat `play bot=true ticks=30` and `capture` in a `pav repl` |
 | Does a rule fire? | `input move=[1,0] ticks=30`, then `play` (screen, outcome, `status`) |
 | What does it look like from there? | `camera eye=[0,3,12] at=[0,1,0] fov=70`, then `capture` (`camera preset=default` goes back) |
@@ -216,9 +215,8 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 - **Window:** `cargo run -p pav_app -- --scene <key>` (`xvfb-run -a` without a display); F5 restarts.
 - **Windows `.exe`:** `scripts/build-windows.sh` (after `scripts/setup-linux.sh`).
 - **Browser, one file:** `scripts/build-web.sh --single-file --scene <key> --title "My Game"
-  --out out/mygame.html` (`--quick` while testing): about 14 MB, runs from `file://` in Chrome or
-  Edge (WebGPU).
-- **On 52in1:** copy `games/starter.hub.json`, change every line, and add `--hub FILE --model
+  --out out/mygame.html` (`--quick` while testing): 10 MB, runs from `file://` in Chrome or Edge.
+- **On 52in1:** copy `crates/pav_core/src/games/starter.hub.json`, change every line, and add `--hub FILE --model
   "THE MODEL THAT WROTE IT" --effort LEVEL`. With a `score()` your game plays rounds side by side
   (`parallel`) and against the others' ghosts (`ghost`) with nothing else to write, and with `SEATS`
   in one world (`shared-world co-op 2-4`, `versus`, `same-screen co-op 2-4`);
@@ -226,12 +224,10 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 
 ## Limits today
 - Several players on one screen share its camera (no split screen).
-- Drawing from game state without an entity (`pav_view::assets::emit_asset`) means code outside
-  `pav_core`.
-- Your game compiles into the engine crate (`pav_core/src/games/`), beside Shardfall.
+- Drawing from game state without an entity (`pav_view::assets::emit_asset`) is code outside `pav_core`.
 
 ## Report back
 When you hand the game back, add a short **engine feedback** section for an engine agent who has
 never seen your work: what you used, the engine source you had to read and why, what you wrote that
 the engine should have had (with the file), wrong or missing docs, and the one change that would have
-helped most. What keeps coming back becomes engine work (`docs/FEEDBACK.md`).
+helped most.

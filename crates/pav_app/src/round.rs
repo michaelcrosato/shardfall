@@ -89,6 +89,8 @@ pub struct Round {
     pub finish_due: bool,
     /// The players' names arrived: the app loads the fonts their scripts need.
     pub fonts_due: bool,
+    /// The game has decided its outcome.
+    over: bool,
     /// Moments: the trial as last seen, and whether the hero was down.
     trial: Option<pav_core::arpg::trials::TrialView>,
     hero_down: bool,
@@ -117,6 +119,7 @@ impl Round {
             coop: None,
             finish_due: false,
             fonts_due: false,
+            over: false,
             trial: None,
             hero_down: false,
             standby: String::new(),
@@ -181,12 +184,9 @@ impl Round {
                 self.hero_down = g.hero.as_ref().is_none_or(|h| h.dead);
             }
         }
-        if self.game.is_some() && frame.hud.score.is_some() {
+        if self.game.is_some() {
             self.score.clone_from(&frame.hud.score);
-            // (Its own end, a win or a loss, is the round's result.)
-            if frame.hud.over && self.phase == Phase::Playing {
-                self.report();
-            }
+            self.over = frame.hud.over;
         }
         for e in hub::events() {
             self.event(e);
@@ -196,9 +196,10 @@ impl Round {
             self.phase = Phase::Playing;
         }
         let info = self.info.clone().unwrap_or_default();
-        // Progress from the moment this copy is ready: the hub shows it on the scoreboard.
+        // Progress from the moment this copy is ready: the hub shows it on the scoreboard. (What
+        // the page would report for it goes along, should it be too slow to at the end.)
         let live = matches!(self.phase, Phase::Waiting | Phase::Countdown | Phase::Playing);
-        if live && (info.parallel() || info.ghost()) && self.clock - self.last_progress >= 1.0 {
+        if live && !self.reported && (info.parallel() || info.ghost()) && self.clock - self.last_progress >= 1.0 {
             self.last_progress = self.clock;
             let (depth, kills) = self.standing;
             let label = pav_core::lines::logical("session.progress", &[("depth", depth.into()), ("kills", kills.into())]);
@@ -207,6 +208,7 @@ impl Round {
                 _ => (pav_core::arpg::round::score(depth, kills), label),
             };
             hub::progress(score, &label);
+            self.stand_by();
         }
         if info.ghost() && live {
             self.send_ghost(frame, dt);
@@ -214,19 +216,16 @@ impl Round {
         for g in self.ghosts.values_mut() {
             g.step(self.hub_time, dt as f64);
         }
-        // Moments: the outcome is reported once, when the game decides it; then the world
-        // holds still (no game-over screen, no next moment: the hub deals that).
-        let mut decided = false;
+        // The outcome is reported once, when the game decides it (a moment won or missed, a game's
+        // own win or loss); then the world holds still: no game-over screen, no second try, no next
+        // moment. What comes next is the hub's to deal.
         if info.moments() {
-            let now = self.trial_result().to_string();
-            if now != self.standby {
-                hub::standby(&now);
-                self.standby = now;
-            }
-            decided = self.trial.as_ref().is_some_and(|t| t.over);
-            if decided && self.phase == Phase::Playing {
-                self.report();
-            }
+            self.stand_by();
+            self.over = self.trial.as_ref().is_some_and(|t| t.over);
+        }
+        let decided = self.over && !info.shared();
+        if decided && self.phase == Phase::Playing {
+            self.report();
         }
         // A shared world steps by the host's ticks (`coop`), never by the clock.
         out.hold = !matches!(self.phase, Phase::Playing) || self.coop.is_some() || decided;
@@ -284,30 +283,44 @@ impl Round {
         r
     }
 
-    /// This player's result, once. Parallel and ghost: the depth reached, then kills. Moments:
-    /// the trial's (`trial_result`), and when.
+    /// This player's result as it stands. Parallel and ghost: the depth reached, then kills, or a
+    /// game's own score. Moments: the trial's (`trial_result`).
+    fn result(&self) -> serde_json::Value {
+        if self.info.as_ref().is_some_and(|i| i.moments()) {
+            return self.trial_result();
+        }
+        if self.game.is_some() {
+            return serde_json::json!({ "score": self.score.as_ref().map_or(0.0, |s| s.0) });
+        }
+        let (depth, kills) = self.standing;
+        let depth_label = pav_core::lines::logical("session.stat.depth", &[]);
+        let kills_label = pav_core::lines::logical("session.stat.kills", &[]);
+        serde_json::json!({
+            "score": pav_core::arpg::round::score(depth, kills),
+            "stats": { depth_label: depth, kills_label: kills },
+        })
+    }
+
+    /// Tells the page the result as it stands, when it is another than before.
+    fn stand_by(&mut self) {
+        let now = self.result().to_string();
+        if now != self.standby {
+            hub::standby(&now);
+            self.standby = now;
+        }
+    }
+
+    /// Reports this player's result, once.
     fn report(&mut self) {
         if self.reported || self.info.as_ref().is_none_or(|i| i.shared()) {
             return;
         }
         self.reported = true;
+        let mut r = self.result();
         if self.info.as_ref().is_some_and(|i| i.moments()) {
-            let mut r = self.trial_result();
             r["time"] = hub::time().max(0.0).round().into();
-            hub::result(&r);
-            return;
         }
-        if self.game.is_some() {
-            hub::result(&serde_json::json!({ "score": self.score.as_ref().map_or(0.0, |s| s.0) }));
-            return;
-        }
-        let (depth, kills) = self.standing;
-        let depth_label = pav_core::lines::logical("session.stat.depth", &[]);
-        let kills_label = pav_core::lines::logical("session.stat.kills", &[]);
-        hub::result(&serde_json::json!({
-            "score": pav_core::arpg::round::score(depth, kills),
-            "stats": { depth_label: depth, kills_label: kills },
-        }));
+        hub::result(&r);
     }
 
     fn message(&mut self, data: serde_json::Value, from: u32, sent: f64) {
@@ -332,7 +345,7 @@ impl Round {
             let def = puppet.def.as_deref().cloned().unwrap_or_else(|| frame.puppet_def.clone());
             self.look_sent = hub::send(&serde_json::json!({ "look": def }), None, true);
         }
-        let place = frame.game.as_ref().map(|g| g.place.code()).unwrap_or(0);
+        let place = frame.place;
         for _ in 0..self.pace.due(dt as f64, crate::wire::GHOST) {
             let pose = Pose { pos: me.pos, feet_offset: puppet.feet_offset, state: puppet.state, rig: None, ride: None };
             hub::send(&crate::ghost::report(place, &pose), None, false);
@@ -344,7 +357,7 @@ impl Round {
     pub fn ghost_objects(&self, frame: &RenderFrame) -> Vec<RenderObject> {
         let Some(pid) = frame.player else { return Vec::new() };
         let Some(me) = frame.objects.iter().find(|o| o.id == pid) else { return Vec::new() };
-        let place = frame.game.as_ref().map(|g| g.place.code()).unwrap_or(0);
+        let place = frame.place;
         let mut out = Vec::new();
         for (id, g) in &self.ghosts {
             let Some((_, pose)) = g.shown.as_ref().filter(|s| s.0 == place) else { continue };
@@ -409,7 +422,7 @@ impl Round {
     pub fn overlay(&self, ctx: &egui::Context, frame: &RenderFrame, view_proj: glam::Mat4) {
         let screen = ctx.content_rect();
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("round")));
-        let place = frame.game.as_ref().map(|g| g.place.code()).unwrap_or(0);
+        let place = frame.place;
         for (g, pose) in self.ghosts.values().filter_map(|g| Some((g, g.shown.as_ref().filter(|s| s.0 == place)?))) {
             let head = view_proj.project_point3(pose.1.pos + Vec3::Y * 1.4);
             if head.z < 0.0 || head.z > 1.0 || head.x.abs() > 1.2 || head.y.abs() > 1.2 {

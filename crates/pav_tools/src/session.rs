@@ -54,6 +54,8 @@ pub struct Session {
     pub camera: CameraRig,
     /// Where captures are taken from, when not from the game's camera (`camera eye=`).
     pub free_camera: Option<pav_core::games::screen::Camera>,
+    /// A preset was asked for (`camera preset=`): it also stands in for a game's own camera.
+    pub(crate) preset: bool,
     /// The camera to play with, while the title's view is up (`title`).
     opening: Option<CameraParams>,
     pub view: ViewSettings,
@@ -126,6 +128,7 @@ impl Session {
             sim,
             camera,
             free_camera: None,
+            preset: false,
             opening: None,
             view: ViewSettings::default(),
             input: InputFrame::default(),
@@ -159,6 +162,7 @@ impl Session {
         self.title(false);
         if self.camera.params != self.played {
             next.camera.params = self.camera.params.clone();
+            next.preset = self.preset;
         }
         next.view_set = std::mem::take(&mut self.view_set);
         next.look = std::mem::take(&mut self.look);
@@ -218,6 +222,7 @@ impl Session {
             sim,
             camera,
             free_camera: None,
+            preset: false,
             opening: None,
             view,
             input: InputFrame::default(),
@@ -319,7 +324,8 @@ impl Session {
     /// The camera and the look of where the player is now, and level camera cues, the way the
     /// game puts them on (without blending). Called after every step.
     pub fn sync_camera(&mut self) {
-        self.camera.own = self.free_camera.or_else(|| self.sim.play().and_then(|g| g.screen(&self.sim).camera));
+        let own = self.sim.play().filter(|_| !self.preset).and_then(|g| g.screen(&self.sim).camera);
+        self.camera.own = self.free_camera.or(own);
         use pav_core::params::{ParamValue, apply_map};
         if self.live || self.sim.studio_active() {
             return;
@@ -364,7 +370,7 @@ impl Session {
 
     /// Back to the camera the player has here.
     pub fn play_camera(&mut self) {
-        self.free_camera = None;
+        (self.free_camera, self.preset) = (None, false);
         self.camera.params = self.played.clone();
         self.sync_camera();
     }

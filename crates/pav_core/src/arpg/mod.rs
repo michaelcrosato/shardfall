@@ -136,8 +136,10 @@ pub struct Game {
     /// Hit-stop (seconds of near-frozen time left) and screen shake (decaying strength).
     pub hitstop: f32,
     pub shake: f32,
-    /// Banner message and seconds left.
+    /// Banner message and seconds left: for everybody, and for the hero alone (a level gained).
     pub message: Option<(String, f32)>,
+    #[serde(default)]
+    pub word: Option<(String, f32)>,
     pub arena: Option<ArenaState>,
     /// Hero is down: seconds until respawning at `spawn`.
     pub respawn: f32,
@@ -222,6 +224,7 @@ impl Game {
             hitstop: 0.0,
             shake: 0.0,
             message: None,
+            word: None,
             arena: None,
             respawn: 0.0,
             spawn: Vec3::ZERO,
@@ -314,6 +317,11 @@ impl Game {
         self.message = Some((text.into(), secs));
     }
 
+    /// Says it to the hero alone: in a party it is on their own player's screen.
+    pub fn tell(&mut self, text: impl Into<String>, secs: f32) {
+        self.word = Some((text.into(), secs));
+    }
+
     pub fn float(&mut self, pos: Vec3, value: f32, kind: FloatKind) {
         if self.floaters.len() > 160 {
             self.floaters.remove(0);
@@ -378,7 +386,7 @@ impl Sim {
         g.arena = None;
         g.level = None;
         g.respawn = 0.0;
-        g.message = None;
+        (g.message, g.word) = (None, None);
         g.hitstop = 0.0;
         g.shake = 0.0;
         g.travel = None;
@@ -993,10 +1001,12 @@ impl Game {
             f.pos.y += raw_dt * (1.4 - f.age).max(0.2);
         }
         self.floaters.retain(|f| f.age < 1.1);
-        if let Some((_, t)) = &mut self.message {
-            *t -= raw_dt;
-            if *t <= 0.0 {
-                self.message = None;
+        for said in self.party.iter_mut().map(|m| &mut m.word).chain([&mut self.word, &mut self.message]) {
+            if let Some((_, t)) = said {
+                *t -= raw_dt;
+                if *t <= 0.0 {
+                    *said = None;
+                }
             }
         }
         self.hitstop = (self.hitstop - raw_dt).max(0.0);
@@ -1004,6 +1014,7 @@ impl Game {
         self.tick_streak(sim, dt, events);
         self.shake *= (-9.0 * raw_dt).exp();
         self.level_flash += raw_dt;
+        self.party.iter_mut().for_each(|m| m.level_flash += raw_dt);
         scene::update_arena(self, sim, dt);
         // (On the wall clock, not the slowed time of a heavy hit: a round ends by it.)
         trials::update(self, sim, raw_dt);
@@ -1171,11 +1182,7 @@ impl Game {
             self.kill(sim, id, events);
         }
         if buffs_changed {
-            if Some(id) == self.hero_id {
-                refresh_hero(sim, self, false);
-            } else if let Some(a) = self.actors.get_mut(&id) {
-                a.recompute();
-            }
+            self.refresh_actor(sim, id);
         }
     }
 
@@ -1357,22 +1364,49 @@ impl Game {
             return;
         }
         let bonus = (xp * (0.03 * (n - 5) as f64).min(0.75)).round();
-        let ups = self.hero.gain_xp(bonus);
         let name = match n {
             6..=11 => "float.streak.rampage",
             12..=24 => "float.streak.massacre",
             _ => "float.streak.annihilation",
         };
-        if let Some(hf) = self.hero_id.and_then(|h| feet_of(sim, h)).map(|f| f.0) {
-            self.float_text(hf + Vec3::Y * 2.7, crate::t!(name, kills = n, xp = bonus));
-            events.push(SimEvent::Coin { pos: hf });
-            if ups > 0 {
-                refresh_hero(sim, self, true);
-                self.level_flash = 0.0;
-                events.push(SimEvent::LevelUp { pos: hf });
-                self.hero_gesture(sim, Self::level_up_gesture);
-            }
+        let paid = crate::t!(name, kills = n, xp = bonus);
+        for i in 0..self.party.len() {
+            self.with_member(sim, i, |g, sim| g.pay_streak(sim, bonus, &paid, events));
         }
+        self.pay_streak(sim, bonus, &paid, events);
+    }
+
+    /// A kill streak's experience, for one hero.
+    fn pay_streak(&mut self, sim: &mut Sim, bonus: f64, paid: &str, events: &mut Vec<SimEvent>) {
+        let ups = self.hero.gain_xp(bonus);
+        let Some((hf, _)) = self.hero_id.and_then(|h| feet_of(sim, h)) else { return };
+        self.float_text(hf + Vec3::Y * 2.7, paid);
+        events.push(SimEvent::Coin { pos: hf });
+        if ups > 0 {
+            refresh_hero(sim, self, true);
+            self.level_flash = 0.0;
+            events.push(SimEvent::LevelUp { pos: hf });
+            self.hero_gesture(sim, Self::level_up_gesture);
+        }
+    }
+
+    /// Works out anyone's numbers again after a boon or a curse: a hero's from their profile, a
+    /// monster's from its base. (A hero has no base: theirs came out as one life and no mana.)
+    pub(crate) fn refresh_actor(&mut self, sim: &mut Sim, id: EntityId) {
+        if let Some(i) = self.member_of(id) {
+            self.with_member(sim, i, |g, sim| refresh_hero(sim, g, false));
+        } else if Some(id) == self.hero_id {
+            refresh_hero(sim, self, false);
+        } else if let Some(a) = self.actors.get_mut(&id) {
+            a.recompute();
+        }
+    }
+
+    /// The living hero nearest to a place: whose doing it is when a monster comes to harm there by
+    /// nobody's hand.
+    pub(crate) fn nearest_hero(&self, sim: &Sim, at: Vec3) -> Option<EntityId> {
+        let d = |h: &(EntityId, Vec3, f32)| flat(h.1 - at).length();
+        self.living_heroes(sim).into_iter().min_by(|a, b| d(a).total_cmp(&d(b))).map(|h| h.0)
     }
 
     /// Chunks of a monster's colours that fly from the blow and bounce about (physics bodies).
@@ -1470,6 +1504,8 @@ impl Game {
             return;
         }
         // Rewards: the kill counts for whoever made it (a party member's own hero).
+        let killer = killer.or_else(|| self.nearest_hero(sim, feet));
+        self.streak = (self.streak.0 + 1, 1.6, self.streak.2 + xp as f64);
         match killer.and_then(|k| self.member_of(k)) {
             Some(i) => self.party[i].hero.kills += 1,
             None => self.hero.kills += 1,
@@ -1506,7 +1542,6 @@ impl Game {
             None => (1.0, 0.0),
         };
         let ups = self.hero.gain_xp((xp * xp_gain) as f64);
-        self.streak = (self.streak.0 + 1, 1.6, self.streak.2 + (xp * xp_gain) as f64);
         if let Some(h) = self.actors.get_mut(&hid) {
             h.life = (h.life + on_kill).min(h.sheet.life_max);
         }
@@ -1522,7 +1557,7 @@ impl Game {
             let hf = feet_of(sim, hid).map(|f| f.0).unwrap_or(feet);
             refresh_hero(sim, self, true);
             self.level_flash = 0.0;
-            self.say(crate::t!("msg.level_up", level = self.hero.level, count = self.hero.points()), 2.5);
+            self.tell(crate::t!("msg.level_up", level = self.hero.level, count = self.hero.points()), 2.5);
             events.push(SimEvent::LevelUp { pos: hf });
             self.hero_gesture(sim, Self::level_up_gesture);
         }
@@ -1825,14 +1860,14 @@ impl Game {
                 .map(|k| match d.skill_id(k) {
                     Some(id) => {
                         let s = &skills::skill_of(a, id);
-                        let cost = s.cost * a.sheet.mana_cost;
+                        let cost = skills::cost_of(a, s);
                         SlotHud {
                             key: k.clone(),
                             name: lines::skill_name(s),
                             cooldown: a.cooldown(id),
                             cooldown_max: s.cooldown / a.sheet.cooldown.max(0.1),
                             cost,
-                            affordable: a.mana >= cost,
+                            affordable: a.can_pay(cost),
                             element: s.element as u8,
                             spell: s.has("spell"),
                             reach: skills::reach(s),
@@ -1942,7 +1977,7 @@ impl Game {
             floaters: self.floaters.clone(),
             telegraphs,
             shake: self.shake,
-            message: self.message.as_ref().map(|m| m.0.clone()),
+            message: self.word.as_ref().or(self.message.as_ref()).map(|m| m.0.clone()),
             wave: self.arena.as_ref().map(|a| a.wave).unwrap_or(0),
             monsters: self.monsters_alive(),
             trial: self.trial.as_ref().map(|m| m.view(self)),

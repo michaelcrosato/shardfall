@@ -76,6 +76,7 @@ impl Coop {
         host.exec(move |sim| {
             let (first, first_char) = cast[0];
             *sim = pav_core::arpg::round::round_sim(seed, first_char);
+            (sim.state.players.first, sim.state.players.versus) = (first, versus);
             if let Some(g) = sim.state.game.as_mut() {
                 g.seat = first;
             }

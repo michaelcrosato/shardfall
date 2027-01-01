@@ -47,6 +47,8 @@ for or worked around, most first, and where it stands (2026-12-31):
 | Several sets in one scene, each with its own fog, culling and view | **done** (2026-12-31): `sim.add_set`, `enter_set` (`games/sets.rs`) |
 | A shared world on the hook, and several pads on one screen | **done** (2026-12-31): `Game::SEATS`, `sim.players()` |
 | Split screen | waiting |
+| A build after every edit: minutes on few cores | **done** (2026-12-31): incremental, seconds |
+| Music that follows the game, a bot that can steer a boat | **done** (2026-12-31): `Game::ambience`, `Sim::stick_to` |
 | Vehicles on uneven ground; a boat; rivals and a game's own steering; riders seen in their seats | **done** (2026-12-31): `vehicle.rs`, `Sim::drive`, `drive_to`, `seats`, `route` (`rooms/harbour.toml`) |
 
 ## Tally of the first test game

@@ -388,6 +388,7 @@ pub static TOOLS: &[Tool] = &[
             arg("seeds", "integer", "bot runs on seeds 1..N"),
             arg("choose", "integer", "take this row of its menu"),
             arg("players", "integer", "so many in one world, each by the bot"),
+            arg("versus", "boolean", "they play against each other"),
             arg("set", "string", "go to this place of it, or place/marker"),
         ],
         run: crate::play_tools::t_play,
@@ -467,7 +468,7 @@ pub static TOOLS: &[Tool] = &[
         args: &[
             arg("open", "string", "inventory, character, skills, tree, map, language, title"),
             arg("close", "string", "windows, or all"),
-            arg("device", "string", "mouse | pad | touch"),
+            arg("device", "string", "mouse | pad | touch: kept until you change it"),
             arg("hover", "array", "pointer at [x, y] (tooltips)"),
             arg("click", "array", "press (touch: tap) at [x, y]; what it does is done"),
             arg("tree_zoom", "number", "tree zoom × its opening view (0: all out)"),
@@ -1325,6 +1326,8 @@ fn t_camera(s: &mut Session, a: &Args) -> Result<Output> {
         Some(name) => {
             let p = presets.iter().find(|p| p.0.starts_with(name)).ok_or_else(|| anyhow!("unknown preset '{name}'"))?;
             s.camera.params = (p.1)();
+            s.preset = true;
+            s.sync_camera();
             Ok(Output::Json(json!({ "preset": p.0 })))
         }
     }
@@ -1374,6 +1377,10 @@ fn t_capture(s: &mut Session, a: &Args) -> Result<Output> {
         json!({ "path": path, "width": w, "height": h, "tick": s.sim.state.tick, "render_ms": t.elapsed().as_millis() });
     if stats.is_some() {
         meta["stats"] = render_stats(s)?;
+    }
+    // (As `ui device=` left it, wherever the session has gone since.)
+    if ui && s.ui.device != pav_ui::Device::KeyboardMouse {
+        meta["device"] = json!(s.ui.device.name());
     }
     Ok(Output::Image { png, path: Some(path), meta })
 }
@@ -1898,8 +1905,18 @@ fn t_filmstrip(s: &mut Session, a: &Args) -> Result<Output> {
 }
 
 fn t_audio_capture(s: &mut Session, a: &Args) -> Result<Output> {
-    let bank = std::sync::Arc::new(pav_audio::Bank::of(s.sim.play().map(|p| p.key())));
     let (sound, music) = (get_str(a, "sound"), get_str(a, "music"));
+    // The engine's and the running game's; failing that, the game's that has one of this name.
+    let has = |b: &pav_audio::Bank| {
+        sound.is_none_or(|n| n == "list" || b.sound(n).is_some()) && music.is_none_or(|n| n == "list" || b.music.contains_key(n))
+    };
+    let mut bank = pav_audio::Bank::of(s.sim.play().map(|p| p.key()));
+    if !has(&bank)
+        && let Some(theirs) = pav_core::games::GAMES.iter().map(|g| pav_audio::Bank::of(Some(g.key))).find(|b| has(b))
+    {
+        bank = theirs;
+    }
+    let bank = std::sync::Arc::new(bank);
     if sound == Some("list") || music == Some("list") {
         let sounds: Vec<&String> = bank.sounds.keys().collect();
         let music: Vec<&String> = bank.music.keys().collect();
@@ -2056,10 +2073,12 @@ fn t_camera_bench(s: &mut Session, a: &Args) -> Result<Output> {
         if !name.starts_with("isometric") {
             p.yaw = base.yaw;
         }
-        s.camera.params = p;
+        // (A game's own camera steps aside for them.)
+        (s.camera.params, s.camera.own) = (p, None);
         shots.push(s.render(w, h)?);
     }
     s.camera.params = base;
+    s.sync_camera();
     let (tw, th, px) = pav_render::capture::tile_frames(&shots, w, h, cols);
     let png = pav_render::capture::encode_png(tw, th, &px)?;
     let path = PathBuf::from(get_str(a, "out").map(String::from).unwrap_or(format!("out/camera-bench-{}.png", s.sim.state.tick)));

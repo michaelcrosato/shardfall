@@ -4,7 +4,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f .env.sh ] && source .env.sh
-step() { echo "== $*"; "$@" 2>&1 | grep -vE '^ *(Compiling|Checking|Fresh|Running|Doc-tests|Finished|test .*\.\.\. ok|running [0-9]+ tests?|test result: ok|.*ignored|all doctests)|^$|cargo/config' || true; return "${PIPESTATUS[0]}"; }
+quiet='^ *(Compiling|Checking|Fresh|Running|Doc-tests|Finished|test .*\.\.\. ok|running [0-9]+ tests?|test result: ok|.*ignored|all doctests)|^$|cargo/config'
+step() {
+	echo "== $*"
+	# (The command's own exit code, not grep's. Anything after the pipe, a `|| true` too, loses it.)
+	set +e
+	"$@" 2>&1 | grep -vE "$quiet"
+	local code=${PIPESTATUS[0]}
+	set -e
+	return "$code"
+}
 step cargo fmt --all --check
 step cargo clippy --workspace --all-targets -- -D warnings
 step cargo clippy -p pav_app --target wasm32-unknown-unknown -- -D warnings

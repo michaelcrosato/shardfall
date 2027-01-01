@@ -492,15 +492,18 @@ layer = [
 vary = 0
 takes = 1
 layer = [
-  { wave = "saw", attack = 0.008, decay = 0.4, sustain = 0.45, release = 0.12, volume = 0.36, cutoff = [1700, 480] },
-  { wave = "sine", attack = 0.008, decay = 0.5, sustain = 0.6, release = 0.12, volume = 0.16 },
+  { wave = "saw", attack = 0.008, decay = 0.4, sustain = 0.45, release = 0.12, volume = 0.30, cutoff = [2100, 620] },
+  { wave = "square", ratio = 2.0, duty = 0.35, attack = 0.008, decay = 0.25, sustain = 0.3, release = 0.1, volume = 0.08, cutoff = [1900, 700] },
+  { wave = "sine", attack = 0.008, decay = 0.5, sustain = 0.6, release = 0.12, volume = 0.10 },
 ]
 [sound.inst.drone]
 vary = 0
 takes = 1
 layer = [
-  { wave = "saw", voices = 3, detune = 7, attack = 1.6, decay = 1.0, sustain = 0.9, release = 2.2, volume = 0.22, cutoff = [280, 520] },
-  { wave = "sine", attack = 1.2, decay = 1.0, sustain = 0.9, release = 2.0, volume = 0.10 },
+  { wave = "saw", voices = 3, detune = 7, attack = 1.6, decay = 1.0, sustain = 0.9, release = 2.2, volume = 0.15, cutoff = [420, 950] },
+  # (An octave up as well: a laptop or a phone plays little under 200 Hz.)
+  { wave = "saw", ratio = 2.0, voices = 2, detune = 9, attack = 2.0, decay = 1.0, sustain = 0.9, release = 2.2, volume = 0.09, cutoff = [500, 1100] },
+  { wave = "sine", attack = 1.2, decay = 1.0, sustain = 0.9, release = 2.0, volume = 0.05 },
 ]
 [sound.inst.horn]
 vary = 0

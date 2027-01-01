@@ -73,10 +73,7 @@ pub fn roar_slot(hero: &HeroHud) -> Option<usize> {
     }
     let slot = hero.slots.iter().take(SLOT_BUTTONS.len()).position(|s| s.key == SKILL)?;
     let s = &hero.slots[slot];
-    // (Blood Magic has no mana, `mana_max` 0, and pays in life: the bar's "affordable" reads
-    // mana, so it would say no where the button casts.)
-    let affordable = s.affordable || hero.mana_max <= 0.0;
-    (s.cooldown <= 0.0 && affordable).then_some(slot)
+    (s.cooldown <= 0.0 && s.affordable).then_some(slot)
 }
 
 /// Shout to roar between frames: a shout's press, waiting to see War Cry go off.
@@ -261,13 +258,7 @@ mod tests {
         assert!((5..=7).contains(&presses), "pressed again for REPRESS only: {presses}");
         // It can't be cast any more (mana spent): no more presses.
         h.slots[4].affordable = false;
-        h.mana_max = 50.0;
         assert_eq!(r.step(true, Some(&h), 0.1).0, 0);
-        h.slots[4].affordable = true;
-        // Blood Magic (no mana, pays in life): the button casts, so a shout does.
-        h.slots[4].affordable = false;
-        h.mana_max = 0.0;
-        assert_eq!(roar_slot(&h), Some(4));
         h.slots[4].affordable = true;
         let mut r = Roar::default();
         // Then a shout presses again.

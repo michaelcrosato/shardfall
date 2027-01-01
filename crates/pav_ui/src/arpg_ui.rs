@@ -104,16 +104,46 @@ fn paragraph(p: &egui::Painter, top: Pos2, line: &str, size: f32, width: f32, co
 
 /// The part of the screen where a mark can be seen: clear of the bars and, on a touch screen, of
 /// the controls.
-fn open_part(screen: Rect, touch: bool) -> Rect {
+fn open_part(screen: Rect, touch: bool, g: &GameFrame) -> Rect {
+    // (Under a trial's title, clock and count, or a boss's bar.)
+    let headed = g.trial.is_some() || g.boss.is_some();
     if !touch {
-        return screen.shrink(28.0);
+        let top = if headed { 104.0 } else { 28.0 };
+        return Rect::from_min_max(screen.min + EVec2::new(28.0, top), screen.max - EVec2::splat(28.0));
     }
     let (k, m) = touch_scale(screen);
     let (top, bottom, right) = if screen.width() > screen.height() { (64.0, 24.0, 190.0) } else { (150.0, 230.0, 24.0) };
+    let top = if headed { top + 36.0 } else { top };
     Rect::from_min_max(
         screen.min + EVec2::new(m + 12.0, top * k),
         Pos2::new(screen.right() - right * k, screen.bottom() - bottom * k),
     )
+}
+
+/// The orbs and the skill bar, side by side.
+const HUD_WIDTH: f32 = 700.0;
+
+/// The middle, from left to right, of a part of the HUD that wants to be at `part`: moved clear of
+/// the panels at its height if there is room between them, and off the left one's if not (the
+/// life orb first).
+fn beside(part: Rect, panels: &[Rect], screen: Rect) -> f32 {
+    let (mut left, mut right) = (screen.left(), screen.right());
+    for r in panels.iter().filter(|r| r.y_range().intersects(part.y_range())) {
+        match r.center().x < screen.center().x {
+            true => left = left.max(r.right() + 8.0),
+            false => right = right.min(r.left() - 8.0),
+        }
+    }
+    let half = part.width() * 0.5;
+    part.center().x.min(right - half).max(left + half)
+}
+
+/// The town's portal down, and where it is on the screen.
+fn portal(g: &GameFrame) -> Option<Vec3> {
+    g.spots.iter().find(|s| s.kind == pav_core::arpg::SpotKind::Portal).map(|s| s.pos + Vec3::Y * 1.2)
+}
+fn portal_on(g: &GameFrame, proj: &Projector) -> Option<Pos2> {
+    Some(proj.to_screen(portal(g)?).unwrap_or(Pos2::new(f32::MIN, f32::MIN)))
 }
 
 const BRASS: Color32 = Color32::from_rgb(168, 134, 82);
@@ -327,6 +357,8 @@ fn slot(
             clip.add(Shape::convex_polygon(vec![c, at(k), at(k + 1)], Color32::from_black_alpha(165), Stroke::NONE));
         }
         let line = if left >= 1.0 { format!("{:.0}", left.ceil()) } else { format!("{left:.1}") };
+        // (On a ground of its own: near the end little of the slot is still dark.)
+        p.circle_filled(rect.center(), 13.0, Color32::from_black_alpha(170));
         text(p, rect.center(), Align2::CENTER_CENTER, line, FontId::proportional(18.0), Color32::WHITE);
     }
     if dim {
@@ -419,26 +451,40 @@ fn boss_bar_at(screen: Rect, touch: bool, trial: bool) -> f32 {
 
 /// The whole in-game HUD. On touch screens it is pared down: slim bars in the top left, the
 /// controls (touch.rs) instead of the skill bar and orbs, and banners that swipe away.
-pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device, big_map: bool, swipes: &mut Swipes) {
+/// `panels`: where the open windows are (`GameUi::panels`); the orbs, the skill bar and the map step
+/// aside for them.
+pub fn hud(
+    ctx: &egui::Context,
+    g: &GameFrame,
+    proj: &Projector,
+    device: Device,
+    big_map: bool,
+    swipes: &mut Swipes,
+    panels: &[Rect],
+) {
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("arpg_hud")));
     let screen = ctx.content_rect();
     let touch = device == Device::Touch;
     let (k, m) = touch_scale(screen);
     // (A trial's stage has one goal and no map.)
     if let Some(l) = g.level.as_ref().filter(|_| !g.trial.as_ref().is_some_and(|t| t.stage)) {
-        level_hud(&p, g, l, proj, screen, big_map, touch.then_some(&mut *swipes));
+        level_hud(&p, g, l, proj, screen, panels, big_map, touch.then_some(&mut *swipes));
     }
     if let Some(t) = &g.trial {
         trial_hud(&p, t, screen, if touch { k } else { 1.0 }, touch);
         if !t.over {
             let time = t.seconds - t.left;
             if t.goal == pav_core::arpg::trials::Goal::Collect || t.gold {
-                place_marks(&p, &g.gold, proj, open_part(screen, touch), time);
+                place_marks(&p, &g.gold, proj, open_part(screen, touch, g), time);
             }
-            place_marks(&p, t.mark.as_slice(), proj, open_part(screen, touch), time);
+            place_marks(&p, t.mark.as_slice(), proj, open_part(screen, touch, g), time);
         }
     } else if let Some(l) = g.level.as_ref().filter(|_| g.boss.is_none()) {
-        place_marks(&p, l.way.as_slice(), proj, open_part(screen, touch), l.time);
+        place_marks(&p, l.way.as_slice(), proj, open_part(screen, touch, g), l.time);
+    } else if g.place == pav_core::arpg::Place::Town && !screen.contains(portal_on(g, proj).unwrap_or(screen.center())) {
+        // The way down, while it is out of sight.
+        let at: Vec<Vec3> = portal(g).into_iter().collect();
+        place_marks(&p, &at, proj, open_part(screen, touch, g), ctx.input(|i| i.time) as f32);
     }
     // The boss bar (under a trial's goal and clock).
     if let Some(b) = &g.boss {
@@ -483,12 +529,17 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
     }
     // Monster health bars and names (off the place and the goal, top left).
     let heading = if touch { Rect::NOTHING } else { Rect::from_min_size(screen.min, EVec2::new(360.0, 96.0)) };
+    // (And off a trial's title, clock and count.)
+    let title = match g.trial.is_some() {
+        true => Rect::from_center_size(screen.center_top() + EVec2::new(0.0, 48.0), EVec2::new(470.0, 104.0)),
+        false => Rect::NOTHING,
+    };
     for a in &g.actors {
         if a.dead || a.team != Team::Monster || (!a.aggro && a.life >= 1.0) || (a.rarity == Rarity::Unique && g.boss.is_some()) {
             continue;
         }
         let Some(s) = proj.to_screen(a.feet + Vec3::Y * (a.height + 0.45)) else { continue };
-        if heading.contains(s) {
+        if heading.contains(s) || title.contains(s) {
             continue;
         }
         let w = match a.rarity {
@@ -564,7 +615,8 @@ pub fn hud(ctx: &egui::Context, g: &GameFrame, proj: &Projector, device: Device,
         return;
     }
     // Bottom: life, the bar, mana, and experience under them.
-    let bar = skill_bar(&p, h, screen.center_bottom() - EVec2::new(0.0, 30.0), device);
+    let low = Rect::from_center_size(screen.center_bottom() - EVec2::new(0.0, 65.0), EVec2::new(HUD_WIDTH, 130.0));
+    let bar = skill_bar(&p, h, Pos2::new(beside(low, panels, screen), screen.bottom() - 30.0), device);
     let r = 48.0;
     let vital = |x: f32, now: f32, max: f32, color: Color32| {
         let value = t!("hud.orb", value = now.max(0.0).round() as i64, max = max.round() as i64);
@@ -617,6 +669,9 @@ fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, 
             boss_bar_at(screen, touch, true) + 50.0 * k
         } else if touch {
             screen.height() * 0.2
+        } else if g.level.is_some() {
+            // (Under the level's card, whose lines are long, and over its intro.)
+            164.0
         } else {
             120.0
         };
@@ -860,6 +915,7 @@ fn level_hud(
     l: &LevelView,
     proj: &Projector,
     screen: Rect,
+    panels: &[Rect],
     big: bool,
     mut swipes: Option<&mut Swipes>,
 ) {
@@ -911,7 +967,7 @@ fn level_hud(
         // message, or between the corners of a wide one.)
         let wide = screen.width() > screen.height();
         let top = match (touch, wide) {
-            (false, _) => 190.0,
+            (false, _) => 224.0,
             (true, true) => screen.height() * 0.2 + 34.0 * k,
             (true, false) => (m + 144.0 * k).max(screen.height() * 0.2 + 16.0 * k) + 30.0 * k,
         };
@@ -964,7 +1020,8 @@ fn level_hud(
         let s = 100.0 * k;
         (s, Pos2::new(screen.right() - m - s * 0.5, screen.top() + m + 44.0 * k + s * 0.5))
     } else {
-        (210.0, Pos2::new(screen.right() - 125.0, 125.0))
+        let corner = Rect::from_center_size(Pos2::new(screen.right() - 125.0, 125.0), EVec2::splat(210.0));
+        (210.0, Pos2::new(beside(corner, panels, screen), 125.0))
     };
     let mut p = p.clone();
     if let Some(s) = swipes {

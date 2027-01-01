@@ -185,6 +185,11 @@ pub fn ground_target(s: &SkillDef) -> bool {
     matches!(s.behavior, Behavior::Leap | Behavior::Blink | Behavior::Meteor | Behavior::Field | Behavior::Rain)
 }
 
+/// What a skill costs `a` to begin. (A channelled one pays as it goes: the first pulse up front.)
+pub fn cost_of(a: &Actor, def: &SkillDef) -> f32 {
+    def.cost * a.sheet.mana_cost * if def.behavior == Behavior::Channel { def.interval.max(0.05) } else { 1.0 }
+}
+
 /// Starts `skill` toward `target` if the actor can (alive, off cooldown, enough mana).
 pub fn try_cast(g: &mut Game, sim: &mut Sim, id: EntityId, skill: u16, target: Vec3) -> bool {
     let Some(def) = g.actors.get(&id).map(|a| skill_of(a, skill)) else { return false };
@@ -198,20 +203,12 @@ pub fn try_cast(g: &mut Game, sim: &mut Sim, id: EntityId, skill: u16, target: V
     if a.dead || a.frozen() || a.cooldown(skill) > 0.0 {
         return false;
     }
-    // Channels pay per second as they go; the first pulse up front.
-    let cost = def.cost * a.sheet.mana_cost * if def.behavior == Behavior::Channel { def.interval.max(0.05) } else { 1.0 };
-    let blood = a.has_power(super::powers::PowerKind::BloodMagic);
-    let pool = if blood { a.life - 1.0 } else { a.mana };
-    if pool < cost {
+    if !a.pay(cost_of(a, def)) {
         if is_hero {
+            let blood = a.has_power(super::powers::PowerKind::BloodMagic);
             g.float_text(feet + Vec3::Y * 2.2, if blood { crate::t!("float.no_life") } else { crate::t!("float.no_mana") });
         }
         return false;
-    }
-    if blood {
-        a.life -= cost;
-    } else {
-        a.mana -= cost;
     }
     if def.cooldown > 0.0 {
         a.set_cooldown(skill, def.cooldown / a.sheet.cooldown.max(0.1));
@@ -645,11 +642,12 @@ pub(crate) fn fire_cast(
         Behavior::Buff => {
             let r = def.radius * area.sqrt();
             let time = def.duration * sheet.duration;
-            // The user and its allies near it.
+            // The user and its allies near it. (Players against each other have none.)
+            let alone = team == Team::Hero && sim.state.players.versus;
             let allies: Vec<EntityId> = g
                 .actors
                 .iter()
-                .filter(|(_, o)| !o.dead && o.team == team)
+                .filter(|(oid, o)| !o.dead && o.team == team && (!alone || **oid == id))
                 .filter_map(|(oid, _)| feet_of(sim, *oid).map(|f| (*oid, f.0)))
                 .filter(|(_, f)| flat(*f - feet).length() <= r)
                 .map(|x| x.0)
@@ -658,13 +656,8 @@ pub(crate) fn fire_cast(
                 if let Some(o) = g.actors.get_mut(&oid) {
                     o.buffs.retain(|b| b.name != def.name);
                     o.buffs.push(Buff { kind: BuffKind::Fury, name: def.name.clone(), time, mods: def.buff_mods.clone() });
-                    if Some(oid) != g.hero_id {
-                        o.recompute();
-                    }
                 }
-            }
-            if Some(id) == g.hero_id {
-                super::refresh_hero(sim, g, false);
+                g.refresh_actor(sim, oid);
             }
             // Taunt and shove whatever is close.
             let foes = targets(g, sim, team, |f, rr| flat(f - feet).length() <= r + rr);
@@ -816,16 +809,11 @@ fn channel(g: &mut Game, sim: &mut Sim, id: EntityId, def: &SkillDef, events: &m
         return;
     }
     // Pay for the pulse (the first was paid up front).
-    let blood = a.has_power(super::powers::PowerKind::BloodMagic);
-    let cost = def.cost * a.sheet.mana_cost * def.interval.max(0.05);
+    let cost = cost_of(a, def);
     let a = g.actors.get_mut(&id).unwrap();
-    if c.pulses > 0 {
-        let pool = if blood { &mut a.life } else { &mut a.mana };
-        if *pool < cost + if blood { 1.0 } else { 0.0 } {
-            a.cast = None;
-            return;
-        }
-        *pool -= cost;
+    if c.pulses > 0 && !a.pay(cost) {
+        a.cast = None;
+        return;
     }
     if let Some(c) = a.cast.as_mut() {
         c.pulses = due;

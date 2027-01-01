@@ -297,8 +297,8 @@ impl Game {
                 _ => {}
             }
         }
-        if refresh && Some(killer) == self.hero_id {
-            super::refresh_hero(sim, self, false);
+        if refresh {
+            self.refresh_actor(sim, killer);
         }
     }
 

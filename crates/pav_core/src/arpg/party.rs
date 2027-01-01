@@ -35,6 +35,11 @@ pub struct PartyMember {
     /// itself (`Hero::grow`), and what they pick up and don't wear goes to the first player.
     #[serde(default)]
     pub local: bool,
+    /// What their own screen says: a message and its seconds left, seconds since a level gained.
+    #[serde(default)]
+    pub word: Option<(String, f32)>,
+    #[serde(default = "long_ago")]
+    pub level_flash: f32,
     /// Their bags as shown (`Game::inv_cache`), and how often they changed.
     #[serde(default)]
     pub inv_rev: u64,
@@ -42,9 +47,13 @@ pub struct PartyMember {
     pub inv_cache: Option<std::sync::Arc<super::InvView>>,
 }
 
+fn long_ago() -> f32 {
+    10.0
+}
+
 impl Game {
-    /// Runs `f` with party member `i` in the hero's place (`hero`, `hero_id`, `respawn`, the
-    /// bags' view), then puts everything back.
+    /// Runs `f` with party member `i` in the hero's place (`hero`, `hero_id`, `respawn`, what their
+    /// screen says, the bags' view), then puts everything back.
     pub(crate) fn with_member<R>(&mut self, sim: &mut Sim, i: usize, f: impl FnOnce(&mut Game, &mut Sim) -> R) -> R {
         self.swap_member(i);
         let r = f(self, sim);
@@ -57,6 +66,8 @@ impl Game {
         std::mem::swap(&mut self.hero, &mut m.hero);
         std::mem::swap(&mut self.hero_id, &mut m.id);
         std::mem::swap(&mut self.respawn, &mut m.respawn);
+        std::mem::swap(&mut self.word, &mut m.word);
+        std::mem::swap(&mut self.level_flash, &mut m.level_flash);
         std::mem::swap(&mut self.inv_rev, &mut m.inv_rev);
         std::mem::swap(&mut self.inv_cache, &mut m.inv_cache);
     }
@@ -145,6 +156,8 @@ impl Sim {
             respawn: 0.0,
             input: InputFrame::default(),
             local: false,
+            word: None,
+            level_flash: long_ago(),
             inv_rev: 0,
             inv_cache: None,
         });

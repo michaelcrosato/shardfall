@@ -268,7 +268,7 @@ fn wells_light_the_dark() {
     sim.run(3, &InputFrame::default());
     assert!(has(&sim, |k| matches!(k, FeatureKind::Well { lit: true })));
     assert!(game(&sim).hero_actor().unwrap().buffs.iter().any(|b| b.name == "Kindled"));
-    assert!(level(&sim).lantern.is_some(), "the hero carries a light");
+    assert_eq!(level(&sim).lanterns.len(), 1, "the hero carries a light");
 }
 
 #[test]

@@ -172,6 +172,14 @@ pub struct View<'a> {
     pub look: bool,
 }
 
+/// Where Shardfall's bars (top left) and its buttons (bottom right) are.
+pub fn covers(screen: Rect) -> Vec<Rect> {
+    let (k, m) = crate::arpg_ui::touch_scale(screen);
+    let bars = Rect::from_min_size(screen.min, EVec2::new(m + 205.0 * k, m + 92.0 * k));
+    let fan = Rect::from_min_max(screen.max - EVec2::new(m + 205.0 * k, m + 215.0 * k), screen.max);
+    vec![bars, fan]
+}
+
 /// The buttons a game of the hook has on a touch screen: those its screen names, or its prompts.
 pub fn hook_buttons(hud: &pav_core::frame::HudFrame) -> Option<Vec<(Control, String)>> {
     hud.play?;

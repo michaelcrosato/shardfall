@@ -16,15 +16,44 @@ use pav_tools::tools::{self, Args, Output};
 use pav_tools::{Session, TOOLS, bridge};
 use serde_json::Value;
 
-fn parse_args(words: &[String]) -> Args {
+fn parse_args(words: &[String]) -> Result<Args> {
     let mut a = Args::new();
-    for w in words {
-        if let Some((k, v)) = w.split_once('=') {
-            let val = serde_json::from_str::<Value>(v).unwrap_or_else(|_| Value::String(v.to_string()));
-            a.insert(k.trim_start_matches("--").to_string(), val);
-        }
+    for w in words.iter().filter(|w| *w != "--stop-on-error") {
+        let Some((k, v)) = w.split_once('=') else {
+            return Err(anyhow!("\"{w}\" is not key=value (`pav help <tool>` lists a tool's arguments)"));
+        };
+        let val = serde_json::from_str::<Value>(v).unwrap_or_else(|_| Value::String(v.to_string()));
+        a.insert(k.trim_start_matches("--").to_string(), val);
     }
-    a
+    Ok(a)
+}
+
+/// A line's words: split at spaces, but for those in \"quotes\", [lists] and {objects}.
+fn words(line: &str) -> Vec<String> {
+    let (mut out, mut word) = (Vec::new(), String::new());
+    let (mut quoted, mut escaped, mut depth) = (false, false, 0i32);
+    for c in line.chars() {
+        if c.is_whitespace() && !quoted && depth <= 0 {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+            continue;
+        }
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            // (An apostrophe is part of a name; a quote opens only a whole value or an item of one.)
+            '"' if quoted || depth > 0 || word.is_empty() || word.ends_with('=') => quoted = !quoted,
+            '[' | '{' if !quoted => depth += 1,
+            ']' | '}' if !quoted => depth -= 1,
+            _ => {}
+        }
+        word.push(c);
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
 }
 
 /// Structured lines keep animation poses and text intact in a REPL. The older
@@ -63,8 +92,8 @@ fn parse_line(line: &str) -> Result<Option<(String, Args)>> {
         };
         return Ok(Some((name.to_string(), args)));
     }
-    let words: Vec<String> = line.split_whitespace().map(String::from).collect();
-    Ok(Some((words[0].clone(), parse_args(&words[1..]))))
+    let words = words(line);
+    Ok(Some((words[0].clone(), parse_args(&words[1..])?)))
 }
 
 fn print(out: Result<Output>) -> bool {
@@ -177,7 +206,13 @@ fn main() -> Result<()> {
             run_lines(std::io::stdin().lock(), stop_on_error, |name, args| tools::call(&mut session, name, args))?;
         }
         name => {
-            let mut args = parse_args(&argv[1..]);
+            let mut args = match parse_args(&argv[1..]) {
+                Ok(args) => args,
+                Err(e) => {
+                    print(Err(e));
+                    std::process::exit(1);
+                }
+            };
             let scene = args.get("scene").and_then(|v| v.as_str()).unwrap_or("playground").to_string();
             let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(1);
             let mut session = Session::new(&scene, seed)?;
@@ -227,6 +262,18 @@ mod tests {
         assert_eq!(tool, "anim_preview");
         assert_eq!(args["time"], 0.5);
         assert_eq!(args["playing"], false);
+    }
+
+    /// As the help and the errors write them: a list with spaces, a name of several words.
+    #[test]
+    fn spaces_inside_lists_and_quotes_are_kept() {
+        let args = |line: &str| parse_line(line).unwrap().unwrap().1;
+        assert_eq!(args("input move=[1, 0] ticks=10"), args("input move=[1,0] ticks=10"));
+        assert_eq!(args(r#"tree take="Iron Will""#)["take"], "Iron Will");
+        assert_eq!(args(r#"hero skills=["slash", "war cry"] x={"a": [1, 2]}"#)["x"]["a"][1], 2);
+        assert_eq!(args("assets find=hunter's bow=long")["find"], "hunter's");
+        let lost = parse_line("input move=[1,0] 30").unwrap_err().to_string();
+        assert!(lost.contains("\"30\" is not key=value"), "{lost}");
     }
 
     #[test]

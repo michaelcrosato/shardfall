@@ -204,7 +204,8 @@ impl Headless {
                 let ctx = ui.ctx().clone();
                 if let Some(g) = game {
                     let proj = Projector { vp, size: screen.size() };
-                    hud(&ctx, g, &proj, self.device, self.game.map, &mut self.touch.swipes);
+                    let panels = self.game.panels(&ctx);
+                    hud(&ctx, g, &proj, self.device, self.game.map, &mut self.touch.swipes, &panels);
                     let given = self.game.ui(&ctx, g, &proj);
                     if pass == PASSES {
                         commands = given;
@@ -212,7 +213,7 @@ impl Headless {
                 }
                 crate::game_lines(&ctx, hud_lines);
                 if let Some(s) = &hud_lines.screen {
-                    let took = crate::screen::draw(&ctx, s, &Projector { vp, size: screen.size() });
+                    let took = crate::screen::draw(&ctx, s, s.menu.as_ref(), &Projector { vp, size: screen.size() });
                     if pass == PASSES {
                         choice = took;
                     }
@@ -252,6 +253,10 @@ impl Headless {
                 }
                 if self.title && hud_lines.plaza.is_some() {
                     crate::splash::Splash::shown().ui(&ctx, 0.0, self.device);
+                } else if !touch {
+                    let prompts = crate::hints::prompts(self.device, game, hud_lines, false);
+                    let in_play = game.is_some() || hud_lines.play.is_some();
+                    crate::hints::bar(&ctx, &prompts, crate::controls::current().1, in_play);
                 }
                 if last {
                     layers = window_layers(&ctx, root, screen);
@@ -324,11 +329,7 @@ impl Headless {
         };
         Reading {
             screen: [screen.width(), screen.height()],
-            device: match self.device {
-                Device::KeyboardMouse => "mouse",
-                Device::Gamepad => "pad",
-                Device::Touch => "touch",
-            },
+            device: self.device.name(),
             open: Self::WINDOWS.into_iter().filter(|w| self.is_open(w)).collect(),
             hud,
             windows,

@@ -141,3 +141,117 @@ fn a_local_players_hero_looks_after_itself() {
     assert!(worn(&sim).inventory.is_empty());
     assert!(g.hero.inventory.iter().any(|i| i.level == 1), "the first player has the rest");
 }
+
+/// What is in a level is there for everyone in it, whichever seat they have.
+mod for_everyone {
+    use super::*;
+    use glam::Vec3;
+    use pav_core::arpg::Game;
+    use pav_core::arpg::mechanics::FeatureKind;
+    use pav_core::{EntityId, arpg::combat::Team};
+
+    fn party(depth: u32, versus: bool) -> Sim {
+        let mut sim = Sim::new(&format!("level/{depth}"), 2).unwrap();
+        sim.join(1, "kestrel");
+        sim.join(2, "ysolde");
+        sim.state.players.versus = versus;
+        // Nobody about to disturb it.
+        let g = sim.state.game.as_mut().unwrap();
+        let gone: Vec<EntityId> = g.actors.iter().filter(|(_, a)| a.team == Team::Monster).map(|(id, _)| *id).collect();
+        for id in gone {
+            sim.state.game.as_mut().unwrap().actors.remove(&id);
+            sim.despawn(id);
+        }
+        sim.run(5, &InputFrame::default());
+        sim
+    }
+
+    fn game(sim: &Sim) -> &Game {
+        sim.state.game.as_ref().unwrap()
+    }
+
+    fn find(sim: &Sim, is: impl Fn(&FeatureKind) -> bool) -> (usize, Vec3) {
+        let f = &game(sim).level.as_ref().unwrap().features;
+        f.iter().enumerate().find(|(_, f)| is(&f.kind)).map(|(i, f)| (i, f.pos)).expect("the level has one")
+    }
+
+    fn life(sim: &Sim, id: EntityId) -> (f32, f32) {
+        let a = &game(sim).actors[&id];
+        (a.sheet.life_max, a.sheet.mana_max)
+    }
+
+    #[test]
+    fn a_war_cry_leaves_the_others_whole() {
+        for versus in [false, true] {
+            let mut sim = party(1, versus);
+            let ids = game(&sim).hero_ids();
+            let was: Vec<_> = ids.iter().map(|id| life(&sim, *id)).collect();
+            // Kestrel has it on her bar.
+            sim.steer(1, InputFrame { held: buttons::SKILL5, pressed: buttons::SKILL5, ..Default::default() });
+            sim.run(40, &InputFrame::default());
+            let cried = |id: &EntityId| game(&sim).actors[id].buffs.iter().any(|b| b.name == "War Cry");
+            assert!(cried(&ids[1]), "she cried");
+            assert_eq!(cried(&ids[0]), !versus, "her friends are roused, not her rivals");
+            for (id, was) in ids.iter().zip(&was) {
+                let now = life(&sim, *id);
+                assert!(now.0 >= was.0 && now.1 >= was.1, "{was:?} -> {now:?}");
+            }
+            sim.steer(1, InputFrame::default());
+            sim.run(60 * 12, &InputFrame::default());
+            assert_eq!(ids.iter().map(|id| life(&sim, *id)).collect::<Vec<_>>(), was, "and when it is over they are as before");
+        }
+    }
+
+    #[test]
+    fn a_shrine_and_the_map_open_to_any_hero() {
+        for versus in [false, true] {
+            let mut sim = party(1, versus);
+            let ids = game(&sim).hero_ids();
+            let (i, at) = find(&sim, |k| matches!(k, FeatureKind::Shrine { .. }));
+            let rooms = |sim: &Sim| game(sim).level.as_ref().unwrap().seen.iter().filter(|s| **s).count();
+            let before = rooms(&sim);
+            sim.set_position(ids[2], at);
+            sim.run(3, &InputFrame::default());
+            assert!(matches!(game(&sim).level.as_ref().unwrap().features[i].kind, FeatureKind::Shrine { used: true, .. }));
+            let blessed: Vec<bool> = ids.iter().map(|id| !game(&sim).actors[id].buffs.is_empty()).collect();
+            assert_eq!(blessed, if versus { [false, false, true] } else { [true; 3] });
+            assert!(rooms(&sim) > before, "the room is on the map");
+        }
+    }
+
+    #[test]
+    fn a_gate_folds_whoever_steps_in() {
+        let mut sim = party(4, false);
+        let ids = game(&sim).hero_ids();
+        let (_, at) = find(&sim, |k| matches!(k, FeatureKind::Gate { .. }));
+        // Two of them, one right behind the other.
+        for id in [ids[1], ids[2]] {
+            sim.set_position(id, at);
+            sim.run(2, &InputFrame::default());
+            assert!(sim.feet(id).unwrap().distance(at) > 10.0, "folded away");
+        }
+    }
+
+    #[test]
+    fn nobody_dies_of_a_hole_in_the_floor() {
+        let mut sim = party(9, false);
+        let ids = game(&sim).hero_ids();
+        sim.run(30, &InputFrame::default());
+        let stood = sim.feet(ids[1]).unwrap();
+        sim.set_position(ids[1], stood - Vec3::Y * 6.0);
+        sim.run(3, &InputFrame::default());
+        let a = &game(&sim).actors[&ids[1]];
+        assert!(!a.dead && a.life < a.sheet.life_max, "out again, a little hurt");
+        assert!(sim.feet(ids[1]).unwrap().distance(stood) < 1.0, "where they last stood");
+    }
+
+    #[test]
+    fn each_has_a_light_in_the_dark() {
+        let mut sim = party(10, false);
+        sim.run(3, &InputFrame::default());
+        assert_eq!(game(&sim).level.as_ref().unwrap().lanterns.len(), 3);
+        sim.leave(2);
+        sim.run(3, &InputFrame::default());
+        assert_eq!(game(&sim).level.as_ref().unwrap().lanterns.len(), 2, "it goes with its bearer");
+    }
+}

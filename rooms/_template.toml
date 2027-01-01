@@ -37,8 +37,8 @@ entrance = { at = [5, 9], facing = "south" }   # a gap cell in the outer wall, a
 # ...5-25 real lines...
 # '''
 
-# What is heard here (all optional): `music` is a track of sound/music.toml (plaza, town, depths,
-# forge, abyss, boss, trials) or of your game's own SOUNDS, `intensity` how much of it plays (0 calm
+# What is heard here (all optional): `music` is a track of sound/music.toml (plaza, town, meadow,
+# depths, forge, abyss, boss, trials) or of your game's own SOUNDS, `intensity` how much of it plays (0 calm
 # .. 1 a fight), `echo` how long the room rings (0 a closet .. 1 a cathedral) and `wet` how loud.
 # [sound]
 # music = "plaza"
@@ -132,7 +132,8 @@ blocks = [{ y0 = -0.5, y1 = 0, color = "#c8c8c8" }, { y0 = 0, y1 = 1.0, color = 
 #   camera = { set = { tilt = 90, ortho = true }, sweep = [{ param = "tilt", from = 90,
 #              to = 10, period = 12 }], flip_ortho = 6 }  pads (sticky) / camera zones (inside)
 #   water: swim below y1 (its surface ripples: a CPU wave simulation; neighbouring water tiles
-#   with the same top that form a rectangle ripple as one surface). kill: back to the last checkpoint.
+#   with the same top that form a rectangle ripple as one surface); `color` is the water's
+#   ("#3f88c5" if not given; "#16324f" for night). kill: back to the last checkpoint.
 
 # Free text anywhere (layout space: x = column, y = height, z = row).
 # [[label]]

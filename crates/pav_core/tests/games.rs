@@ -157,6 +157,28 @@ fn everyone_stays_who_is_there() {
     assert_eq!(sim.run_bot(60 * 60).0, Outcome::Won);
 }
 
+/// Against each other nobody can end the match by getting caught: the lives are not in it, the
+/// shards are, each player's own.
+#[test]
+fn playing_against_each_other_nobody_is_out() {
+    let mut sim = Sim::new("starter", 5).unwrap();
+    sim.state.players.versus = true;
+    sim.join(1, "");
+    // Player 1 walks into the slimes again and again.
+    let game = |sim: &Sim| sim.play().unwrap().get::<pav_core::games::starter::Starter>().unwrap().clone();
+    for _ in 0..12 {
+        let slime = game(&sim).slimes[0];
+        let (at, me) = (sim.feet(slime).unwrap(), sim.players()[1].id);
+        sim.set_position(me, at);
+        sim.run(150, &InputFrame::default());
+    }
+    assert_eq!(sim.outcome(), Outcome::Playing, "the match goes on");
+    let (outcome, _) = sim.run_bot(60 * 60);
+    assert_eq!(outcome, Outcome::Won, "until every shard is taken");
+    let total: f64 = sim.scores().iter().map(|s| s.1).sum();
+    assert_eq!(total as usize, game(&sim).total, "each shard counts for one: {:?}", sim.scores());
+}
+
 /// A second place beside the level: everybody goes, only that place is there, and both keep what
 /// happened in them.
 #[test]

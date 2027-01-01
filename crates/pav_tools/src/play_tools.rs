@@ -10,8 +10,14 @@ use crate::session::Session;
 use crate::tools::{Args, Output, get_bool, get_str, get_u64};
 
 /// As many players as `n` in one world (`Game::SEATS`).
-fn fill(sim: &mut Sim, n: u64) -> Result<()> {
+fn fill(sim: &mut Sim, n: u64, versus: Option<bool>) -> Result<()> {
     let seats = sim.play().map_or(1, |g| g.seats());
+    if let Some(v) = versus {
+        if v && seats < 2 {
+            bail!("versus=true: this game seats one (`const SEATS`)");
+        }
+        sim.state.players.versus = v;
+    }
     if n > seats as u64 {
         bail!("players={n}: this game seats {seats} in one world (`const SEATS`)");
     }
@@ -28,7 +34,8 @@ fn fill(sim: &mut Sim, n: u64) -> Result<()> {
 
 /// `play`: the running game's HUD, outcome and state; `choose=N` takes a row of its menu;
 /// `bot=true` lets its bot play on; `seeds=N` plays fresh runs on seeds 1..N with the bot and leaves the session alone;
-/// `players=N` has so many in one world, each played by the bot; `set=KEY` (or `KEY/marker`) goes to
+/// `players=N` has so many in one world, each played by the bot (`versus=true`: against each other);
+/// `set=KEY` (or `KEY/marker`) goes to
 /// another place of it (`Sim::enter_set`).
 pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
     let keys = || GAMES.iter().map(|g| g.key).collect::<Vec<_>>().join(", ");
@@ -36,6 +43,7 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         bail!("no game is running: `load scene=<key>` with one of: {}", keys());
     };
     let bot = get_bool(a, "bot", false)?;
+    let versus = a.contains_key("versus").then(|| get_bool(a, "versus", false)).transpose()?;
     let ticks = get_u64(a, "ticks", 3600)?;
     let hz = s.sim.config.tick_rate.hz() as f64;
     if a.contains_key("seeds") {
@@ -45,14 +53,18 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         let n = get_u64(a, "seeds", 1)?.clamp(1, 200);
         let scene = s.sim.state.scene.clone();
         let (mut runs, mut not_won) = (Vec::new(), Vec::new());
-        let mut wins = 0;
+        let (mut wins, mut ends) = (0, std::collections::BTreeSet::new());
         for seed in 1..=n {
             let mut sim = Sim::new(&scene, seed)?;
             // (The level as the file has it now, with what `set` changed on top.)
             sim.retune(&s.sim.tuned());
-            fill(&mut sim, get_u64(a, "players", 1)?)?;
+            fill(&mut sim, get_u64(a, "players", 1)?, versus)?;
             let (outcome, played) = sim.run_bot(ticks);
-            runs.push(json!([seed, outcome, round2(played as f64 / hz)]));
+            ends.insert((played, sim.play().map(|g| g.status(&sim).to_string())));
+            runs.push(match versus {
+                Some(true) => json!([seed, outcome, round2(played as f64 / hz), sim.scores()]),
+                _ => json!([seed, outcome, round2(played as f64 / hz)]),
+            });
             if outcome == Outcome::Won {
                 wins += 1;
             } else {
@@ -60,13 +72,19 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
                 not_won.push(json!({ "seed": seed, "status": sim.play().map(|g| g.status(&sim)) }));
             }
         }
-        return Ok(Output::Json(json!({
+        let mut reply = json!({
             "game": key,
             "wins": format!("{wins}/{n}"),
-            "cols": "seed outcome seconds",
+            "cols": if versus == Some(true) { "seed outcome seconds [seat, score]" } else { "seed outcome seconds" },
             "runs": runs,
             "not_won": not_won,
-        })));
+        });
+        if n > 1 && ends.len() == 1 {
+            reply["note"] = json!(
+                "every seed went the same way to the tick: nothing in the rules draws from `sim.state.rng`, so more seeds test nothing"
+            );
+        }
+        return Ok(Output::Json(reply));
     }
     if a.contains_key("choose") {
         let row = get_u64(a, "choose", 1)?;
@@ -83,7 +101,7 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         s.keep_events();
         s.sync_camera();
     }
-    fill(&mut s.sim, get_u64(a, "players", 1)?)?;
+    fill(&mut s.sim, get_u64(a, "players", 1)?, versus)?;
     if let Some(to) = get_str(a, "set") {
         let (key, at) = to.split_once('/').unwrap_or((to, ""));
         if !s.sim.enter_set(key, at) {
