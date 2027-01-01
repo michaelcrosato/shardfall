@@ -100,6 +100,14 @@ impl Default for CameraRig {
 /// Farther than this in a frame, what the camera follows has gone elsewhere (m).
 pub const FAR: f32 = 24.0;
 
+/// How much of the picture is for those who are to be in it (`CameraRig::take_in`), from its middle to each edge: the
+/// sides, the top, and the bottom, where the bars are.
+const SIDES: f32 = 0.88;
+const TOP: f32 = 0.84;
+const BOTTOM: f32 = 0.72;
+/// How tall whoever stands there is taken to be.
+const TALL: f32 = 1.9;
+
 impl CameraRig {
     pub fn new(params: CameraParams) -> Self {
         Self { params, target: Vec3::ZERO, initialized: false, blend: None, max_reach: f32::INFINITY, own: None }
@@ -143,6 +151,45 @@ impl CameraRig {
     pub fn snap(&mut self, focus: Vec3) {
         self.target = focus;
         self.initialized = true;
+    }
+
+    /// Where to look, and from how far, to have everybody in the picture (by their feet), with the bars at its edges over
+    /// nobody: at `focus` from `near` if that does, else as little beside it and farther back as it takes.
+    pub fn take_in(&self, feet: &[Vec3], focus: Vec3, near: f32, aspect: f32) -> (Vec3, f32) {
+        let p = self.current();
+        let (f, u, r) = (self.forward(), self.up(), self.ground_axes().1);
+        let tan = (Self::fov(p.fov, aspect) * 0.5).tan();
+        let (side, top, bottom) = (tan * aspect * SIDES, tan * TOP, tan * BOTTOM);
+        // In the camera's own axes: right, up, and away from it.
+        let axes = |q: Vec3| Vec3::new(q.dot(r), q.dot(u), q.dot(f));
+        let points = || feet.iter().flat_map(|q| [*q, *q + Vec3::Y * TALL]).map(axes);
+        let most = |of: &dyn Fn(Vec3) -> f32| points().map(of).fold(f32::NEG_INFINITY, f32::max);
+        let least = |of: &dyn Fn(Vec3) -> f32| points().map(of).fold(f32::INFINITY, f32::min);
+        if feet.is_empty() {
+            return (focus, near);
+        }
+        let look = focus + Vec3::Y * p.height_offset;
+        let eye = axes(look - f * near);
+        // Each edge of the picture is a plane through the eye that everybody is on the right side of: from how far that
+        // can be, and there, between which two the eye may be.
+        let (back, [x0, x1, y0, y1]) = if p.ortho {
+            let wide = (most(&|q| q.x) - least(&|q| q.x)) / (2.0 * side);
+            let d = near.max(wide).max((most(&|q| q.y) - least(&|q| q.y)) / (top + bottom));
+            let edges =
+                [most(&|q| q.x) - d * side, least(&|q| q.x) + d * side, most(&|q| q.y) - d * top, least(&|q| q.y) + d * bottom];
+            (d - near, edges)
+        } else {
+            let (x0, x1) = (most(&|q| q.x - q.z * side), least(&|q| q.x + q.z * side));
+            let (y0, y1) = (most(&|q| q.y - q.z * top), least(&|q| q.y + q.z * bottom));
+            let z = eye.z.min((x1 - x0) / (2.0 * side)).min((y1 - y0) / (top + bottom));
+            (eye.z - z, [x0 + z * side, x1 - z * side, y0 + z * top, y1 - z * bottom])
+        };
+        let (x, y) = (eye.x.min(x1).max(x0), eye.y.min(y1).max(y0));
+        let eye = r * x + u * y + f * (eye.z - back);
+        // (What it looks at stays at its height, wherever the picture is tilted down at all.)
+        let far = if f.y < -0.05 { (eye.y - look.y) / -f.y } else { near + back };
+        let at = eye + f * far - Vec3::Y * p.height_offset;
+        (at, if p.ortho { near + back } else { far })
     }
 
     /// Horizontal forward (camera looking direction flattened), and right.
@@ -268,5 +315,35 @@ impl CameraRig {
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
         let d = self.data(aspect);
         d.proj * d.view
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everybody is in the picture, from head to foot, however the screen is shaped and the camera stands; and who stands
+    /// together is looked at as one is.
+    #[test]
+    fn everybody_is_in_the_picture() {
+        let spread = [Vec3::new(5.0, 0.0, 0.0), Vec3::new(-6.0, 0.0, -14.0), Vec3::new(5.0, 1.0, 14.0)];
+        let setups = CameraParams::PRESETS.iter().filter(|p| !matches!(p.0, "side view" | "close 3rd person"));
+        for ((name, preset), aspect) in setups.flat_map(|p| [0.56, 1.33, 1.78, 2.4].map(|a| (p, a))) {
+            let params = preset();
+            let (near, focus) = (params.distance, Vec3::new(1.0, 0.9, 0.0));
+            let mut rig = CameraRig::new(params);
+            let (at, far) = rig.take_in(&spread, focus, near, aspect);
+            rig.params.distance = far;
+            rig.snap(at);
+            let to_screen = rig.view_proj(aspect);
+            for q in spread.iter().flat_map(|q| [*q, *q + Vec3::Y * TALL]) {
+                let s = to_screen.project_point3(q);
+                assert!(s.x.abs() < SIDES + 0.01 && s.y < TOP + 0.01 && s.y > -BOTTOM - 0.01, "{name} at {aspect}: {q} at {s}");
+            }
+            assert!(far > near * 0.6 && far < near * 6.0, "{name} at {aspect}: from {far}, not {near}");
+            let together = [Vec3::new(1.5, 0.0, 0.5), Vec3::new(0.5, 0.0, -0.5)];
+            let (at, far) = rig.take_in(&together, focus, near, aspect);
+            assert!(at.distance(focus) < 1e-3 && (far - near).abs() < 1e-3, "{name} at {aspect}: {at} from {far}");
+        }
     }
 }

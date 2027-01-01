@@ -310,7 +310,8 @@ contract. This is an authoring/preview stage; gameplay spawning of these rigs is
   (`history::Act`: settings, teleports, a loaded hero, other players joining, playing and
   leaving); `record_save` plays the recording at once and says `matches: false` when something
   else changed the world (`spawn`, `give`): `snapshot_save` after it, `snapshot_load` it, and the
-  recording starts there. The game saves `replays/last.replay.json` from the tuning panel.
+  recording starts there. The last half hour at least is kept, an hour at most. The game saves
+  `replays/last.replay.json` from the tuning panel.
 - One-shot calls accept `scene=`, `seed=` and `ticks=` to set up the session first (`ticks=` is the
   tool's own where it takes one: `play`, `input`, `bench`, `audio_capture`).
 - `pav repl` keeps one session across lines (lines are `tool key=value ...`; `#` = comment).

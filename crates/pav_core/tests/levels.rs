@@ -3,7 +3,7 @@
 //! ice, crumbling floors, wells, chests, time bubbles), the way down opens when the boss
 //! falls, waypoints and travel work, and rewind stays exact in a level.
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use pav_core::arpg::combat::Team;
 use pav_core::arpg::data::data;
 use pav_core::arpg::mechanics::{ChestState, FeatureKind};
@@ -713,4 +713,40 @@ fn a_rounds_levels_are_the_same_for_everybody() {
     };
     let (one, other) = (foes(0), foes(77));
     assert!(one.len() > 15 && one == other, "{} and {}", one.len(), other.len());
+}
+
+/// The way on leads from where the hero is: past a shortcut, not back to the rooms it left out.
+#[test]
+fn a_shortcut_is_not_taken_back() {
+    let mut sim = level_sim(4, 7);
+    let (gate, to) = level(&sim)
+        .features
+        .iter()
+        .find_map(|f| match f.kind {
+            FeatureKind::Gate { .. } => Some((f.pos, f.room)),
+            _ => None,
+        })
+        .unwrap();
+    put_hero(&mut sim, gate);
+    sim.run(30, &InputFrame::default());
+    let l = &level(&sim).layout;
+    let at = |sim: &Sim| hero_feet(sim);
+    let here = l.place_of(Vec2::new(at(&sim).x, at(&sim).z)).unwrap();
+    assert_ne!(here, to, "it folds the map");
+    let exit = l.rooms[l.exit].rect.center();
+    let left = l.steps(here, l.exit).unwrap().len();
+    // (Shown again after a while without anything new.)
+    let mut g = sim.state.game.take().unwrap();
+    g.actors.retain(|_, a| a.team == Team::Hero);
+    sim.state.game = Some(g);
+    sim.run(60 * 16, &InputFrame::default());
+    let way = sim.frame().game.unwrap().level.as_ref().unwrap().way.expect("it is shown");
+    let next = l_steps_from(&sim, way, exit);
+    assert!(next <= left, "{next} rooms from there, {left} from here");
+}
+
+/// How many rooms lie between a spot and the room with that middle.
+fn l_steps_from(sim: &Sim, from: Vec3, to: Vec2) -> usize {
+    let l = &level(sim).layout;
+    l.steps(l.place_of(Vec2::new(from.x, from.z)).unwrap(), l.place_of(to).unwrap()).unwrap().len()
 }

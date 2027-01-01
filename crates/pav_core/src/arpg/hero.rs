@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::combat::Rarity;
 use super::data::Data;
-use super::items::{EquipSlot, Item, Slot};
+use super::items::{EquipSlot, Item};
 use super::powers::Power;
 use super::stats::{Base, Mods, Sheet, Stat};
 use crate::puppet::WeaponKind;
@@ -112,6 +112,7 @@ impl Default for Hero {
                     name: "Rusted Sword".into(),
                     mods: Vec::new(),
                     unique: String::new(),
+                    lent: false,
                 }),
                 None,
                 None,
@@ -138,15 +139,28 @@ impl Default for Hero {
     }
 }
 
-/// Where an item goes among what is worn. A ring: on the empty hand, else in place of the lesser one, which is also the
-/// one it is compared with.
+/// Where an item goes among what is worn. A ring: on the empty hand, else in place of the lesser one (`Item::score`, then
+/// what it sells for), which is also the one it is compared with and is said to be better than (`items::upgrade`).
 pub fn slot_among(worn: &[Option<Item>], d: &Data, item: &Item) -> EquipSlot {
-    match item.slot(d) {
-        Slot::Ring => {
-            let worth = |s: EquipSlot| worn.get(s.index()).and_then(|i| i.as_ref()).map_or(0, |i| i.value() + 1);
-            if worth(EquipSlot::Ring2) < worth(EquipSlot::Ring1) { EquipSlot::Ring2 } else { EquipSlot::Ring1 }
-        }
-        s => EquipSlot::ALL.iter().copied().find(|e| e.slot() == s).unwrap_or(EquipSlot::Weapon),
+    let worth = |s: EquipSlot| {
+        let on = worn.get(s.index()).and_then(|i| i.as_ref());
+        on.map_or((f32::NEG_INFINITY, 0), |i| (i.score(d), i.value()))
+    };
+    let lesser = |a: &EquipSlot, b: &EquipSlot| {
+        let (a, b) = (worth(*a), worth(*b));
+        a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
+    };
+    EquipSlot::ALL.into_iter().filter(|e| e.slot() == item.slot(d)).min_by(lesser).unwrap_or(EquipSlot::Weapon)
+}
+
+/// Where else something comes off when `item` is worn at `slot`: two-handed weapons and off-hands exclude each other.
+pub fn also_off(worn: &[Option<Item>], d: &Data, item: &Item, slot: EquipSlot) -> Option<EquipSlot> {
+    let two_hand = |it: &Item| it.base_def(d).is_some_and(|b| b.two_hand);
+    let at = |s: EquipSlot| worn.get(s.index()).and_then(|i| i.as_ref());
+    match slot {
+        EquipSlot::Weapon if two_hand(item) => at(EquipSlot::Offhand).map(|_| EquipSlot::Offhand),
+        EquipSlot::Offhand => at(EquipSlot::Weapon).filter(|w| two_hand(w)).map(|_| EquipSlot::Weapon),
+        _ => None,
     }
 }
 
@@ -291,6 +305,12 @@ impl Hero {
         self.inventory.push(it);
     }
 
+    /// Something of theirs comes back to them: into the bag, or into the stash where that is full.
+    pub(crate) fn keep(&mut self, mut it: Item) {
+        it.id = self.new_id();
+        if self.bag_full() { self.stash.push(it) } else { self.inventory.push(it) }
+    }
+
     /// Which playable character this hero is (`Hero::character`, "" meaning the first).
     pub fn character_key<'a>(&'a self, d: &'a Data) -> &'a str {
         d.character(&self.character).map_or(self.character.as_str(), |c| c.key.as_str())
@@ -433,17 +453,9 @@ impl Hero {
                 slot = super::lines::equip_slot_name(slot)
             ));
         }
-        let two_hand = |it: &Item| it.base_def(d).is_some_and(|b| b.two_hand);
-        // Two-handed weapons and off-hands exclude each other: the other one goes to the bag.
-        let mut also = None;
-        if slot == EquipSlot::Weapon && two_hand(&self.inventory[i]) {
-            also = Some(EquipSlot::Offhand);
-        }
-        if slot == EquipSlot::Offhand && self.worn(EquipSlot::Weapon).is_some_and(two_hand) {
-            also = Some(EquipSlot::Weapon);
-        }
-        let freed =
-            self.equipment[slot.index()].is_some() as usize + also.is_some_and(|s| self.equipment[s.index()].is_some()) as usize;
+        // (What comes off besides goes to the bag too.)
+        let also = also_off(&self.equipment, d, &self.inventory[i], slot);
+        let freed = self.equipment[slot.index()].is_some() as usize + also.is_some() as usize;
         if self.inventory.len() - 1 + freed > INVENTORY_SIZE {
             return Err(crate::t!("error.bag_full"));
         }

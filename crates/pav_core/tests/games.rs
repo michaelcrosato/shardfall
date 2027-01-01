@@ -239,17 +239,23 @@ body = "dynamic"
     // (Long enough for a snapshot: what a test puts there by hand is not in the recorded history.)
     sim.run(90, &InputFrame::default());
     let moved = sim.state.entities.get(barrel).unwrap().pos;
+    // Somebody lives here.
+    let keeper = sim.spawn_character("keeper", door + Vec3::new(3.0, 0.0, 1.0));
+    sim.run(30, &InputFrame::default());
+    let stands = sim.feet(keeper).unwrap();
     let (tick, hash) = (sim.state.tick, sim.state_hash());
     sim.run(1, &InputFrame::default());
 
     assert!(sim.enter_set("starter", ""));
     sim.run(30, &InputFrame::default());
+    assert!(sim.feet(keeper).is_none(), "the keeper stays behind");
     assert_eq!((ids(&sim), sim.config.movement.speed), (above.clone(), speed), "the level as it was left");
     assert!(sim.enter_set("cellar", ""));
     sim.run(1, &InputFrame::default());
     let at = sim.state.entities.get(barrel).expect("the barrel is still here").pos;
     assert!(Vec3::new(at.x - moved.x, 0.0, at.z - moved.z).length() < 0.1, "where it was pushed: {at}");
     assert!(sim.state.entities.get(coin).is_some());
+    assert!(sim.feet(keeper).is_some_and(|f| f.distance(stands) < 0.05), "and is where they were");
     // Time goes back over the doors and on through them again, exactly.
     let (end, last) = (sim.state.tick, sim.state_hash());
     assert!(sim.rewind_to(tick));

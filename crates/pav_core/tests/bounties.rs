@@ -92,3 +92,35 @@ fn arriving_is_no_deed() {
         assert!(g.hero.bounty.is_some_and(|b| b.done == 0) && g.hero.bounties == 0 && g.loot.is_empty(), "seed {seed}");
     }
 }
+
+/// Friends on one screen do it together: a guest's kills count, and it pays.
+#[test]
+fn a_guests_deeds_count() {
+    let mut sim = Sim::new("arena", 4).unwrap();
+    sim.join(1, "kestrel");
+    sim.set_party_level(1, 5);
+    sim.step(&InputFrame::default());
+    set(&mut sim, "slay", 2);
+    sim.state.game.as_mut().unwrap().arena = None;
+    let (hero, guest) = (sim.state.player.unwrap(), sim.state.game.as_ref().unwrap().party[0].id.unwrap());
+    let feet = sim.feet(guest).unwrap();
+    for k in 0..2 {
+        let at = feet + glam::Vec3::new(1.2, 0.0, k as f32 * 0.6);
+        let id = sim.spawn_monster("ghoul", 1, Rarity::Normal, at, 7).unwrap();
+        sim.state.game.as_mut().unwrap().actors.get_mut(&id).unwrap().life = 0.5;
+    }
+    sim.set_position(hero, feet - glam::Vec3::X * 9.0);
+    let strike = InputFrame {
+        pressed: pav_core::input::buttons::PRIMARY,
+        held: pav_core::input::buttons::PRIMARY,
+        aim: Some(feet + glam::Vec3::X),
+        ..Default::default()
+    };
+    for _ in 0..240 {
+        sim.steer(1, strike);
+        sim.step(&InputFrame::default());
+    }
+    let g = sim.state.game.as_ref().unwrap();
+    assert_eq!((g.hero.bounties, g.party[0].hero.kills), (1, 2));
+    assert!(g.hero.bounty.is_some_and(|b| b.deed != Deed::Slay) && g.party[0].hero.bounty.is_none());
+}

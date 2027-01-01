@@ -407,3 +407,66 @@ fn no_mana_is_said_once_a_second() {
     }
     assert!((2..=4).contains(&words), "{words} in three seconds");
 }
+
+/// Every passive for one skill changes something that skill does.
+#[test]
+fn every_skill_passive_does_something() {
+    use pav_core::arpg::data::Behavior as B;
+    use pav_core::arpg::skills::tuned;
+    let d = data();
+    // What each kind of skill goes by, besides its damage, cost, time and cooldown.
+    let goes_by = |s: &pav_core::arpg::data::SkillDef| -> Vec<f32> {
+        let of = match s.behavior {
+            B::Melee => vec![s.range, s.angle],
+            B::Projectile => vec![s.range, s.radius, s.explode, s.count as f32, s.pierce as f32, s.chain as f32],
+            B::Wave => vec![s.radius, s.count as f32],
+            B::Rain => vec![s.range, s.radius, s.scatter, s.count as f32],
+            B::Dash | B::Blink => vec![s.range],
+            _ => vec![s.radius, s.duration],
+        };
+        let hurts = s.effect > 0.0 || s.base[1] > 0.0;
+        let blow = if hurts { [s.effect, s.base[1], s.ailment, s.element as u8 as f32] } else { [0.0; 4] };
+        of.into_iter().chain(blow).chain([s.cost, s.time, s.cooldown]).collect()
+    };
+    let mut some = 0;
+    for t in d.tree.nodes.iter().flat_map(|n| &n.tweaks).filter(|t| t.skill != "*") {
+        let def = d.skill(d.skill_id(&t.skill).unwrap());
+        assert_ne!(goes_by(&tuned(def, std::slice::from_ref(t))), goes_by(def), "{t:?}");
+        some += 1;
+    }
+    assert!(some >= 48, "there are {some}");
+}
+
+/// Blink puts the hero on the ground, not over it.
+#[test]
+fn blink_lands_on_the_ground() {
+    let mut sim = arena(5);
+    sim.state.game.as_mut().unwrap().hero.bar[0] = "blink".into();
+    let (from, mut up) = (hero_feet(&sim), 0.0f32);
+    let aim = Some(from + Vec3::X * 5.0);
+    sim.step(&InputFrame { pressed: buttons::PRIMARY, held: buttons::PRIMARY, aim, ..Default::default() });
+    for _ in 0..60 {
+        sim.step(&InputFrame { aim, ..Default::default() });
+        up = up.max(hero_feet(&sim).y - from.y);
+    }
+    assert!(hero_feet(&sim).x - from.x > 3.0 && up < 0.1, "{up} m up");
+}
+
+/// Another difficulty holds at once: for the hero and for the monsters there are, as hurt as they were.
+#[test]
+fn difficulty_holds_at_once() {
+    let mut sim = arena(5);
+    let foe = sim.spawn_monster("ghoul", 5, Rarity::Normal, hero_feet(&sim) + Vec3::X * 30.0, 7).unwrap();
+    let hero = sim.state.player.unwrap();
+    sim.run(2, &InputFrame::default());
+    let life = |sim: &Sim| [hero, foe].map(|id| (game(sim).actors[&id].life, game(sim).actors[&id].sheet.life_max));
+    let half = life(&sim)[1].1 * 0.5;
+    sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap().life = half;
+    let was = life(&sim);
+    sim.config.difficulty.player_life = 2.0;
+    sim.config.difficulty.enemy_life = 0.5;
+    sim.step(&InputFrame::default());
+    let is = life(&sim);
+    assert!((is[0].1 / was[0].1 - 2.0).abs() < 0.01 && (is[0].0 / is[0].1 - was[0].0 / was[0].1).abs() < 0.01, "{was:?} {is:?}");
+    assert!((is[1].1 / was[1].1 - 0.5).abs() < 0.01 && (is[1].0 / is[1].1 - 0.5).abs() < 0.01, "{was:?} {is:?}");
+}

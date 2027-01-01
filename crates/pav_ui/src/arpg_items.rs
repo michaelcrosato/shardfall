@@ -34,6 +34,9 @@ pub struct GameUi {
     pub touch: bool,
     /// Touch: the item picked, and where it is.
     picked: Option<(u32, Picked)>,
+    /// Where there is no room for two windows side by side (`turns`): the bag's turn, and not the shop's or
+    /// the stash's it is open with.
+    bag_turn: bool,
     /// The skill bar slot whose chooser is open (`skill_chooser`), and the one opened last (the
     /// pad comes back to its row) with the frame its chooser closed.
     choosing: Option<u8>,
@@ -95,6 +98,9 @@ fn grid_fit(ctx: &egui::Context, touch: bool, cols: usize, size: f32, gap: f32) 
 fn touch_room(ctx: &egui::Context) -> f32 {
     ctx.content_rect().width() - 16.0 - ctx.global_style().spacing.window_margin.sum().x - 14.0
 }
+
+/// The narrowest touch screen with room for the bag and a shop or the stash side by side.
+const TWO_WINDOWS: f32 = 800.0;
 
 /// Where a tab of the hero's panels asked to turn (egui's temp data): read once the panels are
 /// drawn.
@@ -366,24 +372,39 @@ pub fn item_tooltip(ui: &mut egui::Ui, d: &Data, it: &Item, title: Option<&str>)
     ui.label(RichText::new(t!("item.sells_for", count = it.value())).small().color(Color32::from_rgb(220, 180, 80)));
 }
 
-/// What wearing `new` instead of `old` changes (stat by stat, plus weapon damage and armour).
-fn compare(ui: &mut egui::Ui, d: &Data, new: &Item, old: Option<&Item>) {
+/// What wearing `new` changes, with everything that comes off for it: stat by stat, plus weapon damage and armour.
+fn compare(ui: &mut egui::Ui, d: &Data, inv: &InvView, new: &Item) {
+    use pav_core::arpg::hero::{WeaponStats, also_off, slot_among};
+    let worn = |s: EquipSlot| inv.equipment.get(s.index()).and_then(|e| e.as_ref());
+    let to = slot_among(&inv.equipment, d, new);
+    let also = also_off(&inv.equipment, d, new, to);
     let ns = new.stats(d);
-    let os = old.map(|o| o.stats(d)).unwrap_or_default();
     let mut diff = Mods::default();
     diff.merge(&ns.mods);
-    for (s, v) in &os.mods.0 {
-        diff.add(*s, -v);
+    let mut lost = None;
+    for o in worn(to).into_iter().chain(also.and_then(worn)) {
+        let os = o.stats(d);
+        os.mods.0.iter().for_each(|(s, v)| diff.add(*s, -v));
+        lost = lost.or(os.power);
     }
     ui.separator();
     ui.label(
-        RichText::new(if old.is_some() { t!("compare.instead") } else { t!("compare.wear") })
+        RichText::new(if worn(to).is_some() { t!("compare.instead") } else { t!("compare.wear") })
             .small()
             .color(Color32::from_white_alpha(150)),
     );
-    if new.slot(d) == Slot::Weapon {
-        let nd = (ns.phys[0] + ns.phys[1]) * 0.5 * ns.aps;
-        let od = (os.phys[0] + os.phys[1]) * 0.5 * os.aps;
+    if let Some(o) = also.and_then(worn) {
+        line(ui, -1.0, &t!("compare.also", item = lines::item_name(d, o)));
+    }
+    // The hand's damage: another weapon's, or bare hands' where an off-hand takes a two-handed one off.
+    let disarms = also == Some(EquipSlot::Weapon);
+    if to == EquipSlot::Weapon || disarms {
+        let dps = |w: Option<&Item>| {
+            let bare = WeaponStats::fists();
+            let (phys, aps) = w.map(|w| w.stats(d)).map_or((bare.phys, bare.aps), |s| (s.phys, s.aps));
+            (phys[0] + phys[1]) * 0.5 * aps
+        };
+        let (nd, od) = (dps((!disarms).then_some(new)), dps(worn(EquipSlot::Weapon)));
         let value = ((nd - od).abs() * 10.0).round() / 10.0;
         line(ui, nd - od, &if nd >= od { t!("compare.dps_more", value = value) } else { t!("compare.dps_less", value = value) });
     }
@@ -400,11 +421,11 @@ fn compare(ui: &mut egui::Ui, d: &Data, new: &Item, old: Option<&Item>) {
         };
         line(ui, *v, &text);
     }
-    if !any && new.slot(d) != Slot::Weapon {
+    if !any && to != EquipSlot::Weapon && !disarms {
         ui.label(RichText::new(t!("compare.none")).small());
     }
-    if ns.power != os.power {
-        if let Some(p) = os.power {
+    if ns.power != lost {
+        if let Some(p) = lost {
             line(ui, -1.0, &t!("compare.lose", what = p.describe_piece()));
         }
         if let Some(p) = ns.power {
@@ -486,10 +507,37 @@ impl GameUi {
             self.panel_spot = g.near;
             if matches!(s.kind, SpotKind::Vendor | SpotKind::Stash | SpotKind::Gamble) && self.panel.is_some() {
                 self.inventory = true;
+                self.bag_turn = false;
             }
             return None;
         }
         self.offer.take().map(|(id, to)| GameCmd::EquipTo(id, to.index() as u8))
+    }
+
+    /// The bag and the shop or stash it is open with take turns on a screen too narrow for both (a phone held
+    /// upright): the name of the other window.
+    fn turns(&self, ctx: &egui::Context) -> Option<String> {
+        let name = match self.panel? {
+            SpotKind::Vendor => "spot.smith",
+            SpotKind::Stash => "spot.stash",
+            SpotKind::Gamble => "spot.gambler",
+            _ => return None,
+        };
+        (self.touch && self.inventory && ctx.content_rect().width() < TWO_WINDOWS).then(|| t!(name))
+    }
+
+    /// Where they take turns, the two as tabs along the top of whichever is shown.
+    fn turn_tabs(&mut self, ui: &mut egui::Ui) {
+        let Some(other) = self.turns(ui.ctx()) else { return };
+        ui.horizontal(|ui| {
+            for (bag, name) in [(false, other), (true, t!("panel.tab.bag"))] {
+                if ui.add(egui::Button::selectable(bag == self.bag_turn, name)).clicked() && bag != self.bag_turn {
+                    self.bag_turn = bag;
+                    self.picked = None;
+                }
+            }
+        });
+        ui.separator();
     }
 
     /// The name of the find on offer and its colour (the touch screen's use button wears it).
@@ -542,7 +590,9 @@ impl GameUi {
                 out.extend(self.interact(g));
             }
         }
-        if self.inventory {
+        // (Asked once: a tab pressed in one of them shows the other from the next frame on.)
+        let turns = self.turns(ctx).map(|_| self.bag_turn);
+        if self.inventory && turns != Some(false) {
             self.inventory_window(ctx, &d, &inv, &mut out);
         }
         if self.character {
@@ -576,12 +626,12 @@ impl GameUi {
                 Color32::from_rgb(255, 215, 120),
             );
         }
-        match self.panel {
+        match self.panel.filter(|_| turns != Some(true)) {
             Some(SpotKind::Vendor) => self.vendor_window(ctx, &d, &inv, &mut out),
             Some(SpotKind::Stash) => self.stash_window(ctx, &d, &inv, &mut out),
             Some(SpotKind::Portal) => self.portal_window(ctx, g, &mut out),
             Some(SpotKind::Exhibit) => self.exhibit_window(ctx, g, &mut out),
-            Some(SpotKind::Gamble) => self.gamble_window(ctx, &inv, &mut out),
+            Some(SpotKind::Gamble) => self.gamble_window(ctx, &d, &inv, &mut out),
             Some(SpotKind::Alchemist) => self.alchemist_window(ctx, &inv, &mut out),
             Some(SpotKind::Hero) => self.hero_window(ctx, &d, &inv, g, &mut out),
             Some(SpotKind::Exit | SpotKind::Omen | SpotKind::Chest | SpotKind::Gate) | None => {}
@@ -624,74 +674,74 @@ impl GameUi {
             .order(egui::Order::Foreground)
             .anchor(Align2::CENTER_CENTER, EVec2::ZERO)
             .max_width((screen.width() - 24.0).min(380.0))
+            .default_height(screen.height() - 40.0)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().max_height(screen.height() - 40.0).show(ui, |ui| {
+                // (What can be done with it stays in sight under what it is, however much there is to say.)
+                egui::ScrollArea::vertical().max_height(screen.height() - 150.0).show(ui, |ui| {
                     let worn = worn_for(inv, d, &it);
                     let title = if let Picked::Worn(s) = from { EquipSlot::from_index(s).map(slot_title) } else { None };
                     item_tooltip(ui, d, &it, title.as_deref());
-                    if !matches!(from, Picked::Worn(_)) {
-                        compare(ui, d, &it, worn);
+                    if matches!(from, Picked::Worn(_)) {
+                        return;
                     }
-                    ui.separator();
-                    ui.horizontal_wrapped(|ui| {
-                        match from {
-                            Picked::Bag => {
-                                if ui.button(t!("item.wear")).clicked() {
-                                    act(GameCmd::Equip(id), &mut keep);
-                                }
-                                if it.slot(d) == Slot::Ring && ui.button(t!("item.wear_right")).clicked() {
-                                    act(GameCmd::EquipTo(id, EquipSlot::Ring2.index() as u8), &mut keep);
-                                }
-                                if vendor && ui.button(t!("item.sell_for", count = it.value())).clicked() {
-                                    act(GameCmd::Sell(id), &mut keep);
-                                }
-                                if stash && ui.button(t!("item.stash")).clicked() {
-                                    act(GameCmd::Stash(id), &mut keep);
-                                }
-                                if ui.button(t!("item.drop")).clicked() {
-                                    act(GameCmd::Drop(id), &mut keep);
-                                }
-                            }
-                            Picked::Worn(slot) => {
-                                if ui.button(t!("item.take_off")).clicked() {
-                                    act(GameCmd::Unequip(slot as u8), &mut keep);
-                                }
-                            }
-                            Picked::Vendor => {
-                                let price = pav_core::arpg::cmd::buy_price(&it);
-                                if ui
-                                    .add_enabled(inv.gold >= price, egui::Button::new(t!("item.buy_for", count = price)))
-                                    .clicked()
-                                {
-                                    act(GameCmd::Buy(id), &mut keep);
-                                }
-                            }
-                            Picked::Buyback => {
-                                if ui
-                                    .add_enabled(
-                                        inv.gold >= it.value(),
-                                        egui::Button::new(t!("item.buy_back_for", count = it.value())),
-                                    )
-                                    .clicked()
-                                {
-                                    act(GameCmd::Buy(id), &mut keep);
-                                }
-                            }
-                            Picked::Stash => {
-                                if ui.button(t!("item.take")).clicked() {
-                                    act(GameCmd::Take(id), &mut keep);
-                                }
-                            }
-                        }
-                        if ui.button(t!("ui.close")).clicked() {
-                            keep = false;
-                        }
-                    });
-                    if let Some(w) = worn.filter(|_| matches!(from, Picked::Bag | Picked::Vendor | Picked::Stash)) {
+                    compare(ui, d, inv, &it);
+                    if let Some(w) = worn.filter(|_| !matches!(from, Picked::Buyback)) {
                         ui.separator();
                         item_tooltip(ui, d, w, Some(&t!("item.wearing")));
                     }
-                })
+                });
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    match from {
+                        Picked::Bag => {
+                            if ui.button(t!("item.wear")).clicked() {
+                                act(GameCmd::Equip(id), &mut keep);
+                            }
+                            if it.slot(d) == Slot::Ring && ui.button(t!("item.wear_right")).clicked() {
+                                act(GameCmd::EquipTo(id, EquipSlot::Ring2.index() as u8), &mut keep);
+                            }
+                            if vendor && ui.button(t!("item.sell_for", count = it.value())).clicked() {
+                                act(GameCmd::Sell(id), &mut keep);
+                            }
+                            if stash && ui.button(t!("item.stash")).clicked() {
+                                act(GameCmd::Stash(id), &mut keep);
+                            }
+                            if ui.button(t!("item.drop")).clicked() {
+                                act(GameCmd::Drop(id), &mut keep);
+                            }
+                        }
+                        Picked::Worn(slot) => {
+                            if ui.button(t!("item.take_off")).clicked() {
+                                act(GameCmd::Unequip(slot as u8), &mut keep);
+                            }
+                        }
+                        Picked::Vendor => {
+                            let price = pav_core::arpg::cmd::buy_price(&it);
+                            if ui.add_enabled(inv.gold >= price, egui::Button::new(t!("item.buy_for", count = price))).clicked() {
+                                act(GameCmd::Buy(id), &mut keep);
+                            }
+                        }
+                        Picked::Buyback => {
+                            if ui
+                                .add_enabled(
+                                    inv.gold >= it.value(),
+                                    egui::Button::new(t!("item.buy_back_for", count = it.value())),
+                                )
+                                .clicked()
+                            {
+                                act(GameCmd::Buy(id), &mut keep);
+                            }
+                        }
+                        Picked::Stash => {
+                            if ui.button(t!("item.take")).clicked() {
+                                act(GameCmd::Take(id), &mut keep);
+                            }
+                        }
+                    }
+                    if ui.button(t!("ui.close")).clicked() {
+                        keep = false;
+                    }
+                });
             });
         if !keep {
             self.picked = None;
@@ -714,6 +764,7 @@ impl GameUi {
                 if tabs {
                     panel_tabs(ui, 0, inv.points);
                 }
+                self.turn_tabs(ui);
                 // Paper doll.
                 let size = 54.0;
                 let (area, _) = ui.allocate_exact_size(EVec2::new(4.7 * (size + 8.0), 4.0 * (size + 6.0)), Sense::hover());
@@ -809,7 +860,7 @@ impl GameUi {
                                     ui.horizontal_top(|ui| {
                                         ui.vertical(|ui| {
                                             item_tooltip(ui, d, it, None);
-                                            compare(ui, d, it, worn_for(inv, d, it));
+                                            compare(ui, d, inv, it);
                                         });
                                         if let Some(w) = worn_for(inv, d, it) {
                                             ui.separator();
@@ -881,6 +932,7 @@ impl GameUi {
             .collapsible(false)
             .anchor(Align2::LEFT_CENTER, if self.touch { EVec2::new(8.0, TOUCH_DROP) } else { EVec2::new(16.0, -40.0) })
             .show(ctx, |ui| {
+                self.turn_tabs(ui);
                 ui.label(RichText::new(t!("vendor.greeting")).italics().color(Color32::from_rgb(200, 170, 130)));
                 ui.separator();
                 let (cols, size) = grid_fit(ctx, touch, 6, 50.0, 6.0);
@@ -907,7 +959,7 @@ impl GameUi {
                             }
                             item_card(self.pad, ui, resp, |ui| {
                                 item_tooltip(ui, d, it, None);
-                                compare(ui, d, it, worn_for(inv, d, it));
+                                compare(ui, d, inv, it);
                                 if self.pad {
                                     let buy = pav_core::t_rich!("vendor.buy_hint.pad", count = price);
                                     crate::glyph::rich_label(ui, &buy, 15.0, Color32::from_rgb(255, 205, 70));
@@ -974,6 +1026,7 @@ impl GameUi {
             .collapsible(false)
             .anchor(Align2::LEFT_CENTER, if self.touch { EVec2::new(8.0, TOUCH_DROP) } else { EVec2::new(16.0, -40.0) })
             .show(ctx, |ui| {
+                self.turn_tabs(ui);
                 egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                     let (cols, size) = grid_fit(ctx, touch, 10, 40.0, 4.0);
                     egui::Grid::new("stash").spacing(EVec2::splat(4.0)).min_col_width(size).show(ui, |ui| {
@@ -990,7 +1043,7 @@ impl GameUi {
                                 }
                                 item_card(self.pad, ui, resp, |ui| {
                                     item_tooltip(ui, d, it, None);
-                                    compare(ui, d, it, worn_for(inv, d, it));
+                                    compare(ui, d, inv, it);
                                 });
                             }
                             if (i + 1) % cols == 0 {
@@ -1016,7 +1069,7 @@ impl GameUi {
         }
     }
 
-    fn gamble_window(&mut self, ctx: &egui::Context, inv: &InvView, out: &mut Vec<GameCmd>) {
+    fn gamble_window(&mut self, ctx: &egui::Context, d: &Data, inv: &InvView, out: &mut Vec<GameCmd>) {
         let mut open = true;
         fit(egui::Window::new(t!("spot.gambler")).id(egui::Id::new("gamble")), ctx, self.touch)
             .open(&mut open)
@@ -1024,6 +1077,7 @@ impl GameUi {
             .collapsible(false)
             .anchor(Align2::LEFT_CENTER, if self.touch { EVec2::new(8.0, TOUCH_DROP) } else { EVec2::new(16.0, -40.0) })
             .show(ctx, |ui| {
+                self.turn_tabs(ui);
                 ui.label(RichText::new(t!("gamble.pitch")).italics());
                 ui.label(
                     RichText::new(t!("gamble.odds", magic = 60, rare = 22, unique = 3, levels = 2))
@@ -1031,7 +1085,7 @@ impl GameUi {
                         .color(Color32::from_white_alpha(150)),
                 );
                 ui.add_space(4.0);
-                egui::Grid::new("gamble").num_columns(2).spacing(EVec2::new(10.0, 6.0)).show(ui, |ui| {
+                egui::Grid::new("gamble").num_columns(3).spacing(EVec2::new(10.0, 6.0)).show(ui, |ui| {
                     for (i, slot) in Slot::ALL.iter().enumerate() {
                         let price = pav_core::arpg::scene::gamble_price(inv.level, *slot);
                         let ok = inv.gold >= price && inv.inventory.len() < pav_core::arpg::hero::INVENTORY_SIZE;
@@ -1045,6 +1099,11 @@ impl GameUi {
                         }
                         let c = if inv.gold >= price { Color32::from_rgb(255, 205, 70) } else { Color32::from_rgb(170, 90, 80) };
                         ui.label(RichText::new(t!("hud.gold", count = price)).color(c));
+                        // (Of some there are none yet, whatever the odds say.)
+                        if let Some(from) = pav_core::arpg::items::uniques_from(d, *slot).filter(|l| *l > inv.level) {
+                            let text = RichText::new(t!("gamble.unique_from", level = from)).small();
+                            ui.label(text.color(Color32::from_white_alpha(150)));
+                        }
                         ui.end_row();
                     }
                 });
@@ -1457,6 +1516,8 @@ fn skill_tile(p: &egui::Painter, rect: Rect, s: &SkillDef, dim: bool) {
 /// What a skill costs the hero ("9 mana", with Blood Magic "9 life"; a channelled one by the second), or that it
 /// is free.
 fn skill_cost(s: &SkillDef, inv: &InvView) -> String {
+    // (As they use it: with what their passives change of it.)
+    let s = &pav_core::arpg::skills::tuned(s, &inv.tweaks);
     let cost = (s.cost * inv.sheet.mana_cost).round() as i64;
     let blood = inv.powers.iter().any(|p| p.kind == pav_core::arpg::powers::PowerKind::BloodMagic);
     let held = s.behavior == pav_core::arpg::data::Behavior::Channel;

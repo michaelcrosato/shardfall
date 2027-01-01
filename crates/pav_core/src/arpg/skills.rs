@@ -144,6 +144,8 @@ pub fn tuned(def: &SkillDef, tweaks: &[Tweak]) -> SkillDef {
                 d.radius *= pct;
                 d.explode *= pct;
                 d.scatter *= pct.sqrt();
+                // (What a swing covers is its arc.)
+                d.angle = (d.angle * pct).min(360.0);
             }
             TweakField::Cooldown => d.cooldown *= (1.0 - v / 100.0).max(0.0),
             TweakField::Cost => d.cost *= (1.0 - v / 100.0).max(0.0),
@@ -843,7 +845,7 @@ pub(crate) fn fire_cast(
                     angle: 0.0,
                 });
             }
-            sim.set_position(id, dest + Vec3::Y * (height * 0.5 + 0.02));
+            sim.set_position(id, dest);
             if let Some(a) = g.actors.get_mut(&id) {
                 a.iframes = a.iframes.max(0.25);
             }

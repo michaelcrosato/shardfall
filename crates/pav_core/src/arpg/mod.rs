@@ -84,7 +84,7 @@ impl Tunable for Difficulty {
         v.float("player_damage", &mut self.player_damage, 0.1, 10.0, "Damage the hero deals (x)");
         v.float("player_life", &mut self.player_life, 0.1, 10.0, "Hero life (x)");
         v.float("enemy_damage", &mut self.enemy_damage, 0.0, 10.0, "Damage monsters deal (x)");
-        v.float("enemy_life", &mut self.enemy_life, 0.1, 10.0, "Monster life (x, new spawns)");
+        v.float("enemy_life", &mut self.enemy_life, 0.1, 10.0, "Monster life (x)");
         v.float("enemy_speed", &mut self.enemy_speed, 0.3, 3.0, "Monster movement and attack speed (x)");
         v.float("hitstop", &mut self.hitstop, 0.0, 3.0, "Hit-stop strength (feel)");
         v.float("shake", &mut self.shake, 0.0, 3.0, "Screen shake strength (feel)");
@@ -223,6 +223,10 @@ pub struct Game {
     pub fallen: Vec<tricks::Fallen>,
     #[serde(default)]
     pub charges: Vec<tricks::Charge>,
+    /// How many times their life the heroes and the monsters have (`Difficulty`): what was there when that changes
+    /// changes with it.
+    #[serde(default)]
+    lives: Option<[f32; 2]>,
 }
 
 impl Game {
@@ -277,6 +281,7 @@ impl Game {
             run: None,
             fallen: Vec::new(),
             charges: Vec::new(),
+            lives: None,
         }
     }
 
@@ -709,9 +714,27 @@ pub(crate) fn spawn_actor(
 }
 
 impl Game {
+    /// Another difficulty holds for everyone there is, at once: each has as much of their new life left as they had of
+    /// the old.
+    fn relive(&mut self, sim: &mut Sim) {
+        let now = [sim.config.difficulty.player_life, sim.config.difficulty.enemy_life];
+        let Some(was) = self.lives.replace(now).filter(|was| *was != now) else { return };
+        refresh_hero(sim, self, false);
+        for i in 0..self.party.len() {
+            self.with_member(sim, i, |g, sim| refresh_hero(sim, g, false));
+        }
+        let k = now[1] / was[1].max(0.01);
+        for a in self.actors.values_mut().filter(|a| a.team == Team::Monster) {
+            a.base.life *= k;
+            a.sheet.life_max *= k;
+            a.life *= k;
+        }
+    }
+
     // ------------------------------------------------------------------ before movement
     fn pre(&mut self, sim: &mut Sim, input: &InputFrame, dt: f32, events: &mut Vec<SimEvent>) -> BTreeMap<EntityId, InputFrame> {
         let d = data();
+        self.relive(sim);
         let mut out = BTreeMap::new();
         if let Some(c) = input.cmd {
             self.command(sim, c, events);
@@ -1593,6 +1616,14 @@ impl Game {
                 a.iframes = 2.0;
                 refresh_hero(sim, self, true);
                 self.hero.potions = self.hero.potion_max;
+                // Who was after them has given up, unless another hero is there to fight.
+                let others: Vec<Vec3> = self.living_heroes(sim).into_iter().filter(|h| h.0 != hid).map(|h| h.1).collect();
+                let left = |id| feet_of(sim, id).is_some_and(|f| others.iter().all(|o| o.distance(f.0) > 20.0));
+                for (id, a) in self.actors.iter_mut().filter(|(_, a)| a.team == Team::Monster) {
+                    if let Some(b) = a.brain.as_mut().filter(|_| left(*id)) {
+                        b.aggro = false;
+                    }
+                }
             }
         }
     }
@@ -2189,7 +2220,7 @@ impl Game {
             heroes: self.hero_seats(),
             me: self.hero_id,
             place: self.place,
-            level: self.level.as_ref().map(|l| l.view(self)),
+            level: self.level.as_ref().map(|l| l.view(self, self.hero_id.and_then(|h| feet_of(sim, h)).map(|f| f.0))),
             boss,
             inv: self.inv_cache.clone().or_else(|| Some(Arc::new(self.inv_view()))),
             loot,

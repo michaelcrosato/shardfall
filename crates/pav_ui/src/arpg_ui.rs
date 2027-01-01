@@ -1217,18 +1217,22 @@ pub fn difficulty_ui(ui: &mut egui::Ui, d: &mut Difficulty) {
             }
         }
     });
+    // (From the least to the most the game allows of each: nobody lives on none of their life.)
+    use pav_core::params::{ParamKind, list};
+    let limits = list(d);
     egui::Grid::new("difficulty").num_columns(2).show(ui, |ui| {
-        for (label, v, max) in [
-            ("difficulty.hero_damage", &mut d.player_damage, 10.0),
-            ("difficulty.hero_life", &mut d.player_life, 10.0),
-            ("difficulty.monster_damage", &mut d.enemy_damage, 10.0),
-            ("difficulty.monster_life", &mut d.enemy_life, 10.0),
-            ("difficulty.monster_speed", &mut d.enemy_speed, 3.0),
-            ("difficulty.hitstop", &mut d.hitstop, 3.0),
-            ("difficulty.shake", &mut d.shake, 3.0),
+        for (label, key, v) in [
+            ("difficulty.hero_damage", "player_damage", &mut d.player_damage),
+            ("difficulty.hero_life", "player_life", &mut d.player_life),
+            ("difficulty.monster_damage", "enemy_damage", &mut d.enemy_damage),
+            ("difficulty.monster_life", "enemy_life", &mut d.enemy_life),
+            ("difficulty.monster_speed", "enemy_speed", &mut d.enemy_speed),
+            ("difficulty.hitstop", "hitstop", &mut d.hitstop),
+            ("difficulty.shake", "shake", &mut d.shake),
         ] {
+            let Some(ParamKind::Float { min, max }) = limits.iter().find(|l| l.path == key).map(|l| &l.kind) else { continue };
             ui.label(t!(label));
-            ui.add(egui::Slider::new(v, 0.0..=max).step_by(0.05));
+            ui.add(egui::Slider::new(v, *min..=*max).step_by(0.05));
             ui.end_row();
         }
     });

@@ -220,46 +220,41 @@ impl Layout {
         Some(if da <= db { a } else { b })
     }
 
-    /// A walkable route from `from` to the middle of room `to`: through the doors and down
-    /// the middle of each corridor on the way (rooms are open; furniture is the walker's
-    /// problem). Empty if `from` is nowhere.
-    pub fn route(&self, from: Vec2, to: usize) -> Vec<Vec2> {
-        let Some(start) = self.place_of(from) else { return Vec::new() };
+    /// The shortest way from one room to another, by steps: the room left, the corridor taken, the room
+    /// entered. None where they aren't joined.
+    pub fn steps(&self, from: usize, to: usize) -> Option<Vec<(usize, usize, usize)>> {
         // Breadth-first over rooms.
-        let n = self.rooms.len();
-        let mut prev: Vec<Option<(usize, usize)>> = vec![None; n];
-        let mut seen = vec![false; n];
-        let mut queue = std::collections::VecDeque::from([start]);
-        seen[start] = true;
-        while let Some(r) = queue.pop_front() {
-            if r == to {
-                break;
-            }
+        let mut entered: Vec<Option<(usize, usize)>> = vec![None; self.rooms.len()];
+        let mut queue = std::collections::VecDeque::from([from]);
+        while let Some(r) = queue.pop_front().filter(|r| *r != to) {
             for (ci, c) in self.corridors.iter().enumerate() {
-                let next = if c.rooms.0 == r {
-                    c.rooms.1
-                } else if c.rooms.1 == r {
-                    c.rooms.0
-                } else {
-                    continue;
+                let next = match c.rooms {
+                    (a, b) if a == r => b,
+                    (a, b) if b == r => a,
+                    _ => continue,
                 };
-                if !seen[next] {
-                    seen[next] = true;
-                    prev[next] = Some((r, ci));
+                if next != from && entered[next].is_none() {
+                    entered[next] = Some((r, ci));
                     queue.push_back(next);
                 }
             }
         }
-        if !seen[to] {
-            return Vec::new();
-        }
         let mut steps = Vec::new();
         let mut at = to;
-        while let Some((p, ci)) = prev[at] {
-            steps.push((p, ci, at));
-            at = p;
+        while at != from {
+            let (before, ci) = entered[at]?;
+            steps.push((before, ci, at));
+            at = before;
         }
         steps.reverse();
+        Some(steps)
+    }
+
+    /// A walkable route from `from` to the middle of room `to`: through the doors and down
+    /// the middle of each corridor on the way (rooms are open; furniture is the walker's
+    /// problem). Empty if `from` is nowhere.
+    pub fn route(&self, from: Vec2, to: usize) -> Vec<Vec2> {
+        let Some(steps) = self.place_of(from).and_then(|start| self.steps(start, to)) else { return Vec::new() };
         let mut out = Vec::new();
         for (a, ci, _) in steps {
             let c = &self.corridors[ci];

@@ -77,7 +77,7 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
             });
         }
         let (mut runs, mut not_won) = (Vec::new(), Vec::new());
-        let (mut wins, mut ends) = (0, std::collections::BTreeSet::new());
+        let (mut wins, mut ends, mut chance) = (0, std::collections::BTreeSet::new(), false);
         let (tuned, players) = (s.sim.tuned(), get_u64(a, "players", 1)?);
         let played = games::sweep(&scene, 1..=n, ticks, |sim| {
             // (The level as the file has it now, with what `set` changed on top.)
@@ -86,6 +86,7 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
         })?;
         for games::Run { seed, outcome, ticks: played, mut sim } in played {
             ends.insert((played, sim.play().map(|g| g.status(&sim).to_string())));
+            chance |= sim.state.rng.state() != pav_core::rng::Rng::new(sim.state.seed).state();
             let score = sim.play().and_then(|g| g.score(&sim)).map(|s| s.1);
             runs.push(match (versus, score) {
                 (Some(true), _) => json!([seed, outcome, round2(played as f64 / hz), sim.scores()]),
@@ -107,9 +108,11 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
             "not_won": not_won,
         });
         if n > 1 && ends.len() == 1 {
-            reply["note"] = json!(
-                "every seed went the same way to the tick: nothing in the rules draws from `sim.state.rng`, so more seeds test nothing"
-            );
+            reply["note"] = json!(if chance {
+                "every seed ended alike: what the rules draw from `sim.state.rng` made no difference yet (ticks= plays longer)"
+            } else {
+                "every seed went the same way to the tick: nothing in the rules drew from `sim.state.rng`, so more seeds test nothing"
+            });
         }
         return Ok(Output::Json(reply));
     }

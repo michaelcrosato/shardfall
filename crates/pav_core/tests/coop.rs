@@ -397,3 +397,59 @@ fn music_follows_whoever_listens() {
     let (first, second) = (heard(&mut sim, 0), heard(&mut sim, 1));
     assert!(second > 0.5 && first < second, "{first} far off, {second} in it");
 }
+
+/// What a friend on the same screen found is the hero's who stays: also what they wear of it, in the save while they
+/// play and in the bag once they go. What they came in goes with them.
+#[test]
+fn a_guests_finds_stay() {
+    use pav_core::arpg::{data, items};
+    let mut sim = Sim::new("level/4", 3).unwrap();
+    sim.join(1, "kestrel");
+    sim.set_party_level(1, 4);
+    let d = data::data();
+    let g = sim.state.game.as_mut().unwrap();
+    (g.auto_loot_off, g.party[0].auto_loot_off) = (true, true);
+    let had = g.hero.inventory.len();
+    let find = items::unique_item(&d, &mut pav_core::rng::Rng::new(1), d.unique("corpsefire_grips").unwrap(), 12, 7000);
+    g.party[0].hero.inventory.push(find);
+    sim.step(&InputFrame::default());
+    let finds = |h: &pav_core::arpg::hero::Hero| h.inventory.iter().filter(|i| i.unique == "corpsefire_grips").count();
+    let g = sim.state.game.as_ref().unwrap();
+    assert_eq!(g.party[0].hero.worn(items::EquipSlot::Gloves).unwrap().unique, "corpsefire_grips", "they wear it");
+    assert_eq!(g.hero.inventory.len(), had, "and nobody is given what they took off for it");
+    assert_eq!((finds(&g.hero), finds(&g.hero_kept())), (0, 1), "the save has it");
+    sim.leave(1);
+    let g = sim.state.game.as_mut().unwrap();
+    assert_eq!((finds(&g.hero), g.hero.inventory.len()), (1, had + 1), "and nothing else of theirs");
+    // A full bag: it is in the stash.
+    let some = g.hero.inventory[0].clone();
+    while !g.hero.bag_full() {
+        g.hero.stow(some.clone());
+    }
+    sim.join(1, "kestrel");
+    sim.set_party_level(1, 4);
+    sim.state.game.as_mut().unwrap().party[0].hero.inventory.push(some);
+    sim.leave(1);
+    assert_eq!(sim.state.game.as_ref().unwrap().hero.stash.len(), 1);
+}
+
+/// Gold midway between two flies to one of them.
+#[test]
+fn gold_between_two_goes_to_one() {
+    for seed in 1..=3 {
+        let mut sim = Sim::new("town", seed).unwrap();
+        sim.join(1, "kestrel");
+        sim.step(&InputFrame::default());
+        let g = sim.state.game.as_mut().unwrap();
+        let (a, b) = (g.hero_id.unwrap(), g.party[0].id.unwrap());
+        let at = sim.feet(a).unwrap();
+        sim.set_position(b, at + glam::Vec3::X * 4.0);
+        let g = sim.state.game.as_mut().unwrap();
+        (g.hero.gold, g.party[0].hero.gold) = (0, 0);
+        let pos = at + glam::Vec3::X * 2.0;
+        g.gold.push(pav_core::arpg::loot::GoldPile { amount: 25, pos, vel: glam::Vec3::ZERO, rest: true, age: 1.0 });
+        sim.run(60, &InputFrame::default());
+        let g = sim.state.game.as_ref().unwrap();
+        assert!(g.gold.is_empty() && g.hero.gold + g.party[0].hero.gold == 25);
+    }
+}

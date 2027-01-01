@@ -265,7 +265,7 @@ pub fn save_from(sim: &pav_core::Sim) {
         keep_best(run.best);
     }
     if g.keeps_hero() {
-        write(&g.hero, &g.roster);
+        write(&g.hero_kept(), &g.roster);
     }
 }
 

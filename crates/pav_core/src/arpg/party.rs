@@ -7,11 +7,14 @@
 //! The world is the same on every player's copy: the app (`pav_app::coop`) gives every copy
 //! the same inputs for the same ticks, and each copy shows its own hero (`Sim::viewer`).
 
+use std::borrow::Cow;
+
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 use super::combat::{Actor, Team};
 use super::hero::Hero;
+use super::items::Item;
 use super::{Game, feet_of, refresh_hero};
 use crate::entity::EntityId;
 use crate::history::Act;
@@ -50,6 +53,13 @@ pub struct PartyMember {
     pub auto_loot: super::combat::Rarity,
     #[serde(default)]
     pub auto_loot_off: bool,
+}
+
+impl PartyMember {
+    /// What they wear and carry that was found in play, and not what they came in.
+    fn finds(&self) -> impl Iterator<Item = &Item> {
+        self.hero.equipment.iter().flatten().chain(&self.hero.inventory).filter(|it| !it.lent)
+    }
 }
 
 fn from_magic() -> super::combat::Rarity {
@@ -111,6 +121,15 @@ impl Game {
     pub fn profile(&self, id: EntityId) -> Option<&Hero> {
         let own = (self.hero_id == Some(id)).then_some(&self.hero);
         own.or_else(|| self.party.iter().find(|m| m.id == Some(id)).map(|m| &m.hero))
+    }
+
+    /// The hero to save: with the finds the guests on their screen wear, which are theirs (`look_after`).
+    pub fn hero_kept(&self) -> Cow<'_, Hero> {
+        let guests = self.party.iter().filter(|m| m.local);
+        guests.flat_map(|m| m.finds()).fold(Cow::Borrowed(&self.hero), |mut h, it| {
+            h.to_mut().keep(it.clone());
+            h
+        })
     }
 
     /// The party member whose hero this entity is.
@@ -198,6 +217,10 @@ impl Sim {
         }
         if let Some(i) = g.party.iter().position(|m| m.seat == seat) {
             let m = g.party.remove(i);
+            if m.local {
+                m.finds().cloned().for_each(|it| g.hero.keep(it));
+                g.inv_changed();
+            }
             if let Some(id) = m.id {
                 g.actors.remove(&id);
                 self.despawn(id);
@@ -216,6 +239,7 @@ impl Sim {
             let m = &mut g.party[i];
             (m.local, m.hero.level, m.hero.xp) = (true, level.max(1), 0.0);
             m.hero.gear_up(&d);
+            m.hero.equipment.iter_mut().flatten().for_each(|it| it.lent = true);
             m.hero.grow(&d);
             g.with_member(self, i, |g, sim| refresh_hero(sim, g, true));
         }
@@ -225,7 +249,8 @@ impl Sim {
 
 impl Game {
     /// A player on the first player's screen, after their pickups: they wear what is better for
-    /// them and spend their points; the rest of what they found is the first player's.
+    /// them and spend their points; the rest of what they found is the first player's, and so is what
+    /// they wear of it once they go (`leave_party`).
     pub(crate) fn look_after(&mut self, sim: &mut Sim, i: usize) {
         let m = &mut self.party[i];
         if !m.local {
@@ -242,6 +267,8 @@ impl Game {
             return;
         }
         let changed = m.hero.grow(&super::data::data());
+        // (What they came in was only lent to them.)
+        m.hero.inventory.retain(|it| !it.lent);
         let mut moved = false;
         while !self.hero.bag_full() && !self.party[i].hero.inventory.is_empty() {
             let it = self.party[i].hero.inventory.remove(0);

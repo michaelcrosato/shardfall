@@ -259,12 +259,14 @@ impl LevelState {
         }
     }
 
-    /// The middle of the hall that leads to the exit's room.
+    /// The far end of the hall that leads to the exit's room: out of its guardian's sight.
     fn before_the_guardian(&self) -> Option<Vec3> {
         let l = &self.layout;
         let before = *l.path.get(l.path.len().checked_sub(2)?)?;
         let hall = l.corridors.iter().find(|c| c.rooms == (before, l.exit) || c.rooms == (l.exit, before))?;
-        let at = hall.rect.center();
+        let inner = hall.rect.shrink(1.0);
+        let from = l.rooms[before].rect.center();
+        let at = from.clamp(inner.min.min(inner.max), inner.max.max(inner.min));
         Some(Vec3::new(at.x, self.safe.y, at.y))
     }
 
@@ -1079,25 +1081,24 @@ pub struct LevelView {
 }
 
 impl LevelState {
-    /// The way on: into the next room toward the way down that the hero has not seen, or to the
-    /// way down itself.
-    fn way(&self, g: &Game) -> Option<Vec3> {
-        let at = |p: Vec2| Vec3::new(p.x, 0.0, p.y);
+    /// The way on from where the hero is: into the next room toward the way down that they have not seen, or to
+    /// the way down itself. (A shortcut may have taken them past rooms: there is no going back for those.)
+    fn way(&self, g: &Game, feet: Option<Vec3>) -> Option<Vec3> {
         let l = &self.layout;
-        match l.path.iter().position(|r| !self.seen[*r]) {
-            Some(0) | None => g.spots.get(self.exit_spot).filter(|_| self.exit_open).map(|s| s.pos),
-            Some(k) => {
-                let (from, to) = (l.path[k - 1], l.path[k]);
-                let hall = l.corridors.iter().find(|c| c.rooms == (from, to) || c.rooms == (to, from));
-                Some(at(hall.map_or(l.rooms[to].rect, |c| c.rect).center()))
+        let here = feet.and_then(|f| l.place_of(Vec2::new(f.x, f.z))).or(l.path.first().copied())?;
+        match l.steps(here, l.exit)?.iter().find(|s| !self.seen[s.2]) {
+            Some((_, hall, _)) => {
+                let p = l.corridors[*hall].rect.center();
+                Some(Vec3::new(p.x, 0.0, p.y))
             }
+            None => g.spots.get(self.exit_spot).filter(|_| self.exit_open).map(|s| s.pos),
         }
     }
 
-    pub fn view(&self, g: &Game) -> LevelView {
+    pub fn view(&self, g: &Game, feet: Option<Vec3>) -> LevelView {
         // Shown in the first rooms there are, and whenever nothing new has been found for a while.
         let new_here = self.depth == 1 && self.seen.iter().filter(|s| **s).count() < 3;
-        let way = if new_here || self.time - self.seen_at > 15.0 { self.way(g) } else { None };
+        let way = if new_here || self.time - self.seen_at > 15.0 { self.way(g, feet) } else { None };
         let mut marks = Vec::new();
         let p2 = |p: Vec3| Vec2::new(p.x, p.z);
         for s in &g.spots {

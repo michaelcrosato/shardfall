@@ -1428,7 +1428,8 @@ impl App {
         // Same-screen co-op: other controllers join, play and leave (never in a 52in1 round,
         // whose modes are the hub's).
         if self.round.is_none() {
-            let said = self.couch.frame(&self.input.extra_pads, &curr, host, &self.rig, dt, game_input);
+            let aspect = self.gfx.as_ref().unwrap().aspect();
+            let said = self.couch.frame(&self.input.extra_pads, &curr, host, &self.rig, aspect, dt, game_input);
             self.input.couch_pads = self.couch.players.iter().map(|p| p.pad).collect();
             if let Some(m) = said.into_iter().last() {
                 self.toast = Some((m, Instant::now()));
@@ -1709,7 +1710,7 @@ impl App {
         }
         // Same-screen co-op keeps the whole party in view.
         let focus = match self.round.is_none() && !studio_active {
-            true => self.couch.camera(&curr, focus, &mut self.rig),
+            true => self.couch.camera(&curr, focus, &mut self.rig, self.gfx.as_ref().unwrap().aspect(), dt),
             false => focus,
         };
         self.rig.update(focus, dt);
@@ -2555,8 +2556,7 @@ impl App {
             PanelAction::SaveReplay => {
                 let path = dir.join("replays").join("last.replay.json");
                 let r = host.query(move |sim| -> Result<String> {
-                    let mut rep = sim.recording.clone();
-                    rep.final_hash = Some(format!("{:016x}", sim.state_hash()));
+                    let rep = sim.recorded()?;
                     std::fs::create_dir_all(path.parent().unwrap())?;
                     std::fs::write(&path, serde_json::to_string(&rep)?)?;
                     Ok(path.display().to_string())
