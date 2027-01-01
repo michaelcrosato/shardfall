@@ -1962,7 +1962,9 @@ impl App {
                 if !title_up {
                     let own = pav_ui::touch::hook_buttons(hud_ctx.hud);
                     let look = mouse_look;
-                    touch.draw(&ctx, &crate::touch::View { game, auto_attack, map_hidden, points, covered, hints, own, look });
+                    let find = game.and_then(|g| game_ui.find_name(g));
+                    let view = crate::touch::View { game, auto_attack, map_hidden, points, find, covered, hints, own, look };
+                    touch.draw(&ctx, &view);
                 }
             }
             if card_visible && !menu_open && hud.card(&ctx, device) {
@@ -2970,7 +2972,7 @@ fn menu_prompt(device: Device) -> pav_ui::glyph::Prompt {
 /// The prompts along the bottom of the screen: the few things worth a reminder, as the device's
 /// glyphs (the HUD shows the skills', the potion's and anything in reach's). Only what there is:
 /// a map on a level of the descent, no way to town from a trial (nor time for the bag on its
-/// stage), no menu in a `round` on 52in1.
+/// stage), no menu and no way to town in a `round` on 52in1.
 fn hint_prompts(device: Device, game: Option<&pav_core::arpg::GameFrame>, round: bool) -> Vec<pav_ui::glyph::Prompt> {
     use pav_ui::glyph::Prompt;
     let p = |action: &str, label: String| Prompt { glyphs: pav_ui::controls::glyphs(action, device), label };
@@ -2985,7 +2987,7 @@ fn hint_prompts(device: Device, game: Option<&pav_core::arpg::GameFrame>, round:
         ));
         if device != Device::Gamepad {
             out.push(p("tree", pav_core::t!("hint.passives")));
-            if g.trial.is_none() {
+            if g.trial.is_none() && !round {
                 out.push(p("town", pav_core::t!("controls.town_portal")));
             }
         }
@@ -3085,6 +3087,7 @@ mod tests {
             assert!(!shown(&village, false).contains(&map), "{device:?}");
             assert_eq!(shown(&stage, false), [pav_core::t!("controls.menu")], "{device:?}");
             assert!(shown(&stage, true).is_empty(), "{device:?}: a round has no menu");
+            assert!(!shown(&level, true).contains(&town), "{device:?}: a round has no way home");
             assert!(!shown(&stage, false).contains(&town));
         }
     }

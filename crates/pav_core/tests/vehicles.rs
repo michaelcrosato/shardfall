@@ -1,10 +1,12 @@
-//! M9 vehicles: a raycast-vehicle drift car and an arcade helicopter the player can get into
-//! (interact), drive, slide, fly and leave; rewind stays exact (tests/vehicle_room.toml).
+//! M9 vehicles: a raycast-vehicle drift car, an arcade helicopter and a boat the player can get
+//! into (interact), drive, slide, fly, sail and leave; hills, seats for several and a game's own
+//! hand on the controls; rewind stays exact (tests/vehicle_room.toml).
 
 use glam::{Vec2, Vec3};
 use pav_core::input::buttons;
 use pav_core::room::RoomDef;
-use pav_core::{InputFrame, Sim};
+use pav_core::vehicle::{Controls, VehicleDef, VehicleKind};
+use pav_core::{EntityId, InputFrame, Sim};
 
 fn room() -> Sim {
     let def = RoomDef::parse(include_str!("vehicle_room.toml")).expect("room parses");
@@ -275,4 +277,201 @@ fn the_same_drive_shifts_the_same_way_twice() {
     let (a, b) = (drive(&mut strip()), drive(&mut strip()));
     assert!(a.0.len() >= 6, "the drive shifts: {:?}", a.0);
     assert_eq!(a, b, "same inputs, same gears at the same speeds, same state");
+}
+
+/// A yard 40 m wide and 100 m long, its north half a pool (the surface at 0) when `wet`.
+fn yard(wet: bool) -> Sim {
+    let row = |c: char| format!("#{}#\n", c.to_string().repeat(38));
+    let wall = format!("{}\n", "#".repeat(40));
+    let map = wall.clone() + &row(if wet { '~' } else { '.' }).repeat(50) + &row('.').repeat(48) + &wall;
+    let src = format!(
+        r##"name = "Yard"
+entrance = {{ at = [19, 99], facing = "south" }}
+[layout]
+origin = [-20.0, 0.0, -50.0]
+[[layout.layer]]
+map = '''
+{map}'''
+[layout.legend.'.']
+blocks = [{{ y0 = -0.5, y1 = 0, color = "#8d939c" }}]
+[layout.legend.'~']
+blocks = [{{ y0 = -3.5, y1 = -3, color = "#8d939c" }}]
+zone = {{ kind = "water", y0 = -3.0, y1 = 0.0 }}
+[layout.legend.'#']
+blocks = [{{ y0 = -3.5, y1 = 2, color = "#b9c3cf" }}]
+"##
+    );
+    let mut sim = Sim::empty(1);
+    pav_core::scenes::build_standalone_room(&mut sim, "yard", RoomDef::parse(&src).expect("room parses"));
+    sim.state.scene = "yard".into();
+    sim.run(10, &InputFrame::default());
+    sim
+}
+
+fn car(sim: &mut Sim, at: Vec3, yaw: f32, def: VehicleDef) -> EntityId {
+    let id = sim.spawn_vehicle("car", def, at, glam::Quat::from_rotation_y(yaw), None);
+    sim.run(30, &InputFrame::default());
+    id
+}
+
+/// Over a hill of 15 degrees, up and down again: the body lies as the ground does, keeps its speed, and is never
+/// thrown over; left on the slope it stays where it is.
+#[test]
+fn a_car_takes_a_hill() {
+    // Two slabs leaning together: 15 m up, 15 m down, along z.
+    let (lean, half) = (15.0f32, 8.0f32);
+    let (up, along) = (lean.to_radians().sin() * half, lean.to_radians().cos() * half);
+    let mut sim = yard(false);
+    for (z, pitch) in [(along, 1.0f32), (-along, -1.0)] {
+        use pav_core::entity::{BodyKind, Spawn};
+        use pav_core::shape::{Shape, Visual};
+        let shape = Shape::Box { half: Vec3::new(6.0, 0.25, half) };
+        let rot = glam::Quat::from_rotation_x(pitch * lean.to_radians());
+        let at = Vec3::new(0.0, up, z) - rot * Vec3::Y * 0.25;
+        sim.spawn(
+            Spawn::new("slope", at).visual(Visual::new(shape, pav_core::color::Color::WHITE)).body(BodyKind::Fixed).rot(rot),
+        );
+    }
+    let id = car(&mut sim, Vec3::new(0.0, 0.0, 30.0), std::f32::consts::PI, VehicleDef::default());
+    let (mut top, mut steep, mut slow) = (0.0f32, 0.0f32, f32::MAX);
+    let mut parked = None;
+    for t in 0..600 {
+        sim.drive(id, Controls { throttle: 0.7, ..Default::default() });
+        sim.run(1, &InputFrame::default());
+        let e = sim.state.entities.get(id).unwrap();
+        top = top.max(e.pos.y);
+        let up = e.rot * Vec3::Y;
+        steep = steep.max(up.angle_between(Vec3::Y).to_degrees());
+        assert!(up.y > 0.8, "it stands on its wheels at tick {t}: {up}");
+        if (-10.0..12.0).contains(&e.pos.z) {
+            slow = slow.min(e.vehicle.as_ref().unwrap().speed);
+        }
+        if e.pos.z < 8.0 && parked.is_none() {
+            parked = Some(sim.state.clone());
+        }
+        if e.pos.z < -25.0 {
+            break;
+        }
+    }
+    assert!(top > up * 2.0 + 0.3, "over the top: {top}");
+    assert!((10.0..25.0).contains(&steep), "it lay as the slope does: {steep}");
+    assert!(slow > 5.0, "the hill did not stop it: {slow}");
+    assert!(sim.state.entities.get(id).unwrap().pos.z < -25.0, "down the other side");
+    // Halfway up, nobody at the wheel.
+    sim.state = parked.unwrap();
+    sim.run(120, &InputFrame::default());
+    let at = sim.state.entities.get(id).unwrap().pos;
+    sim.run(180, &InputFrame::default());
+    let then = sim.state.entities.get(id).unwrap().pos;
+    assert!(then.distance(at) < 0.3, "parked on the slope: {at} -> {then}");
+}
+
+/// A boat floats, takes its crew across the water, and stays put aground. Whoever sits in the
+/// open is seen there, sitting.
+#[test]
+fn a_boat_carries_two_over_water() {
+    let mut sim = yard(true);
+    let def = VehicleDef::preset(VehicleKind::Boat);
+    let id = sim.spawn_vehicle(
+        "boat",
+        def.clone(),
+        Vec3::new(0.0, 0.0, -8.0),
+        glam::Quat::from_rotation_y(std::f32::consts::PI),
+        None,
+    );
+    let (me, mate) = (sim.state.player.unwrap(), sim.spawn_character("mate", Vec3::new(3.0, 0.1, 6.0)));
+    sim.run(60, &InputFrame::default());
+    sim.set_position(me, Vec3::new(1.5, 0.2, -8.0));
+    sim.run(2, &InputFrame::default());
+    sim.run(1, &press(buttons::INTERACT));
+    sim.enter_vehicle(mate, id);
+    let boat = |sim: &Sim| sim.state.entities.get(id).unwrap().clone();
+    let v = boat(&sim).vehicle.unwrap();
+    assert_eq!((v.seat_of(me), v.seat_of(mate), v.free_seat()), (Some(0), Some(1), None));
+    sim.run(180, &hold(Vec2::new(0.0, -1.0), 0));
+    let e = boat(&sim);
+    assert!(e.pos.y.abs() < 0.5, "it floats: {}", e.pos);
+    assert!(e.pos.z < -20.0 && e.vehicle.as_ref().unwrap().speed > 7.0, "under way: {} at {}", e.pos, e.vehicle.unwrap().speed);
+    let f = sim.frame();
+    for (who, seat) in [(me, def.seats[0]), (mate, def.seats[1])] {
+        let seen = f.objects.iter().find(|o| o.id == who).and_then(|o| o.puppet.as_ref().map(|p| (o.pos, p.lean)));
+        let (at, lean) = seen.expect("the crew is seen");
+        assert!(lean.is_some() && at.distance(boat(&sim).pos + boat(&sim).rot * seat) < 0.6, "in their seat");
+    }
+    // It turns toward the stick, and out of it there is water on one side.
+    sim.run(90, &hold(Vec2::new(1.0, 0.0), 0));
+    assert!(sim.state.physics.bodies[boat(&sim).body.unwrap()].linvel().x > 4.0, "heading east");
+    sim.run(1, &press(buttons::INTERACT));
+    assert!(boat(&sim).vehicle.unwrap().driver.is_none() && sim.player().unwrap().character.as_ref().unwrap().riding.is_none());
+    // Ashore it goes nowhere.
+    sim.place_vehicle(id, Vec3::new(0.0, 0.0, 20.0), 0.0);
+    let at = boat(&sim).pos;
+    for _ in 0..120 {
+        sim.drive(id, Controls { throttle: 1.0, ..Default::default() });
+        sim.run(1, &InputFrame::default());
+    }
+    assert!(boat(&sim).pos.distance(at) < 0.5, "aground: {at} -> {}", boat(&sim).pos);
+}
+
+/// A rival finds its own way round a set of posts, and out of a corner it was set down in.
+#[test]
+fn a_rival_drives_its_route() {
+    let mut sim = yard(false);
+    // Nose against the north wall.
+    let id =
+        car(&mut sim, Vec3::new(15.0, 0.0, -46.0), std::f32::consts::PI, VehicleDef { max_speed: 16.0, ..Default::default() });
+    let posts =
+        [Vec3::new(0.0, 0.0, -20.0), Vec3::new(-14.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 35.0), Vec3::new(14.0, 0.0, -10.0)];
+    let mut next = 0;
+    for _ in 0..60 * 30 {
+        sim.drive_to(id, posts[next], 0.9);
+        sim.run(1, &InputFrame::default());
+        let at = sim.state.entities.get(id).unwrap().pos;
+        if Vec2::new(at.x - posts[next].x, at.z - posts[next].z).length() < 3.5 {
+            next += 1;
+            if next == posts.len() {
+                return;
+            }
+        }
+    }
+    panic!("reached {next} of {} posts: {}", posts.len(), sim.state.entities.get(id).unwrap().pos);
+}
+
+/// Someone who leaves the world leaves their seat to the next.
+#[test]
+fn a_seat_is_free_again_when_its_rider_is_gone() {
+    let mut sim = yard(false);
+    let id = car(&mut sim, Vec3::new(0.0, 0.0, 10.0), 0.0, VehicleDef::default());
+    let guest = sim.spawn_character("guest", Vec3::new(2.0, 0.1, 10.0));
+    sim.enter_vehicle(guest, id);
+    assert!(sim.state.entities.get(id).unwrap().vehicle.as_ref().unwrap().free_seat().is_none());
+    sim.despawn(guest);
+    sim.run(2, &InputFrame::default());
+    get_in(&mut sim, "car");
+}
+
+/// A route is plain data: a ferry goes round it while nobody is at the wheel. And a vehicle weighs what it says.
+#[test]
+fn a_ferry_goes_its_round() {
+    let mut sim = yard(true);
+    let round =
+        [Vec3::new(-12.0, 0.0, -10.0), Vec3::new(-12.0, 0.0, -40.0), Vec3::new(12.0, 0.0, -40.0), Vec3::new(12.0, 0.0, -10.0)];
+    let def = VehicleDef { route: round.to_vec(), mass: 777.0, ..VehicleDef::preset(VehicleKind::Boat) };
+    let id = sim.spawn_vehicle("ferry", def, Vec3::new(0.0, 0.0, -10.0), glam::Quat::IDENTITY, None);
+    sim.run(1, &InputFrame::default());
+    assert!((sim.state.physics.bodies[sim.state.entities.get(id).unwrap().body.unwrap()].mass() - 777.0).abs() < 1.0);
+    let mut seen = [false; 4];
+    for _ in 0..60 * 40 {
+        sim.run(1, &InputFrame::default());
+        let at = sim.state.entities.get(id).unwrap().pos;
+        for (p, s) in round.iter().zip(&mut seen) {
+            *s |= Vec2::new(at.x - p.x, at.z - p.z).length() < 4.0;
+        }
+    }
+    assert_eq!(seen, [true; 4], "it called at every point");
+    // Someone takes the wheel: it is theirs.
+    let me = sim.state.player.unwrap();
+    sim.enter_vehicle(me, id);
+    sim.run(120, &InputFrame::default());
+    assert!(sim.state.entities.get(id).unwrap().vehicle.as_ref().unwrap().speed.abs() < 4.0, "it waits for its driver");
 }

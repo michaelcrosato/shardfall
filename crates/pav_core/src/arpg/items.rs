@@ -508,6 +508,32 @@ impl Item {
     }
 }
 
+/// Where `it` would be worn, and how much more it is worth there (`Item::score`) than what comes
+/// off for it: a ring takes the place of the weaker one, a two-hander costs the off hand and an
+/// off-hand a two-hander. None when that is no better, or too little so to stop for.
+pub fn upgrade(worn: &[Option<Item>], it: &Item, d: &super::data::Data) -> Option<(EquipSlot, f32)> {
+    let at = |e: EquipSlot| worn.get(e.index()).and_then(|w| w.as_ref());
+    let score = |e| at(e).map_or(0.0, |w| w.score(d));
+    let two_hand = |i: &Item| i.base_def(d).is_some_and(|b| b.two_hand);
+    let places = EquipSlot::ALL.into_iter().filter(|e| e.slot() == it.slot(d));
+    let to = places.min_by(|a, b| score(*a).total_cmp(&score(*b)))?;
+    let mut off = score(to);
+    if to == EquipSlot::Weapon && two_hand(it) {
+        off += score(EquipSlot::Offhand);
+    } else if to == EquipSlot::Offhand && at(EquipSlot::Weapon).is_some_and(two_hand) {
+        off += score(EquipSlot::Weapon);
+    }
+    let gain = it.score(d) - off;
+    (gain > off * 0.08).then_some((to, gain))
+}
+
+/// The items of `bag` worth wearing and where (their number and place), the best first.
+pub fn upgrades(worn: &[Option<Item>], bag: &[Item], d: &super::data::Data) -> Vec<(u32, EquipSlot)> {
+    let mut better: Vec<_> = bag.iter().filter_map(|it| upgrade(worn, it, d).map(|(to, gain)| (gain, it.id, to))).collect();
+    better.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    better.into_iter().map(|(_, id, to)| (id, to)).collect()
+}
+
 fn cap(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {

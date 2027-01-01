@@ -257,6 +257,54 @@ fn the_mouse_clicks_the_place_the_hero_stands_by() {
     assert!(r["open"].as_array().unwrap().contains(&json!("inventory")), "the shop opens with the bag: {r}");
 }
 
+/// Something better in the bag is offered over the skill bar, and one press (or a click, or the
+/// touch screen's button) puts it on; while a place is in reach the button is the place's.
+#[test]
+fn a_better_find_is_worn_with_one_press() {
+    let _one = serial();
+    let words = |r: &Value| {
+        let windows = r["windows"].as_array().unwrap().iter().flat_map(|w| w["text"].as_array().unwrap().clone());
+        r["hud"].as_array().unwrap().iter().cloned().chain(windows).collect::<Vec<Value>>()
+    };
+    let offer = |r: &Value, name: &str| {
+        words(r).into_iter().find(|t| t["text"].as_str().is_some_and(|t| t.contains(name) && t.contains("wear")))
+    };
+    let mut s = Session::new("level/2", 1).unwrap();
+    s.step(5);
+    let find = |s: &mut Session, slot: &str| {
+        let given = call(s, "give", json!({"rarity": "rare", "level": 9, "slot": slot})).unwrap();
+        s.step(2);
+        (given["item"]["id"].as_u64().unwrap(), given["item"]["name"].as_str().unwrap().to_string())
+    };
+    let (id, name) = find(&mut s, "weapon");
+    // By the portal the button is the portal's.
+    let hero = s.sim.state.player.unwrap();
+    let (arrived, portal) = (s.sim.feet(hero).unwrap(), s.sim.state.game.as_ref().unwrap().spots[0].pos);
+    s.sim.set_position(hero, portal + glam::Vec3::new(1.8, 0.1, 1.8));
+    s.step(2);
+    assert!(offer(&call(&mut s, "ui", json!({})).unwrap(), &name).is_none());
+    s.sim.set_position(hero, arrived);
+    s.step(2);
+    let r = call(&mut s, "ui", json!({})).unwrap();
+    let at = &offer(&r, &name).unwrap_or_else(|| panic!("no offer of {name}: {r}"))["at"];
+    let at = [at[0].as_f64().unwrap() + 4.0, at[1].as_f64().unwrap() + 6.0];
+    call(&mut s, "ui", json!({"click": at})).unwrap();
+    s.step(2);
+    let worn =
+        |s: &Session, id: u64| s.sim.state.game.as_ref().unwrap().hero.equipment.iter().flatten().any(|i| i.id as u64 == id);
+    assert!(worn(&s, id), "the click wears it");
+    assert!(offer(&call(&mut s, "ui", json!({})).unwrap(), &name).is_none(), "and the offer is gone");
+    // On a phone it is the use button, with the item's name over it.
+    let (id, name) = find(&mut s, "helmet");
+    let r = call(&mut s, "ui", json!({"device": "touch", "width": 390, "height": 844})).unwrap();
+    assert!(words(&r).iter().any(|t| t["text"].as_str().is_some_and(|t| t.contains(name.as_str()))), "{r}");
+    let button = r["controls"].as_array().unwrap().iter().find(|c| c["control"] == "Use").expect("a button");
+    let at = [button["rect"][0].as_f64().unwrap() + 8.0, button["rect"][1].as_f64().unwrap() + 8.0];
+    call(&mut s, "ui", json!({"device": "touch", "width": 390, "height": 844, "click": at})).unwrap();
+    s.step(2);
+    assert!(worn(&s, id), "the button wears it");
+}
+
 /// The hero's panels as tabs: on a phone the bag's button opens the bag, and its tabs reach the
 /// tree (its points to spend on its tab), whose tabs reach the hero's sheet: without them a touch
 /// screen had no way to the sheet, the skills or the tree.

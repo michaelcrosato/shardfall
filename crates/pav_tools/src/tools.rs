@@ -468,7 +468,7 @@ pub static TOOLS: &[Tool] = &[
             arg("close", "string", "windows, or all"),
             arg("device", "string", "mouse | pad | touch"),
             arg("hover", "array", "pointer at [x, y] (tooltips)"),
-            arg("click", "array", "press at [x, y]; its commands run"),
+            arg("click", "array", "press (touch: tap) at [x, y]; what it does is done"),
             arg("tree_zoom", "number", "tree zoom × its opening view (0: all out)"),
             arg("size", "number", "the player's menu size: 0.85, 1 or 1.2"),
             arg("width", "integer", "default 1280"),

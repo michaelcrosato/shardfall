@@ -846,6 +846,11 @@ fn place_marks(p: &egui::Painter, piles: &[Vec3], proj: &Projector, inner: Rect,
     }
 }
 
+/// Seconds a level's intro banner is up.
+pub(crate) fn intro_time(touch: bool) -> f32 {
+    if touch { 9.0 } else { 6.0 }
+}
+
 /// The level: its card (top left), the intro banner, and the map (top right; M for a big one).
 /// The map turns with the camera, shows only rooms the hero has been in, and marks shrines,
 /// gates, chests, wells, totems, the portal and the way down.
@@ -898,7 +903,7 @@ fn level_hud(
     }
     // Intro banner for the first seconds (touch screens: a little longer, with the level's
     // mechanics, and it swipes away).
-    let shown = if touch { 9.0 } else { 6.0 };
+    let shown = intro_time(touch);
     if l.time < shown {
         let a = ((shown - l.time) / 1.5).clamp(0.0, 1.0) * (l.time / 0.4).clamp(0.0, 1.0);
         let (title, sub_size) = if touch { (28.0 * k, 13.0 * k) } else { (42.0, 17.0) };

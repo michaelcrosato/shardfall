@@ -39,8 +39,8 @@ printf 'load scene=starter\ninput move=[1,0] ticks=60\nplay\ncapture out=out/a.p
 cargo test -p pav_core --test games                    # the starter's tests
 cargo run -p pav_app -- --scene starter                # the window (WASD; needs a display)
 ```
-`START_HERE.md` has the Linux packages to install. Look at captures with your image tool;
-small sizes are cheaper. With MCP (`.mcp.json`), the same tools are `mcp__shardfall__*`.
+`START_HERE.md` has the Linux packages to install. Look at captures with your image tool, small
+ones. With MCP (`.mcp.json`), the same tools are `mcp__shardfall__*`.
 
 **The edit loop.** `pav` reads your level file at every `load`, so the map and its `[game]` numbers
 need no rebuild. A change to Rust code rebuilds `pav` (about 2 minutes on 4 cores) and a test binary:
@@ -75,19 +75,17 @@ corridor. In a room file:
 - `[[npc]]`: characters (`kind = biped | spider | lizard | beetle | blob | quadruped`, `look` colours and
   proportions, `ai = idle | wander | patrol | circle | follow | guard`). Your game can drive
   them instead (the starter's slimes).
-- `[[object]]`: library props (`asset = "LIB/core/<name>"`; `pav assets find=barrel` searches
-  the store, `assets shelf=prop` lists the best), physics objects, `[[joint]]`s and `[[chain]]`s.
+- `[[object]]`: library props (`asset = "LIB/core/<name>"`; `pav assets find=barrel` searches,
+  `assets shelf=prop` lists the best), physics objects, `[[joint]]`s and `[[chain]]`s.
 - `[camera]` (`tilt`, `distance`, `yaw`, `ortho`), `[view]` (light, sky, fog, bloom, styles,
   filters: `pav params prefix=view` lists them), `[params]` (movement and physics while in
   the level: `pav params`).
-
 - `[game]`: your rules' numbers, free-form; your `build` reads them (`def.game`).
 - `entrance` is required by the format; with a `player` marker a level doesn't use it.
 
 Read the level with `games::level_text(KEY, include_str!(...))`: the file on disk when running
-from the repository, else the copy built in (tests, the browser, an executable). The camera
-follows the player; to see a whole level from above, `camera preset=top` then
-`set path=camera.distance value=30` (raise it for bigger levels) and `capture`.
+from the repository, else the copy built in (tests, the browser, an executable). To see a whole
+level from above: `camera preset=top`, `set path=camera.distance value=30`, `capture`.
 
 ## The hook: `pav_core::games::Game`
 ```rust
@@ -149,8 +147,8 @@ s.mouse_look = true;                                                  // first p
 ## Several players in one world
 `const SEATS: u32 = 4`, and your rules go over `sim.players()` (each one's `seat`, character `id` and
 `input` this tick) instead of `sim.state.player`. `screen`, `hud`, `score` and `bot` are about
-`sim.me()`, the player whose screen it is. That is all: friends on 52in1 play in one world over any
-network, each one's own character answering at once, and more controllers join on one screen.
+`sim.me()`, the player whose screen it is. Friends on 52in1 then play in one world over any network,
+each one's own character answering at once, and more controllers join on one screen.
 - `join` and `leave` have defaults (a character beside the start, in the seat's colour).
   `games::players::seat_color(seat)` colours your HUD.
 - `sim.state.players.versus`: they play against each other (`score` ranks them), not together
@@ -164,6 +162,7 @@ network, each one's own character answering at once, and more controllers join o
 | Characters | `[[npc]]` in the level, or `sim.spawn_npc(name, feet, facing, PuppetDef::preset(BodyPlan::Blob), None, None)`; drive them from `pre` |
 | Pickups, hazards, scenery | `sim.spawn(Spawn::new("name", pos).visual(Visual::new(shape, Color::hex("#7fe3ff"))).behavior(Behavior::Spin { speed }))`; `sim.despawn(id)`; `sim.set_position(id, feet)` |
 | Moving platforms, emitters, spinners | `Behavior::Move`, `Rotate`, `Emitter`, `Spawner` (`entity.rs`), or `[[object]]` in the level |
+| Vehicles | `vehicle = { kind = "car" }` (`"boat"`, `"helicopter"`; `seats`, `route`: `rooms/harbour.toml`) on an `[[object]]`, or `sim.spawn_vehicle`; E gets in. `sim.drive(id, Controls { .. })` is your own steering, `sim.drive_to(id, point, pace)` a rival's |
 | Shots | `sim.state.projectiles.spawn(Projectile { pos, vel, radius, life, color, knockback, gravity, owner, team, damage })`: plain structs, stopped by walls; `Team::Enemy` shots hit characters (a `Hit` event), `Team::Player` shots hit things with `health` |
 | Pathfinding | `nav::NavGrid::for_room(sim)` (the level's walkable grid, up and down steps and ramps too; `build_from` for another storey); `grid.path(from, to)` (None: no way; `path_near` goes as far as one can); `grid.flow(goal, reach)` steers many chasers at once; `grid.walkable(p)` |
 | Randomness | `sim.state.rng` only (`range`, `below`, `f32`): seeded, so a seed always plays the same |
@@ -176,8 +175,8 @@ network, each one's own character answering at once, and more controllers join o
 | Animation | characters animate procedurally; motion clips: `pav assets shelf=clip`, then `clips = ["SET/Clip"]` on an `[[npc]]` |
 
 ## Controls: controller first, the same game on every device
-Design for a controller on a TV across the room; keyboard and mouse play the same game on the same
-screens, touch is an add-on. The engine does the plumbing (`pav_ui::controls` is the one table):
+Design for a controller on a TV; keyboard and mouse play the same game, touch is an add-on.
+`pav_ui::controls` is the one table:
 - **Play** reads `InputFrame` bits: `buttons::JUMP` is Cross / Space, `USE` Square / F, `CROUCH`
   Circle / C, `CRAWL` Triangle / Z, `INTERACT` D-pad right / E, `FOCUS` L2 / Shift; `move_dir` is
   the left stick / WASD, `aim` the right stick / mouse.

@@ -172,11 +172,10 @@ impl Round {
             return out;
         }
         if let Some(g) = &frame.game {
-            let depth = match g.place {
-                pav_core::arpg::Place::Level(n) => n,
-                _ => 0,
-            };
-            self.standing = (depth, g.hero.as_ref().map(|h| h.kills).unwrap_or(0));
+            if let pav_core::arpg::Place::Level(n) = g.place {
+                self.standing.0 = self.standing.0.max(n);
+            }
+            self.standing.1 = g.hero.as_ref().map_or(0, |h| h.kills);
             if g.trial.is_some() {
                 self.trial = g.trial.clone();
                 self.hero_down = g.hero.as_ref().is_none_or(|h| h.dead);

@@ -1311,12 +1311,16 @@ impl Sim {
                 .iter()
                 .filter(|e| !e.character.as_ref().is_some_and(|c| c.dormant))
                 .filter_map(|e| {
-                    let puppet = e.character.as_ref().filter(|c| c.riding.is_none()).map(|c| PuppetFrame {
+                    // (A rider is seen where its seat is in the open.)
+                    let ride = e.character.as_ref().and_then(|c| c.riding).and_then(|v| self.state.entities.get(v));
+                    let sits = ride.is_some_and(|v| v.vehicle.as_ref().is_some_and(|v| v.sitting(e.id).is_some()));
+                    let puppet = e.character.as_ref().filter(|c| c.riding.is_none() || sits).map(|c| PuppetFrame {
                         state: c.anim,
                         feet_offset: c.height() * 0.5,
                         def: c.puppet.clone(),
                         rig: c.rig.as_ref().map(|r| r.view()),
                         tint: self.state.game.as_ref().and_then(|g| g.tint(e.id)),
+                        lean: ride.map(|v| v.rot * Quat::from_rotation_y(-c.facing)),
                     });
                     if e.visual.is_none() && puppet.is_none() {
                         return None;

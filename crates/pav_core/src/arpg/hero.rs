@@ -177,6 +177,90 @@ impl Hero {
         self.weapon = self.gear(d).weapon;
     }
 
+    /// The passive to take next, for a hero no one is choosing for (the bot, a player who shares
+    /// the screen): notables and upgrades of skills on the bar first, then life and damage, never
+    /// a keystone (they change how the hero has to be played).
+    pub fn next_passive(&self, d: &Data) -> Option<u32> {
+        use super::tree::NodeKind;
+        if self.points() == 0 {
+            return None;
+        }
+        let worth = |n: &super::tree::Node| {
+            let kind = match n.kind {
+                NodeKind::Notable => 3.0,
+                NodeKind::Mastery => 2.5,
+                NodeKind::Skill => {
+                    let helps = |tw: &super::skills::Tweak| {
+                        self.bar.contains(&tw.skill) && tw.field != super::skills::TweakField::Element
+                    };
+                    if n.tweaks.iter().any(helps) { 3.0 } else { 0.3 }
+                }
+                _ => 1.0,
+            };
+            let stats = n.stats.iter().map(|(s, _)| match s {
+                Stat::Life | Stat::LifeInc | Stat::MeleeInc | Stat::PhysInc | Stat::AttackSpeed | Stat::DamageInc => 0.6,
+                Stat::FireRes | Stat::ColdRes | Stat::LightningRes | Stat::AllRes | Stat::Armor | Stat::ArmorInc => 0.3,
+                _ => 0.0,
+            });
+            // Closer to the start first (cheaper paths later), a little.
+            stats.fold(kind, |a, b| a + b) - n.pos.length() * 0.02
+        };
+        let open = d
+            .tree
+            .nodes
+            .iter()
+            .filter(|n| n.kind != NodeKind::Keystone && !self.tree.contains(&n.id) && d.tree.can_allocate(&self.tree, n.id));
+        let mut best: Option<(f32, u32)> = None;
+        for n in open {
+            let score = worth(n);
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, n.id));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// A mastery taken without a choice yet, and its first free option.
+    pub fn next_mastery(&self, d: &Data) -> Option<(u32, u8)> {
+        let t = &d.tree;
+        self.tree.iter().find_map(|id| {
+            let n = t.node(*id).filter(|n| !n.mastery.is_empty() && !self.masteries.contains_key(id))?;
+            let same = |nid: &u32| t.node(*nid).is_some_and(|x| x.mastery == n.mastery);
+            let used: Vec<u8> = self.masteries.iter().filter(|(nid, _)| same(nid)).map(|(_, o)| *o).collect();
+            (0..4u8).find(|o| !used.contains(o)).map(|o| (*id, o))
+        })
+    }
+
+    /// Spends what there is to spend as the bot would, and wears what is better. Whether anything
+    /// changed.
+    pub fn grow(&mut self, d: &Data) -> bool {
+        let mut changed = false;
+        while let Some(id) = self.next_passive(d) {
+            changed |= self.tree.insert(id);
+        }
+        while let Some((id, o)) = self.next_mastery(d) {
+            self.masteries.insert(id, o);
+            changed = true;
+        }
+        while let Some((id, to)) = super::items::upgrades(&self.equipment, &self.inventory, d).first() {
+            if self.equip(d, *id, Some(*to)).is_err() {
+                break;
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Puts an item in the bag. It keeps its number unless the hero has that one already (a drop
+    /// in a party may be numbered by another hero's count).
+    pub fn stow(&mut self, mut it: Item) {
+        if self.find(it.id).is_some() {
+            it.id = self.new_id();
+        }
+        self.next_item = self.next_item.max(it.id.saturating_add(1));
+        self.inventory.push(it);
+    }
+
     /// Which playable character this hero is (`Hero::character`, "" meaning the first).
     pub fn character_key<'a>(&'a self, d: &'a Data) -> &'a str {
         d.character(&self.character).map_or(self.character.as_str(), |c| c.key.as_str())

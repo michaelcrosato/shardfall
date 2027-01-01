@@ -208,10 +208,14 @@ body = "dynamic"                # dynamic | fixed | kinematic | none
 #   emissive = 2..8 makes an object glow (bloom) and light its surroundings.
 #   sway = "leaves" moves it in the wind (canopies, banners; drawing only), "grass" draws a tuft.
 # Drivable vehicles (E to get in / out; jump = handbrake / climb, crouch = brake / descend):
-#   vehicle = { kind = "car" }   or   vehicle = { kind = "helicopter" }
+#   vehicle = { kind = "car" }   or   { kind = "helicopter" }   or   { kind = "boat" } (on water)
 #   optional: color, accent, size = [half x, y, z], mass, power, max_speed, grip, drift_grip
 #   (rear grip with the handbrake: low = big drifts), steer (deg), climb (helicopter m/s),
 #   ceiling (helicopter: highest flying height above its pad, m; default 14).
+#   seats = [[0, 0.3, 0.2], ...]   open seats, from the body's middle (x right, y up, z ahead): riders are
+#   seen sitting in them, the first drives, the others ride along. Without, one rider out of sight.
+#   route = [[x, y, z], ...], pace = 0.6   while nobody is at the wheel it goes round these points at
+#   that share of its top speed (a ferry, traffic: rooms/harbour.toml). `grip` is a boat's keel too.
 #   `pos` is where it stands; shape/body come from the vehicle. Courses and checkpoints work
 #   while driving (you respawn in the vehicle).
 # Shootable things (bullet hell, targets): the player shoots with the blaster

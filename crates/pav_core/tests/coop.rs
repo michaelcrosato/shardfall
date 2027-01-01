@@ -2,9 +2,9 @@
 //! input, and the same inputs giving the same world (what keeps players' copies together).
 
 use glam::Vec2;
-use pav_core::InputFrame;
 use pav_core::arpg::round::round_sim;
 use pav_core::input::buttons;
+use pav_core::{InputFrame, Sim};
 
 fn walk(x: f32, z: f32) -> InputFrame {
     InputFrame { move_dir: Vec2::new(x, z), ..Default::default() }
@@ -95,4 +95,49 @@ fn a_local_players_press_acts_once_and_they_join_at_the_heros_level() {
     sim.step(&InputFrame::default());
     // (A full hero may keep the potion: never more than one drunk for one press.)
     assert!(sim.state.game.as_ref().unwrap().party[0].hero.potions + 1 >= potions);
+}
+
+/// The way is down: nobody takes the others home, and what a player reached stays reached.
+#[test]
+fn a_round_has_no_way_home() {
+    use pav_core::arpg::{GameCmd, Place, SpotKind, round::standing};
+    let mut sim = round_sim(4, "wanderer");
+    sim.join(1, "kestrel");
+    let game = |sim: &Sim| sim.state.game.as_ref().unwrap().clone();
+    assert!(!game(&sim).spots.iter().any(|s| s.kind == SpotKind::Portal), "no portal home");
+    for seat in [0, 1] {
+        let cmd = Some(GameCmd::Travel(Place::Town.code()));
+        sim.step_all(&[(seat, InputFrame { cmd, ..Default::default() })]);
+        assert_eq!(game(&sim).place, Place::Level(1), "seat {seat} stays, and so does everyone");
+    }
+    sim.state.game.as_mut().unwrap().travel = Some(Place::Level(3).code());
+    sim.step(&InputFrame::default());
+    assert_eq!(standing(&game(&sim)).0, 3);
+    assert_eq!(game(&sim).party.len(), 1, "everyone goes down together");
+}
+
+/// A player who shares the screen has no windows: their hero is dressed for their level, spends
+/// its points, wears what it finds when that is better, and gives the rest to the first player.
+#[test]
+fn a_local_players_hero_looks_after_itself() {
+    use pav_core::arpg::{data, items};
+    let mut sim = Sim::new("level/4", 3).unwrap();
+    sim.join(1, "kestrel");
+    sim.set_party_level(1, 12);
+    let d = data::data();
+    let worn = |sim: &Sim| sim.state.game.as_ref().unwrap().party[0].hero.clone();
+    let hero = worn(&sim);
+    assert!(hero.points() == 0 && hero.tree.len() == 11, "eleven points taken");
+    let fresh = pav_core::arpg::hero::Hero::new_character(&d, "kestrel");
+    let weapon = |h: &pav_core::arpg::hero::Hero| h.worn(items::EquipSlot::Weapon).unwrap().score(&d);
+    assert!(weapon(&hero) > weapon(&fresh) * 1.5, "armed for level 12");
+    // A poor find and a splendid one: the first player gets the one, they wear the other.
+    let base = |level: u32| items::Item::plain(900 + level, d.base("rusted_sword").unwrap(), level);
+    let m = &mut sim.state.game.as_mut().unwrap().party[0].hero;
+    m.inventory.extend([base(1), base(60)]);
+    sim.step(&InputFrame::default());
+    let g = sim.state.game.as_ref().unwrap();
+    assert_eq!(worn(&sim).worn(items::EquipSlot::Weapon).unwrap().level, 60);
+    assert!(worn(&sim).inventory.is_empty());
+    assert!(g.hero.inventory.iter().any(|i| i.level == 1), "the first player has the rest");
 }

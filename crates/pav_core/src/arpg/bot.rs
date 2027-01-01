@@ -40,8 +40,10 @@ pub struct Bot {
     route: Vec<Vec3>,
     route_at: u64,
     stuck: (Vec3, u64),
-    /// Loot: the item being walked to (since which tick, the way there) and items given up on.
-    loot: Option<(u32, u64, Vec<Vec3>)>,
+    /// Loot: the item being walked to and the way there, how many ticks went into each, and the
+    /// items given up on.
+    loot: Option<(u32, Vec<Vec3>)>,
+    loot_time: std::collections::BTreeMap<u32, u32>,
     loot_skip: Vec<u32>,
     /// The level's walkable grid with its rift gates and kegs blocked, for the level (seed,
     /// depth) and the number of kegs still standing it was made for (`walk_grid`).
@@ -78,31 +80,15 @@ impl Bot {
         }
         let mut f = InputFrame::default();
         // Spend passive points (one per tick, every few ticks).
-        if g.hero.points() > 0 && self.stats.ticks.is_multiple_of(6) {
-            f.cmd = self.pick_passive(g);
+        if self.stats.ticks.is_multiple_of(6) {
+            f.cmd = g.hero.next_passive(&d).map(super::GameCmd::Allocate);
         } else if self.stats.ticks % 6 == 3 {
-            // Masteries taken without a choice: the first free option.
-            let t = &d.tree;
-            for id in &g.hero.tree {
-                let Some(n) = t.node(*id).filter(|n| !n.mastery.is_empty() && !g.hero.masteries.contains_key(id)) else {
-                    continue;
-                };
-                let used: Vec<u8> = g
-                    .hero
-                    .masteries
-                    .iter()
-                    .filter(|(nid, _)| t.node(**nid).is_some_and(|x| x.mastery == n.mastery))
-                    .map(|(_, o)| *o)
-                    .collect();
-                if let Some(o) = (0..4u8).find(|o| !used.contains(o)) {
-                    f.cmd = Some(super::GameCmd::Mastery(*id, o));
-                    break;
-                }
-            }
+            f.cmd = g.hero.next_mastery(&d).map(|(id, o)| super::GameCmd::Mastery(id, o));
         }
         // Wear upgrades now and then.
         if f.cmd.is_none() && self.stats.ticks % 90 == 45 {
-            f.cmd = self.pick_upgrade(g);
+            let finds = super::items::upgrades(&g.hero.equipment, &g.hero.inventory, &d);
+            f.cmd = finds.first().map(|(id, to)| super::GameCmd::EquipTo(*id, to.index() as u8));
         }
         // Low life: drink.
         if hero.life < hero.sheet.life_max * 0.35 && g.hero.potions > 0 {
@@ -399,11 +385,14 @@ impl Bot {
                 },
                 None => vec![p],
             };
-            self.loot = Some((id, self.stats.ticks, way));
+            self.loot = Some((id, way));
         }
-        let (_, since, way) = self.loot.as_mut()?;
-        // Ten seconds on one item: it's out of reach after all, forget it.
-        if self.stats.ticks > *since + 600 {
+        let (_, way) = self.loot.as_mut()?;
+        // Ten seconds on one item, however often it turned to another: it's out of reach after
+        // all, forget it.
+        let spent = self.loot_time.entry(id).or_default();
+        *spent += 1;
+        if *spent > 600 {
             self.loot_skip.push(id);
             self.loot = None;
             return None;
@@ -475,6 +464,16 @@ impl Bot {
             dir = Vec3::new(-dir.z, 0.0, dir.x) * side;
         }
         f.move_dir = Vec2::new(dir.x, dir.z);
+        // Spikes throw a walker back, and against a wind always at the same moment: roll across.
+        let plate = |f: &super::mechanics::Feature| {
+            let super::mechanics::FeatureKind::Spikes { half, .. } = f.kind else { return false };
+            let on = |p: Vec3| (p.x - f.pos.x).abs() < half + 0.3 && (p.z - f.pos.z).abs() < half + 0.3;
+            on(me + dir * 0.7) && !on(me)
+        };
+        if g.hero_actor().is_some_and(|a| a.dodge_cd <= 0.0) && lv.features.iter().any(plate) {
+            f.pressed |= buttons::DODGE;
+            f.held |= buttons::DODGE;
+        }
         f
     }
 
@@ -525,73 +524,6 @@ impl Bot {
         Some(grid)
     }
 
-    /// The next passive to take: notables and skill upgrades for skills on the bar first, then
-    /// life and damage, never keystones (they change how the bot would have to play).
-    fn pick_passive(&self, g: &super::Game) -> Option<super::GameCmd> {
-        use super::stats::Stat;
-        use super::tree::NodeKind;
-        let d = data();
-        let t = &d.tree;
-        let alloc = &g.hero.tree;
-        let mut best: Option<(f32, u32)> = None;
-        for n in &t.nodes {
-            if alloc.contains(&n.id) || n.kind == NodeKind::Keystone || !t.can_allocate(alloc, n.id) {
-                continue;
-            }
-            let mut score = match n.kind {
-                NodeKind::Notable => 3.0,
-                NodeKind::Mastery => 2.5,
-                NodeKind::Skill => {
-                    if n.tweaks.iter().any(|tw| g.hero.bar.contains(&tw.skill) && tw.field != super::skills::TweakField::Element)
-                    {
-                        3.0
-                    } else {
-                        0.3
-                    }
-                }
-                _ => 1.0,
-            };
-            for (s, _) in &n.stats {
-                score += match s {
-                    Stat::Life | Stat::LifeInc | Stat::MeleeInc | Stat::PhysInc | Stat::AttackSpeed | Stat::DamageInc => 0.6,
-                    Stat::FireRes | Stat::ColdRes | Stat::LightningRes | Stat::AllRes | Stat::Armor | Stat::ArmorInc => 0.3,
-                    _ => 0.0,
-                };
-            }
-            // Closer to the start first (cheaper paths later), a little.
-            score -= n.pos.length() * 0.02;
-            if best.is_none_or(|b| score > b.0) {
-                best = Some((score, n.id));
-            }
-        }
-        best.map(|b| super::GameCmd::Allocate(b.1))
-    }
-
-    /// The best bag item that beats what is worn in its slot.
-    fn pick_upgrade(&self, g: &super::Game) -> Option<super::GameCmd> {
-        let d = data();
-        let mut best: Option<(f32, u32)> = None;
-        for it in &g.hero.inventory {
-            let slot = it.slot(&d);
-            let worn = super::items::EquipSlot::ALL
-                .iter()
-                .filter(|e| e.slot() == slot)
-                .map(|e| g.hero.worn(*e).map(|w| w.score(&d)).unwrap_or(0.0))
-                .fold(f32::MAX, f32::min);
-            // Two-handers cost the off-hand too.
-            let off = if it.base_def(&d).is_some_and(|b| b.two_hand) {
-                g.hero.worn(super::items::EquipSlot::Offhand).map(|w| w.score(&d)).unwrap_or(0.0)
-            } else {
-                0.0
-            };
-            let gain = it.score(&d) - worn - off;
-            if gain > 1.0 && best.is_none_or(|b| gain > b.0) {
-                best = Some((gain, it.id));
-            }
-        }
-        best.map(|b| super::GameCmd::Equip(b.1))
-    }
-
     /// Runs the bot for up to `ticks` (to the end of a trial that stands alone) and returns what
     /// happened.
     pub fn run(&mut self, sim: &mut Sim, ticks: u64) -> BotStats {
@@ -622,16 +554,19 @@ impl Bot {
     }
 }
 
-/// Steers around furniture: the free heading closest to the one wanted (three rays a body's
-/// width apart, so thin gaps between stones don't count as free).
+/// Steers around furniture and holes in the floor (tiles that have crumbled): the free heading
+/// closest to the one wanted (three rays a body's width apart, so thin gaps between stones don't
+/// count as free).
 fn steer(sim: &Sim, me: Vec3, want: Vec3, look: f32) -> Vec3 {
     let free = |d: Vec3| {
         let side = Vec3::new(-d.z, 0.0, d.x) * 0.45;
-        [Vec3::ZERO, side, -side].iter().all(|o| match sim.raycast(me + Vec3::Y * 0.45 + *o, d, look, None) {
+        let clear = |o: &Vec3| match sim.raycast(me + Vec3::Y * 0.45 + *o, d, look, None) {
             None => true,
             // Monsters are not furniture: walk into them (that's the fight).
             Some(h) => h.entity.is_some_and(|e| sim.state.entities.get(e).is_some_and(|x| x.character.is_some())),
-        })
+        };
+        let floor = |o: &Vec3| sim.raycast(me + d * look.min(1.0) + Vec3::Y * 0.5 + *o * 0.7, Vec3::NEG_Y, 1.5, None).is_some();
+        [Vec3::ZERO, side, -side].iter().all(|o| clear(o) && floor(o))
     };
     for k in [0.0f32, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8] {
         let d = glam::Quat::from_rotation_y(k) * want;

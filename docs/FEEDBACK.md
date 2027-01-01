@@ -47,7 +47,7 @@ for or worked around, most first, and where it stands (2026-12-31):
 | Several sets in one scene, each with its own fog, culling and view | waiting: `play_scene` between them for now |
 | A shared world on the hook, and several pads on one screen | **done** (2026-12-31): `Game::SEATS`, `sim.players()` |
 | Split screen | waiting |
-| Vehicles on uneven ground; seated riders drawn | waiting |
+| Vehicles on uneven ground; a boat; rivals and a game's own steering; riders seen in their seats | **done** (2026-12-31): `vehicle.rs`, `Sim::drive`, `drive_to`, `seats`, `route` (`rooms/harbour.toml`) |
 
 ## Tally of the first test game
 | Asked for | Games | Impact | Status |

@@ -304,6 +304,7 @@ impl Game {
             }
             // (A trial is played where it is set: no portal leads out of it.)
             GameCmd::Travel(_) if self.trial.is_some() => return Err(crate::t!("error.trial")),
+            GameCmd::Travel(_) if self.round_seed.is_some() => return Err(crate::t!("error.round")),
             GameCmd::Travel(code) => {
                 let place = Place::from_code(code).ok_or("unknown destination")?;
                 if let Place::Level(n) = place {

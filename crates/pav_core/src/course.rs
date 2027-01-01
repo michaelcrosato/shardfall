@@ -414,7 +414,10 @@ impl Sim {
                         .courses
                         .run
                         .as_ref()
-                        .is_some_and(|x| x.region == r.region && x.course == z.course && x.started && tick > x.start_tick);
+                        .is_some_and(|x| x.region == r.region && x.course == z.course && x.started && tick > x.start_tick)
+                        // (Most gates left out is no lap: over the start backwards, say, and straight
+                        // across the finish.)
+                        && self.state.courses.run.as_ref().is_some_and(|x| x.passed as usize * 2 >= x.gates.len());
                     if matches {
                         self.finish_course(feet, events);
                     }

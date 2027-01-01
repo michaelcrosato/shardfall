@@ -480,7 +480,9 @@ impl Sim {
             }
             if let Some(vd) = &o.vehicle {
                 let name = if o.name.is_empty() { "vehicle" } else { &o.name };
-                let id = self.spawn_vehicle(name, vd.clone(), place.point(o.pos), place.quat() * o.local_rot(), Some(region));
+                let mut vd = vd.clone();
+                vd.route.iter_mut().for_each(|p| *p = place.point(*p));
+                let id = self.spawn_vehicle(name, vd, place.point(o.pos), place.quat() * o.local_rot(), Some(region));
                 if !o.name.is_empty() {
                     named.entry(o.name.clone()).or_insert(id);
                 }

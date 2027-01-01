@@ -5,6 +5,34 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## Rounds with one way, gear in one press, vehicles that follow the land — 2026-12-31
+My own second pass, by playing (the `campaign` bot on ten seeds, captures, the builders' log).
+- **Rounds on 52in1 go down and only down** (`arpg/round.rs`). Time running out in town scored a player
+  as depth 0, and one player's "Town portal" took a whole shared world out of the level. There is no
+  portal home in a round now, and the deepest level reached counts.
+- **Better gear in one press** (`InvView::finds`, `GameUi::offer`). A find better than what is worn is
+  offered over the skill bar for a while; the use button (G, D-pad right, a tap) puts it on. One rule
+  (`items::upgrade`) says what is better, for the offer, the bag's green frames, the bot and couch
+  players: a ring goes where the weaker one is, a two-hander counts what it costs the off hand.
+- **Couch players grow up** (`Game::look_after`). They have no windows, so what they picked up sat in a
+  bag nobody could open, and at level 10 they fought in the gear they began in. Their heroes are dressed
+  for their level, spend their points and wear what is better; the rest goes to the first player.
+- **Two traps in the levels**, found because the bot hung in them: where a room's wind and a corridor's
+  overlapped they added up to 9 m/s against a hero who runs at 6.4, on the only way on; and a boss could be
+  blown out of its room, or chase a hero out of it, and stand where it could not come back, with the way
+  down sealed. Winds and belts that overlap carry as the faster one; a boss stays in its room, which no
+  wind takes it out of. (The bot itself learnt to roll across spikes, to see holes in the floor, and to
+  count the time it gives an item.) All ten seeds finish the twelve levels now, in 27-56 minutes.
+- **Vehicles** (`vehicle.rs`, the new room `harbour`): a car's body lies as the ground under its wheels
+  does, a boat, open seats whose riders are seen (and a second player beside the first), `Sim::drive` for a
+  game's own steering, `Sim::drive_to` and a `route` in the room file for rivals, ferries and traffic, which
+  find their way round what holds them. Nobody at the wheel, a car stands on a slope. What players ride is
+  never cut open by the cutaway, and a vehicle weighs what its `mass` says (the "900 kg" car always
+  weighed 380; the preset says so now, and drives as it did).
+- **The `ui` tool taps**: on a touch screen `click=` presses the buttons round the thumbs too, not only
+  windows.
+- A lap counts only with at least half its gates (over the start backwards and across the finish was one).
+
 ## Several players in any game's world, and keys that reach it — 2026-12-31
 What the builders' log still asked for most: a shared world was Shardfall's alone.
 - **`Game::SEATS`** (`games/players.rs`). A game on the hook says how many can play in one world, and its
@@ -33,7 +61,7 @@ Decisions:
 ## The audit, round two: what an outside auditor found — 2026-12-31
 gpt-6.3-astra read and ran the merged round one and reported 20 findings, each with a script that
 shows it. Every one was run again here before anything was changed, and all 20 held. Codex reviews
-pull requests again: nine more, all true (three of them astra's too).
+pull requests again: eight more, all true (two of them astra's too).
 - **What an agent sees is what a player sees** (`pav_view::place`). The window and the tools each put a
   place's camera and light on in their own way, and had drifted apart: Shardfall was seen from 15.5 m at
   56 degrees in the game and 18 m at 54 in captures; the trials' own camera (23 m, to show where to go)

@@ -300,6 +300,7 @@ impl PreviewState {
                 def: Some(self.puppet.clone()),
                 rig: None,
                 tint: None,
+                lean: None,
             }),
             pulse: -1.0,
             soft: None,

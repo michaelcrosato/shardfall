@@ -260,20 +260,22 @@ impl Game {
         }
     }
 
-    /// Marks the bags (or the sheet) as changed for the inventory view.
     /// The hero is the player's own, to save and to restore: a trial's and a round's are not.
     pub fn keeps_hero(&self) -> bool {
         self.trial.is_none() && self.run.is_none() && self.round_seed.is_none()
     }
 
+    /// Marks the bags (or the sheet) as changed for the inventory view.
     pub fn inv_changed(&mut self) {
         self.inv_rev += 1;
         self.inv_cache = None;
     }
 
     fn inv_view(&self) -> InvView {
+        let d = data();
         InvView {
             rev: self.inv_rev,
+            finds: items::upgrades(&self.hero.equipment, &self.hero.inventory, &d),
             equipment: self.hero.equipment.to_vec(),
             inventory: self.hero.inventory.clone(),
             stash: self.hero.stash.clone(),
@@ -295,7 +297,7 @@ impl Game {
             max_depth: self.hero.max_depth,
             brew: [scene::brew_price(&self.hero, 0), scene::brew_price(&self.hero, 1)],
             potion_max: self.hero.potion_max,
-            character: self.hero.character_key(&data()).to_string(),
+            character: self.hero.character_key(&d).to_string(),
         }
     }
 
@@ -681,13 +683,13 @@ impl Game {
         };
         let hero = heroes.first().copied();
         let speed_k = sim.config.difficulty.enemy_speed;
-        // A level's boss keeps to its room by the way down: it lets a hero who leaves the room go
-        // and wanders back home. One that gave chase stood against a wall wherever it lost the
-        // hero (beyond the flow field below, a monster walks straight at the hero), with the way
-        // down sealed and nobody looking there for it.
-        let lair = self.level.as_deref().and_then(|lv| Some((lv.boss?, lv.layout.rooms[lv.layout.exit].rect.shrink(-0.6))));
-        let left_lair =
-            lair.filter(|(_, room)| hero.is_some() && heroes.iter().all(|(hf, _)| !room.contains(Vec2::new(hf.x, hf.z))));
+        // A level's boss keeps to its room by the way down: it doesn't step out of it, and lets a
+        // hero who leaves it go. One met anywhere else left the way down sealed and an empty room
+        // by it. (A leap can still take it out: then it walks home, or is there once nobody looks.)
+        let lair = self.level.as_deref().and_then(|lv| Some((lv.boss?, lv.layout.rooms[lv.layout.exit].rect)));
+        let left_lair = lair.filter(|(_, room)| {
+            hero.is_some() && heroes.iter().all(|(hf, _)| !room.shrink(-0.6).contains(Vec2::new(hf.x, hf.z)))
+        });
         // Levels: monsters chase the hero around walls along a flow field (one per hero).
         let flows: Vec<_> = heroes
             .iter()
@@ -722,6 +724,13 @@ impl Game {
         let watched: Vec<Vec3> = ids_of.filter_map(|id| feet_of(sim, id)).map(|f| f.0).collect();
         for id in ids {
             let Some((feet, _)) = feet_of(sim, id) else { continue };
+            let room = lair.filter(|l| l.0 == id).map(|l| l.1);
+            let strayed = room.is_some_and(|r| !r.contains(Vec2::new(feet.x, feet.z)));
+            if strayed && left_lair.is_some() && watched.iter().all(|w| flat(*w - feet).length() > SLEEP_RANGE) {
+                let home = self.actors[&id].brain.as_ref().unwrap().home;
+                sim.set_position(id, home);
+                continue;
+            }
             let a = &self.actors[&id];
             let asleep = !a.dead
                 && a.cast.is_none()
@@ -758,9 +767,20 @@ impl Game {
                         }
                     }
                 }
+                if let Some(r) = room {
+                    let (at, next) = (Vec2::new(feet.x, feet.z), Vec2::new(feet.x, feet.z) + inp.move_dir);
+                    if !strayed {
+                        // Up to its door and no farther.
+                        let inside = next.clamp(r.min, r.max) - at;
+                        inp.move_dir = inside.clamp_length_max(inp.move_dir.length());
+                    } else if left_lair.is_some() {
+                        let home = a.brain.as_ref().unwrap().home - feet;
+                        inp.move_dir = Vec2::new(home.x, home.z).normalize_or_zero();
+                    }
+                }
                 // Wandering, a monster with a captured walk strolls at the walk's own pace, so its
                 // feet keep to the ground (giving chase, it runs flat out: a run loop keeps up).
-                let wandering = !a.brain.as_ref().is_some_and(|b| b.aggro) && inp.move_dir.length() > 0.01;
+                let wandering = !strayed && !a.brain.as_ref().is_some_and(|b| b.aggro) && inp.move_dir.length() > 0.01;
                 let pace = sim.state.entities.get(id).and_then(|e| e.character.as_ref()).and_then(|c| c.puppet.as_deref());
                 if let Some(p) = pace.and_then(crate::clips::walk_pace).filter(|_| wandering) {
                     let top = sim.config.movement.speed * a.speed * a.sheet.move_speed * speed_k;
@@ -777,6 +797,7 @@ impl Game {
             let a = &self.actors[&id];
             let chill = a.ailments.chill.0;
             if let Some(ch) = sim.state.entities.get_mut(id).and_then(|e| e.character.as_mut()) {
+                ch.heavy = a.immovable;
                 ch.haste = a.speed * a.sheet.move_speed * speed_k * (1.0 - chill) - 1.0;
                 ch.slow = if a.dead || a.frozen() || a.cast.is_some() { 1.0 } else { 0.0 };
                 ch.face = a.cast.as_ref().map(|c| yaw_of(c.dir));
@@ -935,6 +956,7 @@ impl Game {
         self.update_loot(sim, dt, events);
         for i in 0..self.party.len() {
             self.with_member(sim, i, |g, sim| g.pickups(sim, dt, events));
+            self.look_after(sim, i);
         }
         // Ailments, regeneration, timers.
         for id in &ids {
@@ -1619,6 +1641,8 @@ pub struct InvView {
     pub rev: u64,
     pub equipment: Vec<Option<items::Item>>,
     pub inventory: Vec<items::Item>,
+    /// What in the bag is worth wearing, and where, the best first: the HUD offers it in one press.
+    pub finds: Vec<(u32, items::EquipSlot)>,
     pub stash: Vec<items::Item>,
     pub vendor: Vec<items::Item>,
     pub buyback: Vec<items::Item>,

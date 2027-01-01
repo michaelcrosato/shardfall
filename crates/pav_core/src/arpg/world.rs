@@ -551,13 +551,17 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
     let start = b.layout.rooms[b.layout.start].rect.center();
     let spawn = Vec3::new(start.x, 0.1, start.y + 2.0);
     let portal_at = Vec3::new(start.x, 0.0, start.y - 3.0);
-    // A softer portal down here: the levels are darker than the town.
-    let pool = super::scene::portal(b.sim, portal_at);
-    if let Some(v) = b.sim.state.entities.get_mut(pool).and_then(|e| e.visual.as_mut()) {
-        v.emissive = 0.3;
-        v.color = Color::hex("#4aa8d8");
-        if let Some(l) = v.light.as_mut() {
-            l.intensity = 1.2;
+    // (A round on 52in1 has no way home: `round.rs`.)
+    let home = game.as_ref().is_none_or(|g| g.round_seed.is_none());
+    if home {
+        // A softer portal down here: the levels are darker than the town.
+        let pool = super::scene::portal(b.sim, portal_at);
+        if let Some(v) = b.sim.state.entities.get_mut(pool).and_then(|e| e.visual.as_mut()) {
+            v.emissive = 0.3;
+            v.color = Color::hex("#4aa8d8");
+            if let Some(l) = v.light.as_mut() {
+                l.intensity = 1.2;
+            }
         }
     }
     b.taken[b.layout.start].push((Vec2::new(portal_at.x, portal_at.z), 3.0));
@@ -579,7 +583,10 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
     g.new_depth |= depth > g.hero.max_depth;
     g.hero.max_depth = g.hero.max_depth.max(depth);
     g.inv_changed();
-    g.spots.push(Spot { kind: SpotKind::Portal, name: "spot.portal_town".into(), pos: portal_at, reach: 2.8, info: Vec::new() });
+    if home {
+        let name = "spot.portal_town".into();
+        g.spots.push(Spot { kind: SpotKind::Portal, name, pos: portal_at, reach: 2.8, info: Vec::new() });
+    }
     let exit_spot = g.spots.len();
     g.spots.push(Spot {
         kind: SpotKind::Exit,

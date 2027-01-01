@@ -163,7 +163,7 @@ selectively, token efficiency.
 - **Procedural Animation Lab:** walk cycles, jointed limbs (spider or lizard), impact recoil, squash-and-stretch, secondary motion (tails, antennae), and the Character Style Bench (one character, a swingable camera, and a switch between cutout, flat-look puppet and lit puppet).
 - **Visual Effects Wing:** lights and shadows, GPU particles, bloom, screen distortion, and global illumination (stretch goal).
 - **Aesthetic & Filter Wing:** side-by-side comparisons of the pure style against filters (scanlines, CRT curvature, dithering, color grading, pixelation), plus a build-your-own filter stack bench.
-- **Genre Wing:** bullet hell, grid stealth, a drift car and a helicopter.
+- **Genre Wing:** bullet hell, grid stealth, a drift car, a helicopter and a harbour of boats.
 
 ## 14. Delivery & workflow
 - **Repo:** `michaelcrosato/shardfall`, stays private. No hosted site (Vercel retired

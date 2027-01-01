@@ -1526,9 +1526,15 @@ pub fn t_ui(s: &mut Session, a: &Args) -> Result<Output> {
     let drawn = drawn.ok_or_else(|| anyhow!("no game UI to draw"))?;
     let mut reply = serde_json::to_value(&drawn.reading)?;
     if input.click.is_some() {
-        let did: Vec<String> = drawn.commands.iter().map(|c| format!("{c:?}")).collect();
+        let mut did: Vec<String> = drawn.commands.iter().map(|c| format!("{c:?}")).collect();
         for cmd in drawn.commands {
             s.sim.step(&pav_core::InputFrame { cmd: Some(cmd), ..Default::default() });
+        }
+        if drawn.press.pressed != 0 {
+            // (A button of the touch screen: its press, a tick long.)
+            let names = pav_core::input::buttons::NAMES.iter().filter(|(_, b)| drawn.press.pressed & b != 0);
+            did.push(format!("pressed {}", names.map(|(n, _)| *n).collect::<Vec<_>>().join(" ")));
+            s.sim.step(&drawn.press);
         }
         s.keep_events();
         s.sync_camera();
