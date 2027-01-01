@@ -45,6 +45,15 @@ pub struct PartyMember {
     pub inv_rev: u64,
     #[serde(skip)]
     pub inv_cache: Option<std::sync::Arc<super::InvView>>,
+    /// Their own filter for what they pick up by walking over it (`Game::auto_loot`).
+    #[serde(default = "from_magic")]
+    pub auto_loot: super::combat::Rarity,
+    #[serde(default)]
+    pub auto_loot_off: bool,
+}
+
+fn from_magic() -> super::combat::Rarity {
+    super::combat::Rarity::Magic
 }
 
 fn long_ago() -> f32 {
@@ -70,6 +79,8 @@ impl Game {
         std::mem::swap(&mut self.level_flash, &mut m.level_flash);
         std::mem::swap(&mut self.inv_rev, &mut m.inv_rev);
         std::mem::swap(&mut self.inv_cache, &mut m.inv_cache);
+        std::mem::swap(&mut self.auto_loot, &mut m.auto_loot);
+        std::mem::swap(&mut self.auto_loot_off, &mut m.auto_loot_off);
     }
 
     /// The frame as the player in seat `viewer` sees it: a party member's own hero in the HUD (the game
@@ -93,6 +104,13 @@ impl Game {
             return Vec::new();
         }
         self.hero_id.map(|h| (self.seat, h)).into_iter().chain(self.party.iter().filter_map(|m| Some((m.seat, m.id?)))).collect()
+    }
+
+    /// The hero this entity is, whoever stands in the hero's place (`with_member`): what strikes later, a trail
+    /// or a storm, strikes with its owner's weapon.
+    pub fn profile(&self, id: EntityId) -> Option<&Hero> {
+        let own = (self.hero_id == Some(id)).then_some(&self.hero);
+        own.or_else(|| self.party.iter().find(|m| m.id == Some(id)).map(|m| &m.hero))
     }
 
     /// The party member whose hero this entity is.
@@ -160,6 +178,8 @@ impl Sim {
             level_flash: long_ago(),
             inv_rev: 0,
             inv_cache: None,
+            auto_loot: from_magic(),
+            auto_loot_off: false,
         });
         let i = g.party.len() - 1;
         spawn_member(self, &mut g, i);
@@ -208,7 +228,17 @@ impl Game {
     /// them and spend their points; the rest of what they found is the first player's.
     pub(crate) fn look_after(&mut self, sim: &mut Sim, i: usize) {
         let m = &mut self.party[i];
-        if !m.local || (m.hero.inventory.is_empty() && m.hero.points() == 0) {
+        if !m.local {
+            return;
+        }
+        // (They buy nothing, and go without a word: their gold is the hero's who stays.)
+        let gold = std::mem::take(&mut m.hero.gold);
+        if gold > 0 {
+            self.hero.gold += gold;
+            self.inv_changed();
+        }
+        let m = &mut self.party[i];
+        if m.hero.inventory.is_empty() && m.hero.points() == 0 {
             return;
         }
         let changed = m.hero.grow(&super::data::data());

@@ -1,0 +1,79 @@
+# Omens (game/omens.toml): beside the plain way down from a level lie two more, each with one of these over it.
+# The hero walks into the one they want: what it asks is on the level it leads to, and so is what it pays.
+#
+# What it asks (factors: 1 is as ever):
+#   packs   packs of foes in each room         elites  rares and champions among them
+#   life, damage, speed   of every foe, a guardian too
+#   affix   one that every foe has (game/monster_affixes.toml)
+#   mechanic  one the level has besides its own (never offered where it has it already)
+#   scarabs how many gilded scarabs run about: gold for whoever catches them
+# What it pays:
+#   finds   items dropped                      rarity  percent rarer, as on an item
+#   gold, xp
+# `from` is the first depth it may lead to, `often` how often it is drawn beside the others (1), `color` its rift's.
+# Its name and the line under it are omen.KEY and omen.KEY.about in game/lines.toml.
+
+[crowded]
+color = "#ff9a3c"
+from = 3
+packs = 1.6
+finds = 1.5
+
+[champions]
+color = "#ffd84a"
+from = 3
+elites = 2.4
+rarity = 60
+
+[hunted]
+color = "#7dff6a"
+from = 3
+speed = 1.25
+xp = 1.5
+
+[cruel]
+color = "#ff4a4a"
+from = 4
+damage = 1.35
+rarity = 110
+finds = 1.2
+
+[iron]
+color = "#9fb4cc"
+from = 3
+life = 1.6
+gold = 3.0
+
+[burning]
+color = "#ff6a2a"
+from = 5
+affix = "burning"
+rarity = 60
+xp = 1.2
+
+[stormlit]
+color = "#7fd8ff"
+from = 5
+affix = "storm_touched"
+rarity = 60
+finds = 1.2
+
+[lightless]
+color = "#a678ff"
+from = 4
+mechanic = "lightless_deep"
+xp = 1.5
+
+[powder]
+color = "#ffb27a"
+from = 4
+mechanic = "powder_keg"
+packs = 1.3
+finds = 1.4
+
+[golden]
+color = "#ffe88a"
+from = 3
+often = 0.35
+scarabs = 3
+gold = 1.5

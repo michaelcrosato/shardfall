@@ -695,3 +695,22 @@ fn rewind_is_exact_in_a_level() {
     assert!(sim.rewind_to(tick));
     assert_eq!(sim.state_hash(), hash);
 }
+
+/// Two who race down the same seed meet the same foes, name for name, whatever each did on the way.
+#[test]
+fn a_rounds_levels_are_the_same_for_everybody() {
+    let foes = |wait: u32| {
+        let mut sim = pav_core::arpg::round::round_sim(21, "wanderer");
+        (0..wait).for_each(|_| sim.step(&Default::default()));
+        let g = sim.state.game.as_mut().unwrap();
+        g.hero.max_depth = 4;
+        g.travel = Some(pav_core::arpg::Place::Level(4).code());
+        sim.step(&Default::default());
+        let g = sim.state.game.as_ref().unwrap();
+        assert_eq!(g.place, pav_core::arpg::Place::Level(4));
+        let all = g.actors.values().filter(|a| a.team == pav_core::arpg::combat::Team::Monster);
+        all.map(|a| (a.name.clone(), a.affixes.clone(), a.sheet.life_max.to_bits())).collect::<Vec<_>>()
+    };
+    let (one, other) = (foes(0), foes(77));
+    assert!(one.len() > 15 && one == other, "{} and {}", one.len(), other.len());
+}

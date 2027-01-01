@@ -153,6 +153,13 @@ the track in, a boss brings its own, the town, the plaza and the trials have the
 - **The descent**: each level is rooms and corridors generated from a seed, painted by a theme,
   with one signature mechanic and earlier ones mixed in. Find the way down; on boss levels it
   is sealed until the boss falls (and the first time pays a passive point).
+- **Ways down** (`game/omens.toml`, `arpg/omens.rs`; from the second level on): beside the plain way
+  down lie two smaller rifts, each with an omen over it: what the next level asks (more foes, champions,
+  harder blows, every foe burning, dark halls) and what it pays (finds, rarer ones, gold, experience).
+  Its price and prize stand under its name; the hero walks into the one they want. Ten of them, two
+  drawn by the level's seed. Rounds and trials have the plain way only. `go place=level depth=7
+  omen=iron` tries one, `campaign omens=true` has the bot take them (2.5 times the falls of the plain way,
+  more gold, a level or two more).
 - **Dressing**: each room gets 3-6 library props (embedded `LIB/core` assets, in the theme's
   `$wall`, `$pillar`, `$accent` and `$light` colours) from the sets its theme names in `props`.
   The sets are `game/props.toml`. Dressing runs last, from its own random stream, so editing it

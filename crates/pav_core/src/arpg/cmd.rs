@@ -130,6 +130,8 @@ pub enum SpotKind {
     Exhibit,
     /// The way down to the next depth.
     Exit,
+    /// An outer way down, with an omen over it (its key is the spot's `info`).
+    Omen,
     /// A cursed chest (levels).
     Chest,
     /// Odo the gambler and Mother Wren the alchemist (town).
@@ -392,7 +394,11 @@ impl Game {
                     return Err(crate::t!("error.too_far", name = super::lines::spot_name(&s.name)));
                 }
                 match s.kind {
-                    SpotKind::Exit => super::mechanics::use_exit(self)?,
+                    SpotKind::Exit => super::mechanics::use_exit(self, None)?,
+                    SpotKind::Omen => {
+                        super::mechanics::use_exit(self, s.info.first().cloned())?;
+                        self.did(sim, super::bounty::Deed::Way, feet, events);
+                    }
                     SpotKind::Chest => super::mechanics::open_chest(self, i as usize)?,
                     _ => return Err("nothing to do there".into()),
                 }

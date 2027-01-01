@@ -150,6 +150,8 @@ pub enum Act {
     Leave(u32),
     /// Everybody goes to another place of the game, to a marker in it (`Sim::enter_set`).
     Enter(String, String),
+    /// Those who play together are against each other, or not.
+    Versus(bool),
 }
 
 /// A recorded play session: rebuild the scene, then feed the inputs tick by tick

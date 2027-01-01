@@ -174,7 +174,10 @@ pub fn label(action: &str) -> String {
     let (device, style) = current();
     let g = glyphs(action, device);
     if g.is_empty() {
-        return pav_core::lines::keyboard_label(action);
+        return match action {
+            "tree" | "inventory" | "character" | "skills" if device == Device::Touch => pav_core::t!("panel.tab.bag"),
+            _ => pav_core::lines::keyboard_label(action),
+        };
     }
     g.iter().map(|g| crate::glyph::name(g, style)).collect::<Vec<_>>().join("/")
 }

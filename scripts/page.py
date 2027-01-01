@@ -16,7 +16,7 @@ SwiftShader, coarser and slower). Steps run in order; places are in the page's p
   say=TEXT          clicks the words TEXT on the screen (taps them, with --phone)
   bot=S             the game's own bot plays S seconds of it in a moment (a later wave, the end), then goes on
   read              the words on the screen, with their places
-  shot[=NAME]       a picture
+  shot[=NAME]       a picture (NAME.jpg: a JPEG small enough for 52in1, which wants 640x480: --size 640x480)
   fps               two seconds' frame rate
   js=CODE           anything else, in the page
 With no steps: wait=3 read shot fps.
@@ -180,8 +180,13 @@ class Page:
             return [[w["text"], *map(int, w["at"])] for w in self.read()]
         elif name == "shot":
             self.shots += 1
-            path = self.out / f"{value or self.shots}.png"
-            self.page.screenshot(path=str(path))
+            jpeg = str(value or "").endswith(".jpg")
+            path = self.out / (value if jpeg else f"{value or self.shots}.png")
+            # (Its covers are 300 KB at most.)
+            for quality in (88, 75, 60, 45) if jpeg else (None,):
+                self.page.screenshot(path=str(path), **({"type": "jpeg", "quality": quality} if jpeg else {}))
+                if not jpeg or path.stat().st_size <= 300_000:
+                    break
             return str(path)
         elif name == "fps":
             a = self.page.evaluate("[__page.frames, performance.now()]")

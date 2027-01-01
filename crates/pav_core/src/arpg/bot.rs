@@ -35,6 +35,8 @@ pub struct Bot {
     pub stats: BotStats,
     /// Where to walk when nothing is around (set by the caller; levels find their own way).
     pub goal: Option<Vec3>,
+    /// Levels: it takes an outer way down, with its omen, where there is one.
+    pub dares: bool,
     /// Levels: the way to the exit room (waypoints), when it was planned, and where the hero
     /// was a moment ago (to notice being stuck).
     route: Vec<Vec3>,
@@ -441,11 +443,13 @@ impl Bot {
         mut f: InputFrame,
     ) -> InputFrame {
         let me2 = Vec2::new(me.x, me.z);
-        let exit = g.spots.get(lv.exit_spot).map(|s| s.pos);
+        let outer = g.spots.iter().position(|s| s.kind == super::SpotKind::Omen).filter(|_| self.dares);
+        let spot = outer.unwrap_or(lv.exit_spot);
+        let exit = g.spots.get(spot).map(|s| s.pos);
         let in_exit = lv.layout.place_of(me2) == Some(lv.layout.exit);
         if let Some(at) = exit.filter(|_| in_exit) {
-            if lv.exit_open && flat(at - me).length() < 2.5 {
-                f.cmd = Some(super::GameCmd::Use(lv.exit_spot as u32));
+            if lv.exit_open && flat(at - me).length() < 2.0 {
+                f.cmd = Some(super::GameCmd::Use(spot as u32));
                 return f;
             }
             self.route = vec![at];

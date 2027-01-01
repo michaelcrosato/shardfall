@@ -77,6 +77,17 @@ fn every_moment_can_be_done_in_its_time() {
 }
 
 /// Doing nothing never reaches a moment's goal: there is something to do in every one.
+/// Who wakes one of those that lie under the mounds has lost, however fast they run on.
+#[test]
+fn the_mounds_must_be_crossed_in_quiet() {
+    let mut sim = Sim::new("trial/mounds", 1).unwrap();
+    for t in 0..360 {
+        let pressed = if t % 60 == 0 { pav_core::input::buttons::DODGE } else { 0 };
+        sim.step(&pav_core::InputFrame { move_dir: glam::Vec2::new(0.0, -1.0), pressed, held: pressed, ..Default::default() });
+    }
+    assert_ne!(trial(&sim).outcome, Some(true), "{:?}", trial(&sim));
+}
+
 #[test]
 fn standing_still_misses_every_moment() {
     let mut easy = Vec::new();

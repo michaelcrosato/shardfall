@@ -926,7 +926,11 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "go",
         help: "Travel at once: place=town|arena|lab|level (depth= for levels; unlocks the waypoint).",
-        args: &[arg("place", "string", "town | arena | lab | level"), arg("depth", "integer", "depth for place=level")],
+        args: &[
+            arg("place", "string", "town | arena | lab | level"),
+            arg("depth", "integer", "depth for place=level"),
+            arg("omen", "string", "the omen over it: a key of game/omens.toml"),
+        ],
         run: crate::game_tools::t_go,
     },
     Tool {
@@ -965,6 +969,7 @@ pub static TOOLS: &[Tool] = &[
             arg("seconds", "number", "game seconds at most (default 1800)"),
             arg("hero_level", "integer", "set the hero's level first"),
             arg("wall", "number", "stop after this many real seconds and report (default 300)"),
+            arg("omens", "boolean", "the bot takes an outer way down wherever there is one"),
         ],
         run: crate::agent_tools::t_campaign,
     },

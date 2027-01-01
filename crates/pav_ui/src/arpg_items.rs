@@ -482,7 +482,7 @@ impl GameUi {
     /// Interact pressed: open whatever the hero stands at, or use it (the way down, a chest).
     pub fn interact(&mut self, g: &GameFrame) -> Option<GameCmd> {
         if let Some(s) = g.near.and_then(|i| g.spots.get(i)) {
-            if matches!(s.kind, SpotKind::Exit | SpotKind::Chest) {
+            if matches!(s.kind, SpotKind::Exit | SpotKind::Omen | SpotKind::Chest) {
                 return g.near.map(|i| GameCmd::Use(i as u32));
             }
             if s.kind == SpotKind::Gate {
@@ -593,7 +593,7 @@ impl GameUi {
             Some(SpotKind::Gamble) => self.gamble_window(ctx, &inv, &mut out),
             Some(SpotKind::Alchemist) => self.alchemist_window(ctx, &inv, &mut out),
             Some(SpotKind::Hero) => self.hero_window(ctx, &d, &inv, g, &mut out),
-            Some(SpotKind::Exit | SpotKind::Chest | SpotKind::Gate) | None => {}
+            Some(SpotKind::Exit | SpotKind::Omen | SpotKind::Chest | SpotKind::Gate) | None => {}
         }
         if self.touch {
             self.picked_card(ctx, &d, &inv, &mut out);
@@ -1463,10 +1463,19 @@ fn skill_tile(p: &egui::Painter, rect: Rect, s: &SkillDef, dim: bool) {
     crate::arpg_ui::skill_icon(p, rect, &s.key, if dim { col.gamma_multiply(0.35) } else { col });
 }
 
-/// What a skill costs the hero ("9 mana"), or that it is free.
+/// What a skill costs the hero ("9 mana", with Blood Magic "9 life"; a channelled one by the second), or that it
+/// is free.
 fn skill_cost(s: &SkillDef, inv: &InvView) -> String {
     let cost = (s.cost * inv.sheet.mana_cost).round() as i64;
-    if cost > 0 { t!("skills.cost", count = cost) } else { t!("skills.free") }
+    let blood = inv.powers.iter().any(|p| p.kind == pav_core::arpg::powers::PowerKind::BloodMagic);
+    let held = s.behavior == pav_core::arpg::data::Behavior::Channel;
+    match (cost > 0, blood, held) {
+        (false, ..) => t!("skills.free"),
+        (_, false, false) => t!("skills.cost", count = cost),
+        (_, true, false) => t!("skills.cost.life", count = cost),
+        (_, false, true) => t!("skills.cost.held", count = cost),
+        (_, true, true) => t!("skills.cost.life.held", count = cost),
+    }
 }
 
 /// `text` on one line at most `width` wide, cut short with "…" where it runs over.
@@ -1774,8 +1783,18 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
         let near = g.near == Some(i);
         let c = if near { Color32::from_rgb(255, 225, 150) } else { Color32::from_rgb(200, 190, 170) };
         let name = p.layout_no_wrap(spot_name(&s.name), FontId::proportional(15.0), c);
+        // (What an omen asks and pays, under its name: a choice is read before it is walked into.)
+        let about = (s.kind == SpotKind::Omen).then(|| {
+            let text = t!(&format!("{}.about", s.name));
+            let mut job =
+                egui::text::LayoutJob::simple(text, FontId::proportional(12.5), Color32::from_rgb(226, 214, 190), 215.0);
+            job.halign = egui::Align::Center;
+            p.layout_job(job)
+        });
+        let under = about.as_ref().map_or(0.0, |a| a.size().y + 2.0);
         // (A place farther off is named once the level has been, and where its name fits; so is the portal
         // one arrives by, which stands where the level's name is written.)
+        let at = at - EVec2::new(0.0, under);
         let rect = Rect::from_center_size(at, name.size());
         let covered = covered.iter().any(|c| c.intersects(rect));
         let behind = intro && (!near || s.kind == SpotKind::Portal);
@@ -1784,13 +1803,18 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
         }
         p.galley_with_override_text_color(rect.min + EVec2::splat(1.0), name.clone(), Color32::from_black_alpha(200));
         p.galley(rect.min, name, c);
+        if let Some(about) = about {
+            let at = Pos2::new(at.x, rect.max.y + 1.0);
+            p.galley_with_override_text_color(at + EVec2::splat(1.0), about.clone(), Color32::from_black_alpha(220));
+            p.galley(at, about, Color32::WHITE);
+        }
         if near && !touch {
             let what = match s.kind {
                 SpotKind::Vendor => t!("spot.verb.trade"),
                 SpotKind::Stash => t!("spot.verb.stash"),
                 SpotKind::Portal => t!("spot.verb.travel"),
                 SpotKind::Exhibit => t!("spot.verb.examine"),
-                SpotKind::Exit => t!("spot.verb.descend"),
+                SpotKind::Exit | SpotKind::Omen => t!("spot.verb.descend"),
                 SpotKind::Gamble => t!("spot.verb.gamble"),
                 SpotKind::Alchemist => t!("spot.verb.brew"),
                 SpotKind::Chest => t!("spot.verb.chest"),
@@ -1798,7 +1822,7 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
                 SpotKind::Gate => t!("tools.gate.use"),
             };
             let text = pav_core::t_rich!("spot.hint", action = what);
-            let at = at + EVec2::new(0.0, 21.0);
+            let at = at + EVec2::new(0.0, 21.0 + under);
             *spot_clicked |= prompt_button(ctx, egui::Id::new(("spot_use", i)), at, &text, Color32::from_white_alpha(235));
         }
     }

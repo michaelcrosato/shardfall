@@ -250,10 +250,13 @@ pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
         });
     }
     let mut bot = pav_core::arpg::bot::Bot::default();
+    bot.dares = crate::tools::get_bool(a, "omens", false)?;
     let snapshot = |s: &Session| {
         let g = s.sim.state.game.as_ref().unwrap();
         (g.place, s.sim.state.tick, g.hero.kills, g.hero.deaths, g.hero.level, g.hero.gold)
     };
+    let omen_of = |s: &Session| s.sim.state.game.as_ref().and_then(|g| g.omen_here(&data()).map(|o| o.key.clone()));
+    let mut omen = omen_of(s);
     let mut start = snapshot(s);
     let mut dmg0 = 0.0f32;
     let mut rows = Vec::new();
@@ -286,6 +289,7 @@ pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
             let ticks = now.1 - start.1;
             rows.push(json!({
                 "place": start.0.name(),
+                "omen": std::mem::replace(&mut omen, omen_of(s)),
                 "minutes": round3((ticks as f64 / hz / 60.0) as f32),
                 "kills": now.2 - start.2,
                 "deaths": now.3 - start.3,

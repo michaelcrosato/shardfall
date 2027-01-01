@@ -92,14 +92,15 @@ impl Projectiles {
         }
     }
 
-    /// Moves every projectile; removes the ones that hit geometry, characters or expire.
-    /// `blocked(from, dir, len)` casts against static geometry.
+    /// Moves every projectile; removes the ones that hit geometry, characters or expire. Each goes as far as the
+    /// first thing on its way, however fast it flies: a wall, or whoever it is out for.
+    /// `wall(from, dir, len)` is how far off fixed geometry is, if within `len`.
     pub fn step(
         &mut self,
         dt: f32,
         targets: &[Target],
         enemies: &[Enemy],
-        mut blocked: impl FnMut(Vec3, Vec3, f32, Option<EntityId>) -> bool,
+        mut wall: impl FnMut(Vec3, Vec3, f32, Option<EntityId>) -> Option<f32>,
     ) -> ProjectileStep {
         let mut out = ProjectileStep::default();
         self.list.retain_mut(|p| {
@@ -111,32 +112,32 @@ impl Projectiles {
             let step = p.vel * dt;
             let len = step.length();
             let next = p.pos + step;
-            if p.team == Team::Player {
-                for e in enemies {
-                    if Some(e.id) == p.owner {
-                        continue;
-                    }
-                    if segment_distance(e.center, p.pos, next) < e.radius + p.radius {
-                        out.damage.push((e.id, next, p.damage));
-                        return false;
-                    }
-                }
+            let share = |at: f32| p.pos + step * at;
+            // (By how far along the step it meets each; two at once, the one that came first into the world.)
+            let meets = |id: EntityId, a: Vec3, b: Vec3, r: f32| {
+                let at = meeting(p.pos, step, a, b, r + p.radius).filter(|_| Some(id) != p.owner)?;
+                Some((at, id))
+            };
+            let first = if p.team == Team::Player {
+                enemies.iter().filter_map(|e| meets(e.id, e.center, e.center, e.radius)).min_by(sooner)
             } else {
-                for t in targets {
-                    if Some(t.id) == p.owner {
-                        continue;
-                    }
-                    let a = t.feet + Vec3::Y * RADIUS;
-                    let b = t.feet + Vec3::Y * (t.height - RADIUS).max(RADIUS);
-                    // Test the midpoint and the end so fast bullets don't skip through.
-                    let d = segment_distance(next, a, b).min(segment_distance(p.pos + step * 0.5, a, b));
-                    if d < t.radius + p.radius {
-                        out.hits.push((t.id, next, p.vel.normalize_or(Vec3::X), p.knockback));
-                        return false;
-                    }
+                let of = |t: &Target| {
+                    let low = t.feet + Vec3::Y * RADIUS;
+                    let high = t.feet + Vec3::Y * (t.height - RADIUS).max(RADIUS);
+                    meets(t.id, low, high, t.radius)
+                };
+                targets.iter().filter_map(of).min_by(sooner)
+            };
+            let stopped = if len > 1e-6 { wall(p.pos, step / len, len + p.radius * 0.5, p.owner).map(|d| d / len) } else { None };
+            if let Some((at, id)) = first.filter(|f| stopped.is_none_or(|w| f.0 <= w)) {
+                if p.team == Team::Player {
+                    out.damage.push((id, share(at), p.damage));
+                } else {
+                    out.hits.push((id, share(at), p.vel.normalize_or(Vec3::X), p.knockback));
                 }
+                return false;
             }
-            if len > 1e-6 && blocked(p.pos, step / len, len + p.radius * 0.5, p.owner) {
+            if stopped.is_some() {
                 out.impacts += 1;
                 return false;
             }
@@ -147,25 +148,35 @@ impl Projectiles {
     }
 }
 
-/// Ray test against fixed geometry (static blocks, terrain, fixed bodies) only, ignoring the
-/// shooter's own body (a turret).
-pub fn static_blocked(
-    physics: &crate::physics::PhysicsState,
-    from: Vec3,
-    dir: Vec3,
-    len: f32,
-    ignore: Option<RigidBodyHandle>,
-) -> bool {
-    let mut filter = QueryFilter::only_fixed().exclude_sensors();
-    if let Some(b) = ignore {
-        filter = filter.exclude_rigid_body(b);
-    }
-    let qp = physics.query_filtered(filter);
-    let ray = Ray::new(from, dir);
-    qp.cast_ray(&ray, len as Real, true).is_some()
+fn sooner(a: &(f32, EntityId), b: &(f32, EntityId)) -> std::cmp::Ordering {
+    a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
 }
 
-/// Distance along `dir` to fixed geometry within `len`, if any.
+/// How far along `step` (0 to 1) a point from `from` first comes within `r` of the upright line from `a` to `b`.
+fn meeting(from: Vec3, step: Vec3, a: Vec3, b: Vec3, r: f32) -> Option<f32> {
+    if segment_distance(from, a, b) < r {
+        return Some(0.0);
+    }
+    // Sphere by sphere along the line, close enough together that none slips between: a character's is a metre.
+    let n = ((b - a).length() / (r * 0.5).max(0.05)).ceil().min(12.0) as usize;
+    let long = step.length_squared();
+    if long < 1e-12 {
+        return None;
+    }
+    (0..=n)
+        .filter_map(|k| {
+            let to = a + (b - a) * (k as f32 / n.max(1) as f32) - from;
+            let along = to.dot(step) / long;
+            let off = to.length_squared() - along * along * long;
+            let within = r * r - off;
+            let at = along - (within.max(0.0) / long).sqrt();
+            (within >= 0.0 && (0.0..=1.0).contains(&at)).then_some(at)
+        })
+        .min_by(f32::total_cmp)
+}
+
+/// Distance along `dir` to fixed geometry (static blocks, terrain, fixed bodies) within `len`, if any, past the
+/// shooter's own body (a turret).
 pub fn static_hit(
     physics: &crate::physics::PhysicsState,
     from: Vec3,
@@ -179,4 +190,51 @@ pub fn static_hit(
     }
     let qp = physics.query_filtered(filter);
     qp.cast_ray(&Ray::new(from, dir), len as Real, true).map(|(_, t)| t as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shot(team: Team, speed: f32) -> Projectile {
+        Projectile {
+            pos: Vec3::new(0.0, 1.0, 0.0),
+            vel: Vec3::X * speed,
+            radius: 0.1,
+            life: 5.0,
+            color: crate::color::Color::WHITE,
+            knockback: 1.0,
+            gravity: 0.0,
+            owner: None,
+            team,
+            damage: 1.0,
+        }
+    }
+
+    /// However fast a shot is, it stops at the first thing on its way, whatever order they are told in.
+    #[test]
+    fn a_shot_stops_at_the_first_thing_on_its_way() {
+        let enemy = |id, x: f32| Enemy { id: EntityId(id), center: Vec3::new(x, 1.0, 0.0), radius: 0.3 };
+        let step = |p: Projectile, wall: Option<f32>, targets: &[Target], enemies: &[Enemy]| {
+            let mut all = Projectiles { list: vec![p] };
+            let out = all.step(1.0 / 60.0, targets, enemies, |_, _, len, _| wall.filter(|w| *w <= len));
+            (out.damage.first().map(|d| d.0.0), out.hits.first().map(|h| h.0.0), out.impacts, all.list.len())
+        };
+        // 2 m a tick: two in line, the farther one first in the list; then a wall before both, and between them.
+        let two = [enemy(7, 1.6), enemy(9, 0.8)];
+        assert_eq!(step(shot(Team::Player, 120.0), None, &[], &two), (Some(9), None, 0, 0));
+        assert_eq!(step(shot(Team::Player, 120.0), Some(0.3), &[], &two), (None, None, 1, 0), "the wall first");
+        assert_eq!(step(shot(Team::Player, 120.0), Some(1.2), &[], &two), (Some(9), None, 0, 0));
+        // A character anywhere along the step, at any height of theirs.
+        for x in [0.5, 0.9, 1.3, 1.7] {
+            for feet in [0.9, 0.3, -0.5] {
+                let who = Target { id: EntityId(3), feet: Vec3::new(x, feet, 0.0), height: 1.8, radius: 0.35 };
+                assert_eq!(step(shot(Team::Enemy, 120.0), None, &[who], &[]).1, Some(3), "{x} {feet}");
+            }
+        }
+        let aside = Target { id: EntityId(3), feet: Vec3::new(1.0, 0.0, 0.6), height: 1.8, radius: 0.35 };
+        assert_eq!(step(shot(Team::Enemy, 120.0), None, &[aside], &[]), (None, None, 0, 1), "past them");
+        // A slow one still inside somebody hits them.
+        assert_eq!(step(shot(Team::Player, 1.0), None, &[], &[enemy(4, 0.2)]).0, Some(4));
+    }
 }

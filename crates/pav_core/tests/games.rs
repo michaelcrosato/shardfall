@@ -2,7 +2,7 @@
 //! starter can be lost, and a game's state survives snapshot files, rewind and replays like
 //! the rest of the simulation. Copy these tests for a new game.
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use pav_core::clips::Motion;
 use pav_core::games::{GAMES, Outcome, sweep};
 use pav_core::room::RoomDef;
@@ -460,4 +460,25 @@ fn light_shots_all_count_and_short_lived_things_go() {
     assert!(sim.state.entities.get(puff).is_some());
     sim.run(4, &InputFrame::default());
     assert!(sim.state.entities.get(puff).is_none());
+}
+
+/// Two ticks of a player who is behind made one: what they did in either is done, and two deeds take two ticks.
+#[test]
+fn late_ticks_are_joined_without_losing_a_deed() {
+    use pav_core::games::players::joined;
+    use pav_core::input::buttons;
+    let walk = InputFrame { move_dir: Vec2::X, ..Default::default() };
+    let press = |b: u32, x: f32| InputFrame { pressed: b, held: b, aim: Some(Vec3::X * x), ..Default::default() };
+    let (fire, slash) = (press(buttons::SECONDARY, 5.0), press(buttons::PRIMARY, 1.0));
+    assert!(joined(&fire, &slash).is_none(), "one after the other");
+    let both = joined(&fire, &walk).unwrap();
+    assert_eq!((both.pressed, both.move_dir, both.aim), (fire.pressed, Vec2::X, fire.aim), "the press with its aim");
+    assert_eq!(joined(&walk, &slash).unwrap().pressed, slash.pressed);
+    let (mut turn, mut pick) = (InputFrame::default(), InputFrame::default());
+    (turn.raw.look, pick.raw.look, pick.raw.taken) = (Vec2::new(0.1, 0.0), Vec2::new(0.2, 0.1), 12);
+    let both = joined(&turn, &pick).unwrap();
+    assert!((both.raw.look - Vec2::new(0.3, 0.1)).length() < 1e-6 && both.raw.taken == 12, "the whole turn, and the pick");
+    let mut choice = InputFrame::default();
+    choice.raw.choice = 2;
+    assert!(joined(&pick, &choice).is_none());
 }

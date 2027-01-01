@@ -231,7 +231,13 @@ pub struct Touch {
     look_from: Option<f32>,
     turned: EVec2,
     pub swipes: Swipes,
+    /// When a finger was last on the screen.
+    touched: Option<Instant>,
 }
+
+/// Seconds without a finger on the screen after which nobody is playing: the hero stops striking by itself. (A phone
+/// left lying would win challenges.)
+const AWAY: f32 = 3.0;
 
 impl Touch {
     /// A new finger. `layer` is the egui layer under it, if any. Returns true when egui should
@@ -393,6 +399,10 @@ impl Touch {
         to_world: impl Fn(Vec2) -> Vec2,
         auto_attack: bool,
     ) -> Intent {
+        if !self.fingers.is_empty() || !self.downs.is_empty() {
+            self.touched = Some(Instant::now());
+        }
+        let here = self.touched.is_some_and(|t| t.elapsed().as_secs_f32() < AWAY);
         self.moved |= self.stick_axis().length() > 0.3;
         self.cast |= self.fingers.values().any(|f| matches!(f.owner, Owner::Control(Control::Skill(_))));
         // Skills that begin to be held: that is a press too, so a swing under way gives way.
@@ -508,7 +518,7 @@ impl Touch {
         }
         // Auto-attack with the first skill, but never in the way of one the player asks for.
         let others = SLOT_BITS[1..].iter().fold(0, |a, b| a | b);
-        if auto_attack && (it.pressed | it.held) & others == 0 {
+        if auto_attack && here && (it.pressed | it.held) & others == 0 {
             if let Some(sl) = slot_of(0) {
                 let stick = to_world(it.move_axis);
                 match pick_target(feet, stick, &foes, sl.reach) {
@@ -751,7 +761,7 @@ impl Touch {
             K::Stash => pav_core::t!("spot.button.stash"),
             K::Portal => pav_core::t!("spot.button.travel"),
             K::Exhibit => pav_core::t!("spot.button.examine"),
-            K::Exit => pav_core::t!("spot.button.descend"),
+            K::Exit | K::Omen => pav_core::t!("spot.button.descend"),
             K::Gamble => pav_core::t!("spot.button.gamble"),
             K::Alchemist => pav_core::t!("spot.button.brew"),
             K::Chest => pav_core::t!("spot.button.chest"),
@@ -1127,7 +1137,9 @@ mod tests {
             let it = t.intent(Some((&frame, feet, 0.0)), |v| v, true);
             (it.held & buttons::PRIMARY != 0, it.held & buttons::SECONDARY != 0, it.pressed & buttons::SECONDARY != 0)
         };
-        assert_eq!(look(&mut t), (true, false, false), "nobody touches it: it strikes by itself");
+        assert_eq!(look(&mut t), (false, false, false), "nobody is there");
+        t.touched = Some(Instant::now());
+        assert_eq!(look(&mut t), (true, false, false), "no finger on it for a moment: it strikes by itself");
         t.down(1, Pos2::new(700.0, 300.0), None);
         look(&mut t);
         let long = Instant::now().checked_sub(std::time::Duration::from_secs(1)).unwrap();

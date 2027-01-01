@@ -16,7 +16,7 @@ fn fill(sim: &mut Sim, n: u64, versus: Option<bool>) -> Result<()> {
         if v && seats < 2 {
             bail!("versus=true: this game seats one (`const SEATS`)");
         }
-        sim.state.players.versus = v;
+        sim.set_versus(v);
     }
     if n > seats as u64 {
         bail!("players={n}: this game seats {seats} in one world (`const SEATS`)");
@@ -38,6 +38,18 @@ fn fill(sim: &mut Sim, n: u64, versus: Option<bool>) -> Result<()> {
 /// `set=KEY` (or `KEY/marker`) goes to
 /// another place of it (`Sim::enter_set`).
 pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
+    let begun = s.sim.state.tick;
+    let out = play(s, a);
+    // (Asked for several things, of which the second can't be had: the first hasn't happened either.)
+    if out.is_err() && s.sim.state.tick != begun && s.sim.rewind_to(begun) {
+        s.sim.commit_rewind();
+        s.forget_events();
+        s.sync_camera();
+    }
+    out
+}
+
+fn play(s: &mut Session, a: &Args) -> Result<Output> {
     let keys = || GAMES.iter().map(|g| g.key).collect::<Vec<_>>().join(", ");
     let Some(key) = s.sim.play().map(|g| g.key()) else {
         bail!("no game is running: `load scene=<key>` with one of: {}", keys());

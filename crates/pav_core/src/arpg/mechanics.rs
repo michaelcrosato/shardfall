@@ -989,8 +989,8 @@ pub(crate) fn open_chest(g: &mut Game, spot: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// The hero takes the way down.
-pub(crate) fn use_exit(g: &mut Game) -> Result<(), String> {
+/// The hero takes the way down, the plain one or one with an omen over it.
+pub(crate) fn use_exit(g: &mut Game, omen: Option<String>) -> Result<(), String> {
     let lv = g.level.as_ref().ok_or("no way down here")?;
     if !lv.exit_open {
         return Err(crate::t!("error.sealed", boss = lv.boss_name.clone()));
@@ -1004,6 +1004,7 @@ pub(crate) fn use_exit(g: &mut Game) -> Result<(), String> {
     g.hero.max_depth = g.hero.max_depth.max(next);
     g.inv_changed();
     g.travel = Some(Place::Level(next).code());
+    g.omen = omen.map(|key| (next, key));
     Ok(())
 }
 
@@ -1045,6 +1046,8 @@ pub struct LevelView {
     pub endless: bool,
     /// Mechanic names with their one-line hints.
     pub mechanics: Vec<(String, String)>,
+    /// The omen over it: its name, what it asks and pays, its colour.
+    pub omen: Option<(String, String, String)>,
     pub mood: Mood,
     pub rooms: Vec<MapRoom>,
     pub corridors: Vec<Rect>,
@@ -1113,6 +1116,7 @@ impl LevelState {
                 .iter()
                 .map(|m| (super::lines::mechanic_name(*m), super::lines::mechanic_hint(*m)))
                 .collect(),
+            omen: g.omen_here(&super::data::data()).map(|o| (o.name(), o.about(), o.color.clone())),
             mood: self.mood.clone(),
             rooms: self
                 .layout

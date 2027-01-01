@@ -136,7 +136,7 @@ pub fn quantized(i: &InputFrame) -> InputFrame {
 }
 
 /// What an input becomes when nothing new comes: still held, nothing pressed.
-pub use pav_core::games::players::carried;
+pub use pav_core::games::players::{carried, joined};
 
 const MOVE: u8 = 1;
 const HELD: u8 = 2;

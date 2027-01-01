@@ -516,10 +516,12 @@ pub(crate) fn spawn_pack(
     let pack = g.next_pack;
     g.next_pack += 1;
     let mut out = Vec::new();
+    let all: u32 = band.iter().map(|b| b.1).sum();
     for (i, spec) in band.iter().flat_map(|(spec, n)| (0..*n).map(move |_| spec)).enumerate() {
         let r = if rarity == Rarity::Rare && i > 0 { Rarity::Normal } else { rarity };
-        let a = i as f32 * 2.4;
-        let at = feet + Vec3::new(a.cos(), 0.0, a.sin()) * (0.6 + i as f32 * 0.4);
+        // (One alone stands on the spot.)
+        let (a, off) = (i as f32 * 2.4, if all > 1 { 0.6 + i as f32 * 0.4 } else { 0.0 });
+        let at = feet + Vec3::new(a.cos(), 0.0, a.sin()) * off;
         if let Some(id) = super::spawn_spec_into(sim, g, spec, level, r, at, pack) {
             if let Some(b) = g.actors.get_mut(&id).and_then(|a| a.brain.as_mut()) {
                 b.aggro = aggro;
@@ -548,13 +550,22 @@ pub fn build_level(sim: &mut Sim, depth: u32, game: Option<Game>) {
 pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bool) {
     let d = data();
     super::scene::game_movement(sim);
-    let plan = plan(&d, depth);
+    let mut plan = plan(&d, depth);
+    // The omen over it, when the hero came by an outer way.
+    let omen = game.as_ref().and_then(|g| g.omen.as_ref()).filter(|o| o.0 == depth);
+    let omen = omen.and_then(|(_, key)| d.omens.iter().find(|o| o.key == *key)).cloned().unwrap_or_default();
+    if let Some(m) = omen.mechanic.filter(|m| !plan.has(*m)) {
+        plan.mechanics.push(m);
+    }
     let seed = match game.as_ref().and_then(|g| g.round_seed) {
         // A round: the same level on every player's copy.
         Some(round) => crate::rng::hash3(round, depth as i32, 0x5eed, 0) | ((depth as u64) << 32),
         None => (sim.state.rng.next_u32() as u64) | ((depth as u64) << 32),
     };
     let layout = Layout::generate(seed, plan.rooms);
+    // What it is made of comes from its seed alone, foes' affixes and names too: who races on the same one meets
+    // the same, whatever they did on the way.
+    let played = std::mem::replace(&mut sim.state.rng, crate::rng::Rng::new(crate::rng::hash3(seed, depth as i32, 0x3a4e, 0)));
     let mut b = Builder::new(sim, &plan, layout, seed);
     b.choose_floors();
     b.geometry();
@@ -581,6 +592,19 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
     let exit_at = Vec3::new(exit.x, 0.0, exit.y);
     b.exit_gate(exit_at);
     b.taken[b.layout.exit].push((exit, 4.0));
+    // The outer ways down, each with its omen. (From the second level on; where a round or a trial leads is set.)
+    let choice = depth >= 2 && game.as_ref().is_none_or(|g| g.round_seed.is_none() && g.trial.is_none());
+    let mut ways: Vec<(Vec3, &super::omens::Omen)> = Vec::new();
+    if choice {
+        let next = self::plan(&d, depth + 1);
+        let room = b.layout.rooms[b.layout.exit].rect.shrink(1.9);
+        let at = super::omens::places(exit, |p| room.contains(p));
+        ways.extend(at.into_iter().zip(super::omens::beside(&d, &next, seed)));
+        for (at, o) in &ways {
+            b.outer_way(*at, &o.color);
+            b.taken[b.layout.exit].push((Vec2::new(at.x, at.z), 1.8));
+        }
+    }
     // The hero arrives.
     let sim = &mut *b.sim;
     sim.state.spawn = spawn;
@@ -609,9 +633,13 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
             )
         ),
         pos: exit_at,
-        reach: 3.0,
+        reach: if ways.is_empty() { 3.0 } else { 2.4 },
         info: Vec::new(),
     });
+    for (pos, o) in &ways {
+        let (name, info) = (format!("omen.{}", o.key), vec![o.key.clone()]);
+        g.spots.push(Spot { kind: SpotKind::Omen, name, pos: *pos, reach: 2.2, info });
+    }
     let mut st = LevelState::new(&plan, b.layout.clone(), seed, exit_spot);
     st.safe = spawn;
     b.game = Some(*g);
@@ -630,6 +658,7 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
     if dress {
         b.dress(seed);
     }
+    b.sim.state.rng = played;
 }
 
 /// Builds a trial's stage: its rooms and halls in its theme, and every piece where the file puts
@@ -1178,6 +1207,34 @@ impl<'a> Builder<'a> {
         v.distortion =
             Some(Box::new(DistortDef { kind: "ripple".into(), radius: 1.8, strength: 0.3, period: 1.4, offset: Vec3::Y * 0.4 }));
         self.sim.spawn(Spawn::new("exit gate", at + Vec3::Y * 0.04).visual(v));
+    }
+
+    /// An outer way down: a smaller whirl on the floor, in its omen's colour, between two low stones.
+    fn outer_way(&mut self, at: Vec3, color: &str) {
+        let st = &mut self.sim.state;
+        let stone = Color::hex(&self.plan.theme.pillar).scale(0.8);
+        for x in [-1.5, 1.5] {
+            let (min, max) = (at + Vec3::new(x - 0.22, 0.0, -0.22), at + Vec3::new(x + 0.22, 1.3, 0.22));
+            st.statics.add(&mut st.physics, Block::new(min, max, stone).with_flags(block_flags::ROUNDED));
+        }
+        let mut v = Visual::new(Shape::Cylinder { half_height: 0.03, radius: 1.15 }, Color::hex(color));
+        v.look = Look::Rift;
+        v.emissive = 0.3;
+        v.light = Some(Box::new(LightDef {
+            color: color.into(),
+            radius: 7.0,
+            intensity: 1.5,
+            pulse: 0.7,
+            offset: Vec3::Y * 1.2,
+            ..Default::default()
+        }));
+        v.particles = Some(Box::new(EmitterDef {
+            preset: "magic".into(),
+            color: color.into(),
+            area: Vec3::new(0.9, 0.05, 0.9),
+            ..Default::default()
+        }));
+        self.sim.spawn(Spawn::new("outer way", at + Vec3::Y * 0.04).visual(v));
     }
 
     /// The mark a trial's way ends at: a whirl of light on the floor under a pillar of it, seen
@@ -1741,11 +1798,13 @@ impl<'a> Builder<'a> {
         let plan = self.plan;
         let depth = plan.depth;
         let level = plan.monster_level;
-        let magic = (0.12 + 0.012 * depth as f32).min(0.45);
-        let rare = (0.05 + 0.006 * depth as f32).min(0.25);
+        let omen = self.game.as_ref().and_then(|g| g.omen_here(&data()).cloned()).unwrap_or_default();
+        let magic = ((0.12 + 0.012 * depth as f32).min(0.45) * omen.elites).min(0.7);
+        let rare = ((0.05 + 0.006 * depth as f32).min(0.25) * omen.elites).min(0.5);
         let rooms: Vec<usize> = (0..self.layout.rooms.len()).filter(|i| *i != self.layout.start).collect();
         let wk = plan.weight(Mechanic::PowderKeg);
         let wt = plan.weight(Mechanic::Totems);
+        let mut owed = 0.0;
         for room in rooms {
             let r = self.layout.rooms[room].rect;
             let area = r.size().x * r.size().y;
@@ -1754,10 +1813,22 @@ impl<'a> Builder<'a> {
             if is_exit {
                 packs = 1;
             }
-            for p in 0..packs.min(4) {
-                let Some(at) = self.spot(room, 3.0, 3.0) else { continue };
+            // As many as find room, and then the omen's share of those that did, closer together.
+            let usual = packs.min(4);
+            let (mut p, mut stand, mut more) = (0, 0, 0);
+            while p < usual + more {
+                let (clear, margin) = if p < usual { (3.0, 3.0) } else { (1.4, 2.2) };
+                let at = self.spot(room, clear, margin);
+                stand += at.is_some() as u32;
+                if p + 1 == usual {
+                    owed += stand as f32 * (omen.packs - 1.0);
+                    more = owed as u32;
+                    owed -= more as f32;
+                }
+                p += 1;
+                let Some(at) = at else { continue };
                 // The exit room of a boss-less level is guarded by a rare pack.
-                let guard = is_exit && plan.boss.is_none() && p == 0;
+                let guard = is_exit && plan.boss.is_none() && p == 1;
                 let rarity = if guard || self.chance(rare) {
                     Rarity::Rare
                 } else if self.chance(magic) {
@@ -1792,7 +1863,8 @@ impl<'a> Builder<'a> {
         // Now and then something golden is about.
         let quiet: Vec<usize> =
             (0..self.layout.rooms.len()).filter(|i| *i != self.layout.start && *i != self.layout.exit).collect();
-        if depth >= 2 && !quiet.is_empty() && self.chance(0.3) {
+        let golden = (depth >= 2 && !quiet.is_empty() && self.chance(0.3)) as u32;
+        for _ in 0..golden + if quiet.is_empty() { 0 } else { omen.scarabs } {
             let room = quiet[self.rng.below(quiet.len() as u32) as usize];
             if let (Some(at), Some(f)) = (self.spot(room, 1.5, 3.0), data().family("gilded_scarab")) {
                 let g = self.game.as_mut().unwrap();

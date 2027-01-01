@@ -27,7 +27,7 @@ use glam::Vec3;
 use pav_core::arpg::ahead::{Ahead, Pose};
 use pav_core::{EntityId, InputFrame, Sim, SimEvent};
 
-use crate::wire::{PACKET, Pace, Reader, SHARED, Writer, carried, get_input, put_input, quantized};
+use crate::wire::{PACKET, Pace, Reader, SHARED, Writer, carried, get_input, joined, put_input, quantized};
 
 /// The world's ticks per second (the game's default rate).
 pub const HZ: f64 = 60.0;
@@ -199,14 +199,10 @@ impl Host {
         m.next += 1;
         let mut used = 1;
         while used < 3 && ready as f32 - used as f32 > m.cushion + 2.0 {
-            // A press, or a command, is never lost: at most one command a tick.
-            let next = m.waiting[&m.next];
-            if i.cmd.is_some() && next.cmd.is_some() {
-                break;
-            }
+            let Some(both) = joined(&i, &m.waiting[&m.next]) else { break };
             m.waiting.remove(&m.next);
             m.next += 1;
-            i = InputFrame { pressed: i.pressed | next.pressed, cmd: i.cmd.or(next.cmd), aim: next.aim.or(i.aim), ..next };
+            i = both;
             used += 1;
         }
         m.last = i;

@@ -377,6 +377,25 @@ pub fn rich(id: &str, args: &[(&str, Arg)]) -> String {
     logical_with(id, args, Some(key_marker))
 }
 
+/// A line that is kept: each `{key:action}` is left as its marker in every language, for what is part of the
+/// world must not depend on the device somebody holds. `labelled` fills it in when it is shown.
+pub fn marked(id: &str, args: &[(&str, Arg)]) -> String {
+    logical_with(id, args, Some(key_marker))
+}
+
+/// A line that was kept (`marked`), ready to draw as plain text: its keys by the device in use.
+pub fn labelled(text: &str) -> String {
+    let Some(first) = text.find('\u{F8F0}') else { return text.into() };
+    let control = with_state(|s| s.control);
+    let mut out = text[..first].to_string();
+    for part in text[first..].split('\u{F8F0}').skip(1) {
+        let (action, rest) = part.split_once('\u{F8F1}').unwrap_or((part, ""));
+        out += &control(action);
+        out += rest;
+    }
+    display(out)
+}
+
 fn logical_with(id: &str, args: &[(&str, Arg)], control: Option<fn(&str) -> String>) -> String {
     with_state(|s| {
         // Developer text (`dev.` lines) stays as written: translation skips it.
