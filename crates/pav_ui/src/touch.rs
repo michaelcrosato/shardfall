@@ -1160,6 +1160,17 @@ mod tests {
         assert_eq!(look(&mut t), (false, true, true), "a tap is a press");
     }
 
+    /// Where kegs are to be blown up, a thumb's strike goes for them; anywhere else they are left alone.
+    #[test]
+    fn what_is_to_be_broken_is_aimed_at() {
+        let aims = |scene: &str| foes(&pav_core::Sim::new(scene, 2).unwrap().frame().game.unwrap()).len();
+        assert!(aims("trial/keg-chain") >= 3);
+        let mut sim = pav_core::Sim::new("level/2", 2).unwrap();
+        let g = sim.frame().game.unwrap();
+        assert!(g.actors.iter().any(|a| a.team == Team::Neutral), "there are kegs");
+        assert_eq!(foes(&g).len(), g.actors.iter().filter(|a| a.team == Team::Monster && !a.dead).count());
+    }
+
     #[test]
     fn running_away_is_not_slowed_by_auto_attack() {
         let foes = [foe(2.0, 0.0, true)];

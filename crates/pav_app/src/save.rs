@@ -153,8 +153,9 @@ fn parse(text: &str) -> Result<(Hero, BTreeMap<String, Hero>), String> {
         return Err(format!("version {n} (this build reads up to {VERSION})"));
     }
     whole(&v["hero"])?;
-    let others = v["roster"].as_object().into_iter().flatten();
-    others.map(|(who, h)| whole(h).map_err(|e| format!("{who}: {e}"))).collect::<Result<(), _>>()?;
+    for (who, h) in v["roster"].as_object().into_iter().flatten() {
+        whole(h).map_err(|e| format!("{who}: {e}"))?;
+    }
     serde_json::from_value::<SaveFile>(v).map(|f| (f.hero, f.roster)).map_err(|e| e.to_string())
 }
 

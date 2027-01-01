@@ -992,7 +992,10 @@ mod tests {
                 }
             }
             assert_eq!([guests[0].mended, guests[1].mended], [1, 0], "{game}: once, and only who needed it");
-            assert!(wrong == 0 && right > 200, "{game}: {wrong} ticks of another world five seconds later, {right} of the host's");
+            assert!(
+                wrong == 0 && right > 200,
+                "{game}: {wrong} ticks of another world five seconds later, {right} of the host's"
+            );
         }
     }
 

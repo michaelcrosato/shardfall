@@ -264,7 +264,7 @@ All players' heroes in one world, run by the host (`pav_app::coop`, `pav_core::a
   far behind gets the stretch it lacks once, reliably. The host steps on time whatever has come: a
   player whose input is late keeps doing what they did, one whose inputs bunched up catches up two
   at a time. A guest shows the world 4-16 ticks behind the newest it has, a hair faster or slower to
-  stay there. The host's world hash goes along every two seconds, and a copy that differs logs it.
+  stay there. The host's world hash goes along every two seconds. A copy that differs says so, and is sent the host's world as it stands (packed, 90 KB in pieces): it goes on from that, one with the others again within a second or two.
 - **A player's own hero answers at once.** On a guest's copy it is played ahead of the world by the
   same code (`pav_core::arpg::ahead`), against the world as it stands, touching nothing in it; when
   the world, having used the same inputs, has it elsewhere, it is taken from there again and slides
