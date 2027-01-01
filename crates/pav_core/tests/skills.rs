@@ -496,3 +496,26 @@ fn a_strike_reaches_as_far_as_it_says() {
         assert!(!strikes_at(0.3), "{who}: it goes farther than it says");
     }
 }
+
+/// "Choose for me": every point spent, each mastery so come to chosen in, and a hero who is stronger for it; asked again
+/// with nothing to spend it says so.
+#[test]
+fn the_game_chooses_passives_for_who_would_rather_play() {
+    let mut sim = arena(5);
+    sim.load_hero(pav_core::arpg::hero::Hero::new_character(&data(), "ysolde"));
+    sim.state.game.as_mut().unwrap().hero.level = 21;
+    sim.run(2, &InputFrame::default());
+    assert_eq!(game(&sim).hero.points(), 20);
+    cmd(&mut sim, GameCmd::Learn);
+    let h = &game(&sim).hero;
+    assert_eq!((h.points(), h.tree.len()), (0, 20));
+    let t = &data().tree;
+    let masteries = h.tree.iter().filter(|id| t.node(**id).is_some_and(|n| !n.mastery.is_empty())).count();
+    assert_eq!(h.masteries.len(), masteries);
+    let caster = game(&sim).hero_actor().unwrap().sheet.clone();
+    let m = |tags: &[&str], e: usize| caster.damage_mult(tags, e);
+    assert!(m(&["spell", "projectile"], 1) > m(&["attack", "melee"], 0) * 1.2, "she casts, and it knows");
+    let before = game(&sim).hero.tree.clone();
+    cmd(&mut sim, GameCmd::Learn);
+    assert_eq!(game(&sim).hero.tree, before);
+}

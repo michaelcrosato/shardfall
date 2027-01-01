@@ -636,12 +636,13 @@ impl Touch {
                 Some(g) => {
                     self.game_fan(&p, g, v, &fan, &mut placed);
                     if v.hints && !self.cast && self.moved {
-                        let at = c - EVec2::new(20.0 * k, 178.0 * k);
+                        // (Beside the fan: over it lies the map.)
+                        let at = c - EVec2::new(182.0 * k, 66.0 * k);
                         let font = FontId::proportional(16.0 * k);
                         crate::arpg_ui::text(
                             &p,
                             at,
-                            Align2::CENTER_BOTTOM,
+                            Align2::RIGHT_CENTER,
                             pav_core::t!("touch.hint.skills"),
                             font,
                             Color32::WHITE,

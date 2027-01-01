@@ -382,8 +382,10 @@ fn compare(ui: &mut egui::Ui, d: &Data, inv: &InvView, new: &Item) {
     let mut diff = Mods::default();
     diff.merge(&ns.mods);
     let mut lost = None;
+    let mut gain = inv.worth.of_stats(&ns);
     for o in worn(to).into_iter().chain(also.and_then(worn)) {
         let os = o.stats(d);
+        gain -= inv.worth.of_stats(&os);
         os.mods.0.iter().for_each(|(s, v)| diff.add(*s, -v));
         lost = lost.or(os.power);
     }
@@ -393,6 +395,13 @@ fn compare(ui: &mut egui::Ui, d: &Data, inv: &InvView, new: &Item) {
             .small()
             .color(Color32::from_white_alpha(150)),
     );
+    // What it comes to, for this hero (`Worth`): the stats under it say why.
+    let value = (gain.abs() * 100.0).round() as i64;
+    if value >= 1 {
+        let text = if gain > 0.0 { t!("compare.stronger", value = value) } else { t!("compare.weaker", value = value) };
+        let c = if gain > 0.0 { Color32::from_rgb(140, 240, 140) } else { Color32::from_rgb(240, 110, 95) };
+        ui.label(RichText::new(text).size(16.0).strong().color(c));
+    }
     if let Some(o) = also.and_then(worn) {
         line(ui, -1.0, &t!("compare.also", item = lines::item_name(d, o)));
     }

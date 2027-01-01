@@ -228,9 +228,9 @@ impl Hero {
         self.weapon = self.gear(d).weapon;
     }
 
-    /// Spends what there is to spend as the bot would, and wears what is better. Whether anything
-    /// changed.
-    pub fn grow(&mut self, d: &Data) -> bool {
+    /// Spends the passive points there are on what suits them best, and chooses in the masteries so come to. Whether
+    /// anything changed.
+    pub fn learn(&mut self, d: &Data) -> bool {
         let mut changed = false;
         while let Some(id) = self.next_passive(d) {
             changed |= self.tree.insert(id);
@@ -239,6 +239,13 @@ impl Hero {
             self.masteries.insert(id, o);
             changed = true;
         }
+        changed
+    }
+
+    /// Spends what there is to spend as the bot would, and wears what is better. Whether anything
+    /// changed.
+    pub fn grow(&mut self, d: &Data) -> bool {
+        let mut changed = self.learn(d);
         while let Some((id, to)) = super::items::upgrades(&self.equipment, &self.inventory, d, &Worth::to(self, d)).first() {
             if self.equip(d, *id, Some(*to)).is_err() {
                 break;

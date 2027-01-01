@@ -57,6 +57,8 @@ pub enum GameCmd {
     Brew(u8),
     /// The Hall of Heroes (town): play as a character (index in game/heroes.toml order).
     Character(u8),
+    /// Passive tree: what points there are, on what suits this hero best (`arpg/worth.rs`).
+    Learn,
 }
 
 /// Where the hero can be. Codes: 0 town, 1 arena, 2 the Menagerie, 100 + n depth n.
@@ -439,6 +441,12 @@ impl Game {
                 self.hero.tree.remove(&id);
                 self.hero.masteries.remove(&id);
                 gear = true;
+            }
+            GameCmd::Learn => {
+                if self.hero.points() == 0 {
+                    return Err(crate::t!("error.no_points"));
+                }
+                gear = self.hero.learn(&d);
             }
             GameCmd::Respec => {
                 let cost = self.hero.respec_cost();

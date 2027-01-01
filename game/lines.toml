@@ -553,6 +553,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "compare.lose" = "lose: {what}"
 "compare.none" = "no stat changes"
 "compare.also" = "{item} comes off for it"
+"compare.stronger" = "You are about {value}% stronger"
+"compare.weaker" = "You are about {value}% weaker"
 "hint.take_off" = "Click: take off"
 "hint.take_off.pad" = "{key:confirm}: take off"
 "hint.bag.touch" = "Tap an item: what it is and what to do with it"
@@ -626,6 +628,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "skills.upgrades" = "Upgrades from the passive tree"
 "tree.title" = "Passive Tree"
 "tree.points" = { one = "{count} point to spend", other = "{count} points to spend" }
+"tree.for_me" = "Choose for me"
 "tree.allocated" = { one = "{count} allocated", other = "{count} allocated" }
 "tree.search" = "Search:"
 "tree.reset" = { one = "Reset all ({count} gold)", other = "Reset all ({count} gold)" }
@@ -991,6 +994,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "item.tier.local" = "A tier, for a modifier that changes the item itself (its damage or armour), not the hero."
 "slot.offhand" = "The slot for a shield or a focus, held in the other hand."
 "doll.weapon" = "Faint, inside an empty slot of the paper doll: what goes there. Lowercase, one short word."
+"compare.stronger" = "First in an item's comparison, in green: what wearing it comes to, all in all."
 "compare.also" = "In an item's comparison: {item}, worn in the other hand, can't stay on with it (a shield and a two-handed weapon)."
 "compare.lose" = "In an item's comparison: something the hero loses by wearing it. {what} is a modifier (stat.*) or a power (power.*)."
 "hint.bag.wear.pad" = "On a gamepad: {key:...} is drawn as the button (Cross or A, Square or X)."
@@ -1008,6 +1012,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "skills.change" = "Next to the pad's confirm button under the skill bar's rows: open the chooser for the row."
 "skills.chooser.pick" = "Top of the chooser that opens from a skill bar button (drawn beside it): the player picks the skill it fires."
 "tree.points" = "Passive points the hero can spend on the passive skill tree."
+"tree.for_me" = "A button beside the passive points to spend: the game spends them all on what suits this hero. Short."
 "tree.legend" = "Bottom of the passive tree: what the node shapes mean."
 "tree.name.astral" = "A node of the endless rings round the passive tree: {sector} is a sector's name (tree.sector.*)."
 "tree.name.bridge" = "A node between two sectors of the passive tree, named for both."

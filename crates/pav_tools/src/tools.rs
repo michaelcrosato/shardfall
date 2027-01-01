@@ -517,6 +517,7 @@ pub static TOOLS: &[Tool] = &[
             arg("take", "string", "node name or id: allocate the path to it"),
             arg("refund", "string", "node name or id to refund (gold)"),
             arg("respec", "boolean", "reset the whole tree (gold)"),
+            arg("learn", "boolean", "spend every point on what suits the hero"),
             arg("mastery", "string", "allocated mastery node name or id"),
             arg("option", "integer", "mastery option index"),
             arg("astral", "boolean", "include the endless rings in find"),
