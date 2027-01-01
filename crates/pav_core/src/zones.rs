@@ -58,7 +58,7 @@ pub struct Sweep {
 
 /// Camera changes requested by game data (pads, camera zones).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct CameraCue {
     /// Camera parameters to set (tilt, yaw, distance, fov, ortho, ...). `yaw` is relative to
     /// the room's orientation.

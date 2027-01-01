@@ -204,6 +204,8 @@ contract. This is an authoring/preview stage; gameplay spawning of these rigs is
   there are processors, and leaves the session alone: `wins`, one `[seed, outcome, seconds]` row each, and
   the state of every run not won. `play choose=1` takes a row of its menu, `play take=12,Build` its buttons
   and spots by number or label; `ui click=[x,y]` clicks what is there, a button or the world.
+  `log=true` with `bot=true` (or `ticks=N`) tells the run: what changed in `status`, was heard and said, with its
+  second. `map=true` draws the walkable floor as text.
 - `api` tells what a game can call: `api find="spawn prop"` searches the signatures and documentation of
   the engine's interface (`api_tools.rs`, `MODULES`) in the source as it is, `api name=SimEvent` gives one whole.
 - Shardfall (scenes `town`, `arena`): `game` is the status, `autoplay seconds=30` lets a bot

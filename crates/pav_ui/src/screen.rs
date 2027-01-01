@@ -118,6 +118,21 @@ pub fn draw(
     of.and_then(|m| menu(ctx, m, screen))
 }
 
+/// How far down the top centre is taken by a game's own words and bars (points): a message goes under them.
+pub fn top_taken(ctx: &egui::Context, s: &Screen) -> f32 {
+    let screen = ctx.content_rect();
+    let k = (screen.height() / 720.0).min(screen.width() / 480.0);
+    let end = |i: &pav_core::games::screen::Item| match (i.place, &i.draw) {
+        (Place::Screen(Anchor::TopCenter, x, y), d) if x.abs() < 200.0 && y < 200.0 => match d {
+            Draw::Text { size, .. } => y + size * 1.3,
+            Draw::Bar { h, .. } | Draw::Box { h, .. } => y + h,
+            _ => 0.0,
+        },
+        _ => 0.0,
+    };
+    s.items.iter().map(end).fold(0.0, f32::max) * k
+}
+
 fn align(a: Anchor) -> Align2 {
     match a {
         Anchor::TopLeft => Align2::LEFT_TOP,

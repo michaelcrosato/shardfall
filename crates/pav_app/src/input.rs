@@ -156,7 +156,8 @@ impl Bindings {
 
 /// Shardfall's touch controls, in the language in use: what each does, and the gesture or
 /// on-screen control for it (game lines `controls.*`). Keys and pads: `game_rows`.
-pub fn touch_guide() -> Vec<(String, String)> {
+/// (In a game on the hook its own buttons, on the screen, say the rest.)
+pub fn touch_guide(hook: bool) -> Vec<(String, String)> {
     let rows: &[(&str, &str)] = &[
         ("controls.move", "controls.touch.move"),
         ("controls.attack", "controls.touch.attack"),
@@ -167,7 +168,20 @@ pub fn touch_guide() -> Vec<(String, String)> {
         ("controls.swipe", "controls.touch.swipe"),
         ("controls.close", "controls.touch.close"),
     ];
-    rows.iter().map(|(what, how)| (pav_core::t!(what), pav_core::t!(how))).collect()
+    let of_any = |what: &str| matches!(what, "controls.move" | "controls.close");
+    let rows = rows.iter().filter(|(what, _)| !hook || of_any(what));
+    rows.map(|(what, how)| (pav_core::t!(what), pav_core::t!(how))).collect()
+}
+
+/// A game on the hook: what it says its controls are (`Game::prompts`), and the menu.
+pub fn hook_rows(own: &[(String, String)], device: Device) -> Vec<(Vec<pav_ui::glyph::Glyph>, String)> {
+    let g = |a: &str| pav_ui::controls::glyphs(a, device);
+    let mut rows: Vec<_> = own.iter().map(|(action, what)| (g(action), what.clone())).collect();
+    if !own.iter().any(|(action, _)| action == "move") {
+        rows.insert(0, (g("move"), pav_core::t!("controls.move")));
+    }
+    rows.push((g("menu"), pav_core::t!("controls.menu")));
+    rows
 }
 
 /// Shardfall's controls on a keyboard and mouse or a controller, one action to a row: what to
@@ -300,6 +314,9 @@ pub struct Input {
     pub cursor: Vec2,
     /// How far the mouse itself moved since it was last asked (counts, y down).
     pub motion: Vec2,
+    still: Option<web_time::Instant>,
+    /// How far the mouse went the last time it moved.
+    moved_last: f32,
     pub mouse_active: bool,
     pub gilrs: Option<gilrs::Gilrs>,
     /// A scripted gamepad (`--pad-script FILE`): tests and agents drive controller flows.
@@ -532,6 +549,8 @@ impl Input {
             mouse: HashSet::new(),
             cursor: Vec2::ZERO,
             motion: Vec2::ZERO,
+            still: None,
+            moved_last: 0.0,
             mouse_active: false,
             gilrs,
             pad_script: None,
@@ -593,6 +612,22 @@ impl Input {
     pub fn clear(&mut self) {
         self.keys.clear();
         self.mouse.clear();
+    }
+
+    /// The mouse was taken for turning the view, or let go: what it does in the next moment doesn't count.
+    pub fn hold_still(&mut self) {
+        self.motion = Vec2::ZERO;
+        self.still = Some(web_time::Instant::now());
+    }
+
+    /// The mouse moved. (As it is taken, and now and then besides, a browser tells of a leap nobody made: far, and out
+    /// of stillness. A hand that flicks gathers speed.)
+    pub fn moved(&mut self, by: Vec2) {
+        let (far, before) = (by.length(), std::mem::replace(&mut self.moved_last, by.length()));
+        let leap = far > 600.0 && far > 8.0 * before.max(10.0);
+        if !leap && self.still.is_none_or(|t| t.elapsed().as_millis() > 120) {
+            self.motion += by;
+        }
     }
 
     /// How far a game's view was turned in `dt` seconds (radians, x right, y up): by the right

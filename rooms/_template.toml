@@ -210,7 +210,8 @@ body = "dynamic"                # dynamic | fixed | kinematic | none
 #     (strength 0.3-0.6 reads at the default camera; 1+ melts the picture)
 #     kinds: haze (heat shimmer) | lens (magnify; negative strength shrinks) | ripple | ring
 #     (a shockwave every `period` s). Bombs make shockwaves, sparks and smoke by themselves.
-#   emissive = 2..8 makes an object glow (bloom) and light its surroundings.
+#   emissive = 2..8 makes an object glow (bloom) and light its surroundings, as much as it is large
+#   (20 cm across: a lamp; under 7, eyes or a key: it only glows).
 #   sway = "leaves" moves it in the wind (canopies, banners; drawing only), "grass" draws a tuft.
 # Drivable vehicles (E to get in / out; jump = handbrake / climb, crouch = brake / descend):
 #   vehicle = { kind = "car" }   or   { kind = "helicopter" }   or   { kind = "boat" } (on water)

@@ -5,6 +5,24 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## A run told in a page, and levels that say what is wrong with them — 2027-01-01
+What the second newcomer stumbled over (`docs/FEEDBACK.md`, Hollow Light), checked and fixed.
+- **`play bot=true log=true`**: what happened in a run, and when: each change of the game's `status`, each sound and
+  word, close ones together until it fits in 70 rows; a clock and places are left out, and named. A 46-second game is
+  4 kB. **`play map=true`**: the walkable floor, a letter a metre.
+- **A level file says what nobody reads.** Every key was optional and an unknown one ignored; now it is refused, with
+  its line and the nearest right name (`deny_unknown_fields`, `room::explain`), misspelt `[camera]` and `[view]`
+  settings too (`params::refused`). `room_check` of a game's level lists the markers nobody can walk to (`apart`).
+- **A glowing part lights as much as it is large** (`glow_light`): 20 cm across is a lamp of 4 m and up, eyes and keys
+  only glow. Before, each lit a room.
+- **The screen of a game on the hook is the game's**: its pause menu has resume, settings and its own controls
+  (`Game::prompts`), no tools or plaza of the engine's; `say` goes under what it writes at the top; the press that
+  picks a pad up counts on a title that has stood half a second.
+- **Mouse look**: what the mouse does in the moment it is taken doesn't count, nor a leap out of stillness; a finger or
+  a pad never asks the browser for the pointer.
+- **A fixed block is measured as it is turned** (`nav::solids`): a fence shut off the square it would sweep.
+- **Talk without end** keeps its last 400 syllables only, and `check.sh` gives way to the rest of the machine.
+
 ## Crowds that flow, voices, one's own eyes, and a second newcomer — 2027-01-01
 What 24 agents said of this engine in their exit interviews (52in1's run matrix, November: in the page of
 `my-game-matrix` on the hub), taken claim by claim against today's engine; and the tower defence again, by another

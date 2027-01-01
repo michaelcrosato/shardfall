@@ -226,6 +226,15 @@ pub fn to_map(t: &mut dyn Tunable) -> BTreeMap<String, ParamValue> {
     list(t).into_iter().map(|p| (p.path, p.value)).collect()
 }
 
+/// What is wrong with a setting `apply_map` gave back: there is none of that name, or it can't take the value.
+pub fn refused(t: &mut dyn Tunable, path: &str) -> String {
+    let all = list(t);
+    match all.iter().find(|p| p.path == path) {
+        Some(p) => format!("'{path}' cannot take its value (it has {:?})", p.value),
+        None => crate::issue::unknown("setting", path, all.iter().map(|p| &p.path[..])),
+    }
+}
+
 /// Sets every matching path from `values`. Returns the paths that were not found or invalid.
 pub fn apply_map(t: &mut dyn Tunable, values: &BTreeMap<String, ParamValue>) -> Vec<String> {
     struct S<'a> {

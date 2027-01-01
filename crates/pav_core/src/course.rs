@@ -274,9 +274,9 @@ impl Sim {
                 }
             }
         }
-        let unknown = params::apply_map(&mut crate::world::ConfigRoot(&mut self.config), &values);
-        for u in unknown {
-            log::warn!("pad: unknown parameter '{u}'");
+        let mut root = crate::world::ConfigRoot(&mut self.config);
+        for u in params::apply_map(&mut root, &values) {
+            log::warn!("pad: {}", params::refused(&mut root, &u));
         }
     }
 

@@ -1207,7 +1207,7 @@ pub fn enter_overrides_rotated(cfg: &mut SimConfig, def: &RoomDef, quarters: u8)
     }
     let unknown = params::apply_map(&mut root, &wanted);
     for u in unknown {
-        log::warn!("room '{}': unknown parameter '{u}'", def.name);
+        log::warn!("room '{}', [params]: {}", def.name, params::refused(&mut root, &u));
     }
     saved
 }

@@ -2348,15 +2348,23 @@ pub(crate) fn emit_prim(
             _ => return,
         }
     }
-    if part.glow_light && emissive > 0.5 {
-        scene.point_lights.push(rs::PointLight {
-            position: pos,
-            color: color * emissive,
-            radius: 4.0 + emissive * 2.0,
-            shadows: false,
-            halo: true,
-        });
+    if part.glow_light {
+        scene.point_lights.extend(glow_light(pos, part.prim.local_box().1 * s, color, emissive));
     }
+}
+
+/// What a glowing thing lights round it: as much as it is large. 20 cm across and more is a lamp of 4 m and up;
+/// what is under 7 (eyes, a key, a spark) only glows.
+fn glow_light(pos: Vec3, half: Vec3, color: Vec3, emissive: f32) -> Option<rs::PointLight> {
+    let middle = half.x.max(half.y).min(half.y.max(half.z)).min(half.x.max(half.z));
+    let large = (middle / 0.1).min(1.0);
+    (emissive > 0.5 && large >= 0.35).then(|| rs::PointLight {
+        position: pos,
+        color: color * emissive * large,
+        radius: (4.0 + emissive * 2.0) * large,
+        shadows: false,
+        halo: true,
+    })
 }
 
 /// Instances for one shape (meshes for boxes/cylinders, SDF impostors for spheres/capsules).
@@ -2414,15 +2422,7 @@ pub fn emit_shape(
             })
         }
     }
-    if emissive > 0.5 {
-        lights.push(rs::PointLight {
-            position: pos,
-            color: color * emissive,
-            radius: 4.0 + emissive * 2.0,
-            shadows: false,
-            halo: true,
-        });
-    }
+    lights.extend(glow_light(pos, shape.half_extents(), color, emissive));
 }
 
 /// Render mesh for a terrain patch (positions are in world space).
@@ -2669,7 +2669,11 @@ mod tests {
                     assert!(keys.contains(&key), "{name}: a drawn mesh was sent");
                 }
             }
-            let glow = compiled.parts.iter().filter(|p| !p.hidden && p.glow_light && p.emissive > 0.5).count();
+            let lamp = |p: &&pav_core::props::ResolvedPart| {
+                let half = p.prim.local_box().1 * p.scale;
+                p.glow_light && glow_light(Vec3::ZERO, half, Vec3::ONE, p.emissive).is_some()
+            };
+            let glow = compiled.parts.iter().filter(|p| !p.hidden).filter(lamp).count();
             assert_eq!(scene.point_lights.len(), compiled.lights.len() + glow, "{name}: part lights and glow");
             if name == "wall_torch" {
                 // The flame's light is `$light`: the palette's warm colour, not a fallback white.

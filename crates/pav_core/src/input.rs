@@ -4,15 +4,24 @@
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+/// What is held and pressed (`InputFrame::down`, `just`), a bit each: in a game on the hook, by these keys and by
+/// these of a DualSense (Xbox's in the same places). A touch screen has those its game names.
 pub mod buttons {
+    /// Space, Cross.
     pub const JUMP: u32 = 1 << 0;
+    /// C or Ctrl, Circle.
     pub const CROUCH: u32 = 1 << 1;
+    /// E, the D-pad's right.
     pub const INTERACT: u32 = 1 << 2;
+    /// F, Square or R2.
     pub const USE: u32 = 1 << 3;
+    /// Shift, L2.
     pub const FOCUS: u32 = 1 << 4;
     pub const SPRINT: u32 = 1 << 5;
+    /// The mouse's left button (a pad shoots with `USE`: take either).
     pub const PRIMARY: u32 = 1 << 6;
     pub const SECONDARY: u32 = 1 << 7;
+    /// Z, Triangle.
     pub const CRAWL: u32 = 1 << 8;
     /// Shardfall: skill slots 3-6 (slots 1-2 are PRIMARY / SECONDARY), dodge and potion.
     pub const SKILL3: u32 = 1 << 9;

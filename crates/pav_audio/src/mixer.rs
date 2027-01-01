@@ -104,6 +104,8 @@ struct Talk {
 
 const BLOCK: usize = 64;
 const MOST: usize = 72;
+/// How many syllables are kept for the next time somebody says them (some 16 KB each).
+const SAID: usize = 400;
 
 pub struct Mixer {
     bank: Arc<Bank>,
@@ -117,6 +119,8 @@ pub struct Mixer {
     decks: Vec<Deck>,
     decks_made: u32,
     talks: Vec<Talk>,
+    /// The syllables kept, the longest unsaid first.
+    said: VecDeque<Key>,
     intensity: f32,
     toward: f32,
     reverb: Reverb,
@@ -139,6 +143,7 @@ impl Mixer {
             decks: Vec::new(),
             decks_made: 0,
             talks: Vec::new(),
+            said: VecDeque::new(),
             intensity: 0.0,
             toward: 0.0,
             reverb: Reverb::new(rate),
@@ -166,6 +171,7 @@ impl Mixer {
         self.takes.clear();
         self.jobs.clear();
         self.talks.clear();
+        self.said.clear();
         self.warm();
     }
 
@@ -260,6 +266,8 @@ impl Mixer {
             let hold = (long as f64 * beat / self.rate as f64 * 100.0) as u32;
             let key = Key { sound: format!("{name}~{}", syl.say).into(), take: 0, freq: 0, hold };
             self.later(key.clone(), &crate::voice::saying(s, &syl.say));
+            self.said.retain(|k| *k != key);
+            self.said.push_back(key.clone());
             left.push_back((
                 at,
                 key,
@@ -268,6 +276,11 @@ impl Mixer {
             at += long as f64 * beat;
         }
         self.talks.push(Talk { voice: name.into(), left, wet: s.wet });
+        while self.said.len() > SAID {
+            let oldest = self.said.pop_front().unwrap();
+            self.takes.remove(&oldest);
+            self.jobs.retain(|j| j.0 != oldest);
+        }
     }
 
     /// Starts the syllables that are due within `frames`.
@@ -280,6 +293,10 @@ impl Mixer {
                 let Some((_, s)) = bank.sound(&t.voice) else { break };
                 let said = key.sound.rsplit('~').next().unwrap_or("a").to_owned();
                 let take = self.take(&key, &crate::voice::saying(s, &said));
+                // (Dropped while it was still to be said: it is one of the last said now.)
+                if !self.said.contains(&key) {
+                    self.said.push_back(key.clone());
+                }
                 let a = (p.pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
                 let gain = p.gain * std::f32::consts::SQRT_2;
                 self.add(Voice {
@@ -575,5 +592,49 @@ impl Reverb {
             }
         }
         (&self.left, &self.right)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line is heard from its first syllable to its last, whoever speaks again drops what they were saying, and a
+    /// long evening of talk keeps no more than the syllables said last.
+    #[test]
+    fn a_line_is_said_and_talk_without_end_stays_small() {
+        let mut m = Mixer::new(Arc::new(Bank::load("")), 24_000.0);
+        let mut out = vec![0.0f32; 2400];
+        let mut loud = |m: &mut Mixer, tenths: usize| -> Vec<bool> {
+            let heard = |out: &[f32]| out.iter().fold(0.0f32, |a, b| a.max(b.abs())) > 0.01;
+            (0..tenths)
+                .map(|_| {
+                    m.render(&mut out);
+                    heard(&out)
+                })
+                .collect()
+        };
+        loud(&mut m, 40);
+        m.speak("voice.man", "Who goes there? Speak, friend, or turn back.", Play::default());
+        let said = loud(&mut m, 60);
+        let (first, last) = (said.iter().position(|h| *h).unwrap(), said.iter().rposition(|h| *h).unwrap());
+        assert!(first < 2 && (20..55).contains(&last), "{first}..{last} tenths of a second");
+        // Cut short by one word.
+        m.speak("voice.man", "Who goes there? Speak, friend, or turn back.", Play::default());
+        loud(&mut m, 5);
+        m.speak("voice.man", "No.", Play::default());
+        let said = loud(&mut m, 30);
+        assert!(said.iter().rposition(|h| *h).unwrap() < 12);
+        while !m.jobs.is_empty() {
+            loud(&mut m, 1);
+        }
+        let before = m.takes.len();
+        for i in 0..900u32 {
+            let word = |k: u32| char::from(b'a' + (i.wrapping_mul(k).wrapping_add(k) % 26) as u8);
+            let line: String = (1..40).map(|k| if k % 5 == 0 { ' ' } else { word(k * 7919) }).collect();
+            m.speak(["voice.man", "voice.woman", "voice.ogre"][i as usize % 3], &line, Play::default());
+            loud(&mut m, 2);
+        }
+        assert!(m.said.len() <= SAID && m.takes.len() <= before + SAID, "{} kept", m.takes.len());
     }
 }
