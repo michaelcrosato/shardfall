@@ -279,6 +279,7 @@ impl Mixer {
         while self.said.len() > SAID {
             let oldest = self.said.pop_front().unwrap();
             self.takes.remove(&oldest);
+            self.jobs.retain(|j| j.0 != oldest);
         }
     }
 
@@ -292,6 +293,10 @@ impl Mixer {
                 let Some((_, s)) = bank.sound(&t.voice) else { break };
                 let said = key.sound.rsplit('~').next().unwrap_or("a").to_owned();
                 let take = self.take(&key, &crate::voice::saying(s, &said));
+                // (Dropped while it was still to be said: it is one of the last said now.)
+                if !self.said.contains(&key) {
+                    self.said.push_back(key.clone());
+                }
                 let a = (p.pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
                 let gain = p.gain * std::f32::consts::SQRT_2;
                 self.add(Voice {
@@ -620,6 +625,9 @@ mod tests {
         m.speak("voice.man", "No.", Play::default());
         let said = loud(&mut m, 30);
         assert!(said.iter().rposition(|h| *h).unwrap() < 12);
+        while !m.jobs.is_empty() {
+            loud(&mut m, 1);
+        }
         let before = m.takes.len();
         for i in 0..900u32 {
             let word = |k: u32| char::from(b'a' + (i.wrapping_mul(k).wrapping_add(k) % 26) as u8);

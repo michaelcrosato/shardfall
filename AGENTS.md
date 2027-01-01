@@ -62,6 +62,10 @@ Under the doctrine, in priority order:
 Every engine here is a prototype with one user: spend on finding what clearly helps, not on
 measuring exactly how much. Completion comes first: a test decides how something is built and is
 recorded; it never stops, skips or reverts planned work.
+- **Mind the machine** (the user, 2027-01-01): other sessions work on it. Long runs are `nice`d and take a
+  quarter of its threads at most (`CARGO_BUILD_JOBS=8`; `check.sh` gives way by itself); six `campaign`
+  seeds, not twenty-four; one full check per merge; packaging and the hub's check only before a publish;
+  one building agent at a time.
 - **Test only to change a decision.** Before a test, name the choice it decides and its cost in
   US$ as Claude Code bills it, subagents included. If no choice rides on it, or a wrong choice
   would cost less than the test, skip it. Afterwards, report what it cost.
