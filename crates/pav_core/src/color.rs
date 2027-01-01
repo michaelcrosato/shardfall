@@ -25,11 +25,22 @@ impl Color {
         let v = u32::from_str_radix(s, 16).ok()?;
         Some(Self::srgb8((v >> 16) as u8, (v >> 8) as u8, v as u8))
     }
+    /// Brighter or darker.
     pub fn scale(self, k: f32) -> Self {
         Color([self.0[0] * k, self.0[1] * k, self.0[2] * k])
     }
+    /// Between two, in light.
     pub fn lerp(self, o: Color, t: f32) -> Self {
         Color([0, 1, 2].map(|i| self.0[i] + (o.0[i] - self.0[i]) * t))
+    }
+    /// As "#rrggbb" (for a `Screen`, a look).
+    pub fn to_hex(self) -> String {
+        to_hex(self)
+    }
+    /// Between two colours as they look: `mix("#d8453c", "#ffffff", 0.5)` is halfway.
+    pub fn mix(a: &str, b: &str, t: f32) -> String {
+        let (a, b) = (Color::hex(a).0.map(l2s), Color::hex(b).0.map(l2s));
+        to_hex(Color([0, 1, 2].map(|i| s2l(a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0)))))
     }
     /// Turns the colour around the colour wheel (degrees), keeping its brightness roughly.
     pub fn hue_shift(self, deg: f32) -> Self {

@@ -703,11 +703,16 @@ fn lookup(name: &str, root: Option<&std::path::Path>) -> Result<Option<Arc<PropD
     if let Some(def) = library().defs.get(&name).filter(|_| !own) {
         return Ok(Some(def.clone()));
     }
-    if store::pack(&name).is_none() || LOADING.with(|loading| loading.borrow().contains(&name)) {
+    let game = store::game(&name);
+    if store::pack(&name).or(game).is_none() || LOADING.with(|loading| loading.borrow().contains(&name)) {
         return Ok(None);
     }
     let dir = root.map(std::path::Path::to_path_buf).unwrap_or_else(disk_root);
-    let Some(text) = store::library_text(&dir, &name) else { return Ok(None) };
+    let text = match game {
+        Some(key) => crate::games::model(key, leaf(&name)),
+        None => store::library_text(&dir, &name),
+    };
+    let Some(text) = text else { return Ok(None) };
     LOADING.with(|loading| loading.borrow_mut().insert(name.clone()));
     let compiled = (|| {
         let error = |issues: Vec<Issue>| format!("{name}: {}", issue::render(&issues));
@@ -735,8 +740,14 @@ pub fn known_names() -> Vec<String> {
 
 /// Why `name` names no asset, with the closest known name when one is near.
 pub fn unknown_asset(name: &str) -> String {
-    let names = known_names();
+    let mut names = known_names();
     let wanted = canonical(name).unwrap_or_else(|_| name.to_string());
+    if let Some(key) = store::game(&wanted) {
+        names = crate::games::models(key).iter().map(|leaf| format!("GAME/{key}/{leaf}")).collect();
+        if names.is_empty() {
+            return format!("no prop '{name}': no game '{key}' with models of its own (`Game::MODELS`)");
+        }
+    }
     match issue::suggestion(&wanted, names.iter().map(String::as_str)) {
         Some(fix) => format!("no prop '{name}' — {fix}"),
         None => format!("no prop '{name}' (assets find=WORDS searches the library)"),
@@ -769,6 +780,17 @@ fn installable(library: &PropLibrary, name: &str, def: &PropDef) -> Result<Strin
         return Err(format!("{name} would reference itself"));
     }
     Ok(name)
+}
+
+/// Drops what was read of a game's own models, to read them anew.
+pub(crate) fn forget(game: &str) {
+    let mut current = shared().write().unwrap();
+    let of = |name: &str| store::game(name) == Some(game);
+    if current.defs.keys().any(|name| of(name)) {
+        let mut next = (**current).clone();
+        next.defs.retain(|name, _| !of(name));
+        *current = Arc::new(next);
+    }
 }
 
 /// Every asset `deps` reach through references.

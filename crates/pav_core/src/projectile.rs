@@ -9,6 +9,7 @@ use crate::character::RADIUS;
 use crate::color::Color;
 use crate::entity::EntityId;
 
+/// A shot: it flies, hits and is gone. Spawn one with `sim.state.projectiles.spawn(Projectile { .. })`.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Projectile {
     pub pos: Vec3,
@@ -32,6 +33,7 @@ fn one() -> f32 {
     1.0
 }
 
+/// Whose a shot is: a player's hits things with health, an enemy's characters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Team {
     #[default]
@@ -81,6 +83,7 @@ fn segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
 }
 
 impl Projectiles {
+    /// Lets one fly.
     pub fn spawn(&mut self, p: Projectile) {
         if self.list.len() < MAX_PROJECTILES {
             self.list.push(p);

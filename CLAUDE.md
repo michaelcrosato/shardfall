@@ -15,7 +15,7 @@ two files. -->
 ## Builds for playing and testing (from 2026-11-02)
 There is no hosted site: Vercel is retired. The user plays and tests three builds, each one
 file made here and handed over (`SendUserFile`), never committed:
-- Browser: `scripts/build-web.sh --single-file` -> `target/web/shardfall.html`, one ~10 MB page
+- Browser: `scripts/build-web.sh --single-file` -> `target/web/shardfall.html`, one 8-9 MB page
   with the gzipped wasm inside; it runs from `file://` in Chrome or Edge.
 - Windows: `scripts/build-windows.sh` -> `target/x86_64-pc-windows-gnu/dist/shardfall.exe`.
 - Linux: `cargo build --profile dist -p pav_app` -> `target/dist/shardfall`.

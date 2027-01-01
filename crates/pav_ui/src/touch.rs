@@ -150,8 +150,9 @@ pub struct Intent {
     pub ui: Vec<Control>,
     /// How far the view is turned (radians, x right, y up), in a game that has it so.
     pub look: Vec2,
-    /// A tap on the open game (closes windows).
+    /// A tap on the open game (closes windows), and where: a game whose player points takes it as a click.
     pub world_tap: bool,
+    pub tap_at: Option<Pos2>,
     /// A window flicked away sideways: the layer it was on.
     pub flicked: Option<egui::LayerId>,
 }
@@ -175,6 +176,8 @@ pub struct View<'a> {
     /// turns its view.
     pub own: Option<Vec<(Control, String)>>,
     pub look: bool,
+    /// The player points and nobody walks (`Screen::points`).
+    pub points_only: bool,
 }
 
 /// Where Shardfall's bars (top left) and its buttons (bottom right) are.
@@ -220,6 +223,9 @@ pub struct Touch {
     /// Skills let go after aiming by hand: the slot and the drag (points, screen axes).
     flicks: Vec<(u8, EVec2)>,
     world_tap: bool,
+    tap_at: Option<Pos2>,
+    /// The player only points (`View::points`): no finger is a stick.
+    points: bool,
     flicked: Option<egui::LayerId>,
     /// Where the half of the screen begins whose drags turn the view, and how far they went.
     look_from: Option<f32>,
@@ -246,7 +252,7 @@ impl Touch {
             Owner::Swipe(s)
         } else if ui.is_some() {
             Owner::Egui
-        } else if stick_free && self.look_from.is_none_or(|x| pos.x < x) {
+        } else if stick_free && !self.points && self.look_from.is_none_or(|x| pos.x < x) {
             Owner::Stick
         } else {
             Owner::World
@@ -325,7 +331,10 @@ impl Touch {
                 }
             }
             Owner::Swipe(s) => self.swipes.release(s, pos - f.start, f.quick(), f.tap() && !cancelled),
-            Owner::Stick | Owner::World if f.tap() && !cancelled => self.world_tap = true,
+            Owner::Stick | Owner::World if f.tap() && !cancelled => {
+                self.world_tap = true;
+                self.tap_at = Some(pos);
+            }
             Owner::Egui if !cancelled && !f.slides && (f.age() < FLICK_TIME || f.frames <= 1) => {
                 // A quick sideways flick across a window sends it away (quick: in time, or
                 // within a frame, however slow the frame).
@@ -402,6 +411,7 @@ impl Touch {
             move_axis: self.stick_axis(),
             look: Vec2::new(self.turned.x, -self.turned.y) * LOOK,
             world_tap: std::mem::take(&mut self.world_tap),
+            tap_at: self.tap_at.take(),
             flicked: self.flicked.take(),
             ..Default::default()
         };
@@ -525,6 +535,7 @@ impl Touch {
         let top = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("touch_corner")));
         let (k, m) = crate::arpg_ui::touch_scale(screen);
         self.look_from = v.look.then_some(screen.center().x);
+        self.points = v.points_only;
         let mut placed = Vec::new();
         let down = |c: Control| self.fingers.values().find(|f| f.owner == Owner::Control(c));
         // Top right: menu, the bag, the map when the minimap is away.
@@ -571,7 +582,7 @@ impl Touch {
                 p.circle_filled(knob, 22.0, Color32::from_white_alpha(46));
             }
             // New here: the left thumb's place, until it has been used.
-            if v.hints && !self.moved && self.stick().is_none() {
+            if v.hints && !v.points_only && !self.moved && self.stick().is_none() {
                 let t = ctx.input(|i| i.time) as f32;
                 ctx.request_repaint();
                 let at = Pos2::new(screen.left() + (screen.width() * 0.25).min(130.0 * k), screen.bottom() - 120.0 * k);

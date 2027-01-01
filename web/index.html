@@ -397,6 +397,10 @@
         mic.heard = null;
         return !!heard;
       },
+      // For checks (scripts/page.py): the words on the screen, each with its place, as the next frame is drawn.
+      read: () => new Promise((done) => { bridge.reader = done; }),
+      asked: () => !!bridge.reader,
+      tell: (json) => { const done = bridge.reader; bridge.reader = null; if (done) done(JSON.parse(json)); },
       // A shout cast War Cry (the game says so once it went off): counted for checks.
       roared: () => { bridge.roars++; },
       // For checks: the shouts the page heard, taken by the game or not (seconds since it began

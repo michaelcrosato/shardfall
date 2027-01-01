@@ -41,6 +41,7 @@ const CORE: &[&str] = &[
     "ui",
     "see",
     "camera",
+    "api",
     "play",
     "bench",
     "params",
@@ -176,7 +177,7 @@ fn instructions(target: &str) -> String {
          `bench` what it costs, `params` and `set` tune it. The tools not listed run through `tool` (its description names them; \
          `tool name=X` gives X's arguments). Assets: `assets find=words` (or `shelf=prop`, `shelf=clip`) before making one, then \
          `asset_edit` (`action=schema` is its field guide), `asset_preview views=true`, `asset_spawn`; pass the last reply's \
-         `revision` as `if_revision`. Making a game: docs/MAKE_A_GAME.md. A running game: start it with `--bridge` and serve \
+         `revision` as `if_revision`. Making a game: docs/MAKE_A_GAME.md, and `api find=words` for what it can call. A running game: start it with `--bridge` and serve \
          `pav mcp --live`."
     )
 }

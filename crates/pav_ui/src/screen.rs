@@ -4,11 +4,19 @@ use egui::{Align2, Color32, FontId, Rect, RichText, Shape, Stroke, Vec2 as EVec2
 use pav_core::games::screen::{Anchor, Draw, Menu, Place, Screen};
 
 use crate::arpg_ui::{Projector, text};
+use crate::pointing::Pointing;
 
 /// Draws it, with `of` for its menu (`Screen::menu`, or none where the game has no say in what
 /// comes next: a round on 52in1); returns the row the player took (from 1) and which way they
-/// turned it.
-pub fn draw(ctx: &egui::Context, s: &Screen, of: Option<&Menu>, proj: &Projector) -> Option<(u8, i8)> {
+/// turned it. Its buttons are `pointing`'s, `mouse` where that points.
+pub fn draw(
+    ctx: &egui::Context,
+    s: &Screen,
+    of: Option<&Menu>,
+    proj: &Projector,
+    pointing: &mut Pointing,
+    mouse: Option<egui::Pos2>,
+) -> Option<(u8, i8)> {
     let screen = ctx.content_rect();
     let k = (screen.height() / 720.0).min(screen.width() / 480.0);
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("game_screen")));
@@ -84,6 +92,13 @@ pub fn draw(ctx: &egui::Context, s: &Screen, of: Option<&Menu>, proj: &Projector
                     crate::glyph::draw_all(&p, at, &glyphs, size * k, style);
                 }
             }
+            Draw::Ring { reach, width } => {
+                if let (Place::World(w), width) = (i.place, width * k)
+                    && let Some(rim) = crate::pointing::rim(w, *reach, proj)
+                {
+                    p.add(Shape::closed_line(rim, Stroke::new(width, color)));
+                }
+            }
             Draw::Arrow { size } => match beyond {
                 None => {
                     p.circle_stroke(at, size * k, Stroke::new(5.0 * k, Color32::from_black_alpha(120)));
@@ -97,6 +112,9 @@ pub fn draw(ctx: &egui::Context, s: &Screen, of: Option<&Menu>, proj: &Projector
             },
         }
     }
+    // (Under a menu nothing else can be taken.)
+    let mouse = mouse.filter(|_| of.is_none());
+    pointing.draw(&p, s, proj, k, mouse);
     of.and_then(|m| menu(ctx, m, screen))
 }
 

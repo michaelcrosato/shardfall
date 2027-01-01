@@ -5,6 +5,36 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## Where an agent's hour went — 2027-01-01
+Two agents of one model had one brief, a tower defence in one page: with the engine it took 61 minutes and 345k
+tokens, without it 11 and 191k (`docs/FEEDBACK.md`). The timeline of the 61: 9 thinking and writing, 51
+waiting. So the work went into waiting, and into what was read and written to get a click into a game.
+- **A page to try an edit in: 9 seconds instead of 55** (`build-web.sh --quick`: a profile of its own, `page`,
+  incremental; packed at gzip's fastest).
+- **`scripts/page.py` plays a page in 7 seconds, at 60 frames a second.** Our page on browsers told agents to draw
+  in software, a frame a second; on the graphics card it takes other flags, which the hub's checks here had had
+  for weeks and nobody had written down. Clicks, taps, keys, a controller; the words on the screen with their
+  places (`shardfallHub.read()`), pictures, errors, requests.
+- **Bot games run side by side** (`games::sweep`, in `play seeds=` and the tests to copy): forty in a quarter of a second.
+- **Things to take** (`Screen::button`, `button_at`, `spot`; `raw.taken`, `raw.over`): a game says what can be
+  clicked and gets a number back. `pav_ui::pointing` draws them, finds them under a mouse or a finger, and goes
+  through them with the pad, which has no pointer: the nearest that way, Cross takes. A key can take one, a bot
+  does alike, the tools do by name (`play take=Build`), the wire carries it. In the headless tools a click on
+  the open world is a click there too.
+- **Levels where nobody walks** (`player = false`): no character, no stick on a touch screen, the camera over the
+  middle. **`pairs`** is the template for them, 250 lines, beside `starter`; not a tower defence, so that the same
+  brief can be given again.
+- **A game's own models** (`Game::MODELS`, `GAME/<key>/<name>`): props in the library's format in a file beside
+  the game, in every build; an edit shows at the next `load`, and the library's checks and previews work on
+  them. Until now a new game could ship none.
+- **`api`** answers what a game can call, from the source as it is (signatures, documentation, one item whole):
+  290 KB of source were read for that. What it showed without documentation got some.
+- Smaller: `sim.pop` (a word that floats up), `Screen::ring` (metres on the ground), `sim.put`, `set_rotation`,
+  `InputFrame::toward`, `Color::mix` and `to_hex`; a level's settings as tables (`[view.light]`); **a new game's
+  player has empty hands** (every one threw the demo's bombs at F or a click, and had its aiming disc on the
+  floor); a movement key tapped within a frame is a step.
+- The guide (`docs/MAKE_A_GAME.md`) begins with what each answer costs, and its snippets were compiled.
+
 ## Every press counts, and a session that survives — 2027-01-01
 The first outside auditor's second round: 22 findings, each run again here. 21 were as described and are fixed;
 one is the user's to decide (`docs/ESCALATIONS.md`: 52in1's microphone rule). Looking for the cause of one

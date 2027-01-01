@@ -19,6 +19,7 @@ use crate::frame::{Ambience, SimEvent};
 use crate::input::InputFrame;
 use crate::sim::Sim;
 
+pub mod pairs;
 pub mod players;
 pub mod screen;
 pub mod sets;
@@ -27,8 +28,10 @@ pub mod starter;
 pub use screen::Screen;
 
 /// Every game the engine knows. `load scene=<key>` (or `<key>/<rest>`) builds it.
-pub static GAMES: &[Entry] =
-    &[entry::<starter::Starter>("Starter: collect every shard while slimes chase you (the template to copy).", starter::build)];
+pub static GAMES: &[Entry] = &[
+    entry::<starter::Starter>("Starter: collect every shard while slimes chase you (the template to copy).", starter::build),
+    entry::<pairs::Pairs>("Pairs: turn over stones two at a time (the template where nobody walks).", pairs::build),
+];
 
 /// Still playing, won or lost.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +57,11 @@ pub trait Game: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
     /// sound/music.toml. Its names win over the engine's. Play one with
     /// `events.push(SimEvent::sound("name", pos))`.
     const SOUNDS: &'static str = "";
+
+    /// The game's own models: the text of `<key>.models.json` (`include_str!`), an object of props in the
+    /// library's format by name (`asset_edit action=schema`; `name`, `format` and `unit` cm go without
+    /// saying). They are `GAME/<key>/<name>` in a level (`asset = `) and for `sim.put`, in every build.
+    const MODELS: &'static str = "";
 
     /// How many can play together in one world, online on 52in1. With more than one the rules
     /// go over `sim.players()`, and `hud`, `screen`, `score` and `bot` are about `sim.me()`,
@@ -152,8 +160,9 @@ pub struct Entry {
     /// Builds the scene and sets `sim.state.play`. The `&str` is the rest of the scene name
     /// after `<key>/` (a level number, say), if any.
     pub build: fn(&mut Sim, Option<&str>) -> Result<()>,
-    /// Its own sounds and music (`Game::SOUNDS`).
+    /// Its own sounds and music (`Game::SOUNDS`), and models (`Game::MODELS`).
     pub sounds: &'static str,
+    pub models: &'static str,
     /// How many can play in one world (`Game::SEATS`).
     pub seats: u32,
     load: fn(ciborium::Value) -> Result<GameBox, String>,
@@ -161,7 +170,7 @@ pub struct Entry {
 
 /// A [`GAMES`] line for the game type `G`.
 pub const fn entry<G: Game>(about: &'static str, build: fn(&mut Sim, Option<&str>) -> Result<()>) -> Entry {
-    Entry { key: G::KEY, about, build, sounds: G::SOUNDS, seats: G::SEATS, load: load_as::<G> }
+    Entry { key: G::KEY, about, build, sounds: G::SOUNDS, models: G::MODELS, seats: G::SEATS, load: load_as::<G> }
 }
 
 fn load_as<G: Game>(v: ciborium::Value) -> Result<GameBox, String> {
@@ -179,6 +188,52 @@ pub fn level_text(key: &str, built_in: &'static str) -> std::borrow::Cow<'static
     match repo_file(&format!("crates/pav_core/src/games/{key}.toml")) {
         Some(text) => text.into(),
         None => built_in.into(),
+    }
+}
+
+/// The text of a game's own models, by its key: as it is on disk now, or as built in.
+fn models_text(key: &str) -> Option<std::borrow::Cow<'static, str>> {
+    let game = find(key).filter(|g| !g.models.is_empty())?;
+    Some(match repo_file(&format!("crates/pav_core/src/games/{key}.models.json")) {
+        Some(text) => text.into(),
+        None => game.models.into(),
+    })
+}
+
+fn models_read(key: &str) -> Option<Result<serde_json::Map<String, serde_json::Value>, String>> {
+    let text = models_text(key)?;
+    Some(serde_json::from_str(&text).map_err(|e| format!("{key}.models.json: {e}")))
+}
+
+/// The names of a game's own models.
+pub fn models(key: &str) -> Vec<String> {
+    let read = models_read(key).and_then(|m| m.ok()).unwrap_or_default();
+    read.into_iter().map(|(name, _)| name).collect()
+}
+
+/// One of them as the library reads a prop.
+pub(crate) fn model(key: &str, name: &str) -> Option<Result<String, String>> {
+    let mut all = match models_read(key)? {
+        Ok(all) => all,
+        Err(e) => return Some(Err(e)),
+    };
+    let mut model = all.remove(name)?;
+    if let Some(m) = model.as_object_mut() {
+        m.entry("name").or_insert_with(|| name.into());
+        m.entry("format").or_insert_with(|| 2.into());
+        m.entry("unit").or_insert_with(|| "cm".into());
+    }
+    Some(Ok(model.to_string()))
+}
+
+/// A game begins: models that were edited since are read anew.
+pub(crate) fn fresh_models(key: &'static str) {
+    static READ: std::sync::Mutex<BTreeMap<&str, String>> = std::sync::Mutex::new(BTreeMap::new());
+    let Some(text) = models_text(key) else { return };
+    let mut read = READ.lock().unwrap();
+    if read.get(key).is_none_or(|was| *was != text) {
+        read.insert(key, text.into_owned());
+        crate::props::forget(key);
     }
 }
 
@@ -220,6 +275,50 @@ pub fn repo_file(path: &str) -> Option<String> {
         let _ = path;
         None
     }
+}
+
+/// A game as its bot left it.
+pub struct Run {
+    pub seed: u64,
+    pub outcome: Outcome,
+    /// Ticks played.
+    pub ticks: u64,
+    pub sim: Sim,
+}
+
+/// Plays `scene` with the game's own bot on every seed, for `ticks` at most, as many at once as there are
+/// processors; `begin` may change each world before it starts (more players, another setting). In the order
+/// of the seeds. (A browser has one thread.)
+pub fn sweep(
+    scene: &str,
+    seeds: impl IntoIterator<Item = u64>,
+    ticks: u64,
+    begin: impl Fn(&mut Sim) -> Result<()> + Sync,
+) -> Result<Vec<Run>> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let seeds: Vec<u64> = seeds.into_iter().collect();
+    let (next, runs) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let play = || {
+        while let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let run = Sim::new(scene, seed).and_then(|mut sim| {
+                begin(&mut sim)?;
+                let (outcome, ticks) = sim.run_bot(ticks);
+                Ok(Run { seed, outcome, ticks, sim })
+            });
+            runs.lock().unwrap().push((seed, run));
+        }
+    };
+    #[cfg(target_arch = "wasm32")]
+    play();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let hands = std::thread::available_parallelism().map_or(1, |n| n.get()).min(seeds.len().max(1));
+        std::thread::scope(|s| (0..hands).for_each(|_| drop(s.spawn(play))));
+    }
+    let mut runs = runs.into_inner().unwrap();
+    runs.sort_by_key(|r| r.0);
+    runs.into_iter().map(|r| r.1).collect()
 }
 
 /// The game registered under `key`.
@@ -477,7 +576,11 @@ impl Sim {
     /// The running game's own screen and score, for the frame.
     pub(crate) fn play_screen(&self) -> (Option<std::sync::Arc<Screen>>, Option<(f64, String)>) {
         let Some(g) = self.play() else { return (None, None) };
-        let s = g.screen(self);
+        let mut s = g.screen(self);
+        s.points |= !self.walks();
+        for p in &self.state.pops {
+            p.show(&mut s, (self.state.tick - p.tick) as f32 * self.dt());
+        }
         ((s != Screen::default()).then(|| s.into()), g.score(self))
     }
 

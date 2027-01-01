@@ -140,6 +140,12 @@ impl Sim {
         self.state.courses.message = Some((msg.into(), self.state.tick));
     }
 
+    /// A word that rises from a point of the world and fades ("+2" in a colour as `#rrggbb`), in a game on
+    /// the hook.
+    pub fn pop(&mut self, at: Vec3, text: impl Into<String>, color: &str) {
+        self.state.pops.push(crate::games::screen::Pop { at, text: text.into(), color: color.into(), tick: self.state.tick });
+    }
+
     /// Player feet position and facing.
     fn player_feet(&self) -> Option<(EntityId, Vec3, f32)> {
         let id = self.state.player?;

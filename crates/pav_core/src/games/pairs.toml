@@ -1,0 +1,81 @@
+# The level of Pairs (pairs.rs), the template for games where nobody walks. 1 cell = 1 m; `o` is a
+# stone (a marker the game reads). Check it with `pav room_check path=<this file>`.
+
+name = "Pairs"
+about = "Find every pair of runes before the looks run out."
+entrance = { at = [0, 0], facing = "south" }   # required by the format; nobody comes in
+player = false                                 # nobody walks: the player points and takes
+
+[game]
+looks = 14
+shows = 0.9
+peek = 1.2
+
+# (Over the level's middle, for nobody walks; a `player` marker would be another place to look at.)
+[camera]
+tilt = 64.0
+distance = 13.0
+
+[view]
+sky = "#1d2433"
+bloom = 0.6
+
+[view.light]
+sun_elevation = 38.0
+sun_intensity = 0.5
+sun_color = "#ffcf9a"
+sky_color = "#8fa3d6"
+ambient = 0.75
+
+[sound]
+music = "meadow"
+
+[layout]
+origin = [-7.0, 0.0, -5.5]
+
+[[layout.layer]]
+y = 0
+map = '''
+##############
+#............#
+#.o..o..o..o.#
+#............#
+#............#
+#.o..o..o..o.#
+#............#
+#............#
+#.o..o..o..o.#
+#............#
+##############
+'''
+
+[layout.legend.'.']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#3f5d4a" }]
+
+[layout.legend.'#']
+blocks = [{ y0 = -0.5, y1 = 0.35, color = "#6b5f54", rounded = true }]
+
+[layout.legend.'o']
+blocks = [{ y0 = -0.5, y1 = 0, color = "#3f5d4a" }]
+marker = "stone"
+
+# A little light at the corners (`pav assets find=brazier`).
+[[object]]
+name = "brazier"
+asset = "LIB/core/brazier"
+pos = [1.1, 0, 1.1]
+
+[[object]]
+name = "brazier"
+asset = "LIB/core/brazier"
+pos = [12.9, 0, 1.1]
+
+[[object]]
+name = "brazier"
+asset = "LIB/core/brazier"
+pos = [1.1, 0, 9.9]
+
+[[object]]
+name = "brazier"
+asset = "LIB/core/brazier"
+pos = [12.9, 0, 9.9]

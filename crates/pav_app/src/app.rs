@@ -245,6 +245,12 @@ pub struct App {
     /// The player was told that the hero can't be saved.
     unsaved: bool,
     game_choice: Option<(u8, i8)>,
+    /// What its screen offers to take (`pav_ui::pointing`), and whether the mouse went down on one of those:
+    /// then it isn't held over the world behind.
+    pointing: pav_ui::pointing::Pointing,
+    on_button: bool,
+    /// Where a finger tapped such a game's world last.
+    tapped: Option<egui::Pos2>,
     game_pause: Option<bool>,
     /// The mouse is to be held for a game's view.
     mouse_wanted: bool,
@@ -369,6 +375,9 @@ impl App {
             kept_at: Instant::now(),
             unsaved: false,
             game_choice: None,
+            pointing: Default::default(),
+            on_button: false,
+            tapped: None,
             game_pause: None,
             mouse_wanted: false,
             language_open: false,
@@ -1230,7 +1239,9 @@ impl App {
         self.game_ui.pad = pad;
         self.game_ui.tree.pad = pad;
         self.rig.params.yaw = (self.rig.params.yaw + self.input.pad.rotate * 90.0 * dt + 540.0).rem_euclid(360.0) - 180.0;
-        self.rig.params.distance = (self.rig.params.distance * (1.0 + self.input.pad.zoom * dt)).clamp(2.0, 120.0);
+        if !self.pointing.any() {
+            self.rig.params.distance = (self.rig.params.distance * (1.0 + self.input.pad.zoom * dt)).clamp(2.0, 120.0);
+        }
 
         // The round hears the hub and runs every frame, whether or not the player may steer.
         let round_input = self.tick_round();
@@ -1470,6 +1481,68 @@ impl App {
             held &= !pav_core::input::buttons::PRIMARY;
             pressed &= !pav_core::input::buttons::PRIMARY;
         }
+        // What a game's own screen offers to take: by the mouse, a finger, the pad or a key.
+        let offers = own.filter(|s| game_input && !self.menu_open && !(s.menu.is_some() && alone));
+        let (mut taken, mut over) = (0, 0);
+        let points = offers.is_some_and(|s| s.points);
+        if let Some(s) = offers {
+            use pav_core::input::buttons as b;
+            use pav_ui::pointing::Hit;
+            let (q, device) = (&mut self.pointing, self.input.last_device);
+            let cursor = egui::pos2(self.input.cursor.x, self.input.cursor.y) / self.egui_ctx.pixels_per_point();
+            let mut hit = None;
+            if left_tap {
+                hit = q.press(cursor, false);
+                self.on_button = hit.is_some();
+            }
+            // (Gone down on a button, the mouse isn't held over the world behind it.)
+            self.on_button &= left_tap || self.input.mouse.contains(&MouseButton::Left);
+            if self.on_button {
+                (held, pressed) = (held & !b::PRIMARY, pressed & !b::PRIMARY);
+            }
+            if let Some(at) = intent.tap_at {
+                hit = q.press(at, true);
+                if hit.is_none() && points {
+                    self.tapped = Some(at);
+                    (held, pressed) = (held | b::PRIMARY, pressed | b::PRIMARY);
+                }
+            }
+            if let Some((h, bits)) = q.by_key(s, pressed) {
+                hit = Some(h);
+                (held, pressed) = (held & !bits, pressed & !bits);
+            }
+            if points && device != Device::Touch {
+                if q.steer((self.input.pad.dpad + self.input.move_axis()).clamp_length_max(1.0), dt)
+                    && let Some(a) = &self.audio
+                {
+                    a.play("tick.move", Default::default());
+                }
+                // Cross (Space, once the keys went anywhere) takes what it is on. (The D-pad is the way there.)
+                if hit.is_none() && pressed & b::JUMP != 0 && q.led(device) {
+                    hit = q.take();
+                    (held, pressed) = (held & !b::JUMP, pressed & !b::JUMP);
+                }
+                if self.input.pad.dpad != Vec2::ZERO {
+                    (held, pressed) = (held & !b::INTERACT, pressed & !b::INTERACT);
+                }
+            }
+            let sound = match hit {
+                Some(Hit::Take(id)) => {
+                    taken = id;
+                    "tick.take"
+                }
+                Some(Hit::Shut) => "tick.back",
+                None => "",
+            };
+            if let Some(a) = self.audio.as_ref().filter(|_| !sound.is_empty()) {
+                a.play(sound, Default::default());
+            }
+            over = match device {
+                _ if points && q.led(device) => q.on(),
+                Device::KeyboardMouse => q.over(cursor),
+                _ => 0,
+            };
+        }
         // A shout presses War Cry's button for a frame, when it is on the bar and ready; "Roar!"
         // once it goes off.
         let hero = curr.game.as_ref().and_then(|g| g.hero.as_ref());
@@ -1523,6 +1596,14 @@ impl App {
         if self.input.last_device != Device::Gamepad {
             self.motion_aim.reset();
         }
+        // Who only points aims where they point: the last tap, or the spot the pad is on.
+        let ppp = self.egui_ctx.pixels_per_point();
+        let tapped = self.tapped.map(|at| Vec2::new(at.x, at.y) * ppp).filter(|_| self.input.last_device == Device::Touch);
+        let aim = match self.input.last_device {
+            Device::Touch if points => tapped.and_then(|at| self.rig.ground_point(at, size, feet.y)),
+            d if points && self.pointing.led(d) => self.pointing.ground(self.pointing.on()),
+            _ => aim,
+        };
         {
             let mut i = host.shared.input.lock().unwrap();
             if game_input {
@@ -1562,8 +1643,12 @@ impl App {
                 i.raw.right = pad.right;
                 i.raw.triggers = Vec2::new(pad.l2, pad.r2);
                 i.raw.look += self.input.look(mouse_look, dt) + intent.look;
-                let at = self.input.cursor / size.max(Vec2::ONE) * 2.0 - 1.0;
+                let at = tapped.unwrap_or(self.input.cursor) / size.max(Vec2::ONE) * 2.0 - 1.0;
                 i.raw.pointer = Vec2::new(at.x, -at.y);
+                i.raw.over = over;
+                if taken != 0 {
+                    i.raw.taken = taken;
+                }
                 i.raw.menu |= self.game_pause.as_mut().is_some_and(std::mem::take);
                 if let Some(t) = self.latency.pending.take() {
                     host.shared.input_stamp.lock().unwrap().get_or_insert(t);
@@ -1732,7 +1817,9 @@ impl App {
                 scene.meshes.push(mark(feet.lerp(a, k as f32 / n as f32), 0.14, Vec3::new(1.0, 0.9, 0.7)));
             }
         }
-        if self.app_settings.aim_marker && game_input && curr.player.is_some() && !self.editor.on && curr.game.is_none() {
+        let bombs = self.sim_config.bombs.weapon == pav_core::character::Weapon::Bombs && curr.hud.play.is_none();
+        if self.app_settings.aim_marker && bombs && game_input && curr.player.is_some() && !self.editor.on && curr.game.is_none()
+        {
             if let Some(a) = aim {
                 let d = Vec2::new(a.x - feet.x, a.z - feet.z);
                 let a = if d.length() > self.sim_config.bombs.throw_range {
@@ -1892,6 +1979,8 @@ impl App {
         let mut guide_out = Vec::new();
         let mut game_cmds = Vec::new();
         let mut game_choice = None;
+        let cursor = self.input.cursor;
+        let pointing = &mut self.pointing;
         // The plaza: its names, welcome and the card of the station the player is at; the rift
         // offers the saved hero, and the trials' hourglass knows the best run (read once a visit).
         if curr.hud.plaza.is_none() {
@@ -1977,7 +2066,19 @@ impl App {
                     let own = pav_ui::touch::hook_buttons(hud_ctx.hud);
                     let look = mouse_look;
                     let find = game.and_then(|g| game_ui.find_name(g));
-                    let view = crate::touch::View { game, auto_attack, map_hidden, points, find, covered, hints, own, look };
+                    let points_only = hud_ctx.hud.screen.as_ref().is_some_and(|s| s.points);
+                    let view = crate::touch::View {
+                        game,
+                        auto_attack,
+                        map_hidden,
+                        points,
+                        find,
+                        covered,
+                        hints,
+                        own,
+                        look,
+                        points_only,
+                    };
                     touch.draw(&ctx, &view);
                 }
             }
@@ -1991,9 +2092,10 @@ impl App {
             pav_ui::game_lines(&ctx, hud_ctx.hud);
             if let Some(s) = hud_ctx.hud.screen.as_ref().filter(|_| !menu_open) {
                 let ppp = ctx.pixels_per_point();
+                let mouse = (device == crate::input::Device::KeyboardMouse).then(|| egui::pos2(cursor.x, cursor.y) / ppp);
                 let proj = pav_ui::arpg_ui::Projector { vp: view_proj, size: egui::vec2(w as f32, h as f32) / ppp };
                 let menu = s.menu.as_ref().filter(|_| round.is_none());
-                game_choice = pav_ui::screen::draw(&ctx, s, menu, &proj).or(game_choice);
+                game_choice = pav_ui::screen::draw(&ctx, s, menu, &proj, pointing, mouse).or(game_choice);
             }
             if let Some(d) = hud_ctx.hud.drive.as_ref().filter(|_| !menu_open) {
                 pav_ui::drive::gear(&ctx, d, touch_ui);
@@ -2161,6 +2263,9 @@ impl App {
         }
         state.platform_output(&gfx.window, out.platform_output);
         let ppp = out.pixels_per_point;
+        if crate::hub::asked() {
+            crate::hub::tell(&pav_ui::headless::words(&out.shapes, self.egui_ctx.zoom_factor()));
+        }
         let prims = self.egui_ctx.tessellate(out.shapes, ppp);
         let mut textures = out.textures_delta;
 

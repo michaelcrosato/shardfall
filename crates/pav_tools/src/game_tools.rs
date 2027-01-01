@@ -1568,10 +1568,19 @@ pub fn t_ui(s: &mut Session, a: &Args) -> Result<Output> {
         for cmd in drawn.commands {
             s.sim.step(&pav_core::InputFrame { cmd: Some(cmd), ..Default::default() });
         }
-        if drawn.press.pressed != 0 {
-            // (A button of the touch screen: its press, a tick long.)
+        if drawn.press.raw.taken != 0 {
+            let id = drawn.press.raw.taken;
+            let screen = s.sim.play().map(|g| g.screen(&s.sim)).unwrap_or_default();
+            let label = screen.buttons.iter().find(|b| b.id == id).map_or("", |b| b.label.as_str());
+            did.push(format!("took [{id}] {label}").trim_end().to_string());
+            s.sim.step(&drawn.press);
+        } else if drawn.shut {
+            did.push("nothing: that button is shut".into());
+        } else if drawn.press.pressed != 0 {
+            // (A button of the touch screen, or a click on a game's world: its press, a tick long.)
             let names = pav_core::input::buttons::NAMES.iter().filter(|(_, b)| drawn.press.pressed & b != 0);
-            did.push(format!("pressed {}", names.map(|(n, _)| *n).collect::<Vec<_>>().join(" ")));
+            let at = drawn.press.aim.map(|a| format!(" at [{:.2}, {:.2}, {:.2}]", a.x, a.y, a.z)).unwrap_or_default();
+            did.push(format!("pressed {}{at}", names.map(|(n, _)| *n).collect::<Vec<_>>().join(" ")));
             s.sim.step(&drawn.press);
         }
         s.keep_events();

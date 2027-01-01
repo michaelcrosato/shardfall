@@ -219,6 +219,10 @@ impl Default for ChainDef {
     }
 }
 
+fn walked() -> bool {
+    true
+}
+
 fn gray() -> String {
     "#b0b0b0".into()
 }
@@ -311,14 +315,16 @@ pub struct RoomDef {
     #[serde(default)]
     pub movement_model: Option<MovementModel>,
     /// Camera defaults while inside (camera.* parameter names without the prefix).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::params::tables")]
     pub camera: BTreeMap<String, ParamValue>,
-    /// Simulation parameter overrides while inside (full paths, e.g. "movement.jump_height").
-    #[serde(default)]
+    /// Simulation parameter overrides while inside (full paths, e.g. "movement.jump_height"; a table of
+    /// its own, `[params.movement]`, says the same).
+    #[serde(default, deserialize_with = "crate::params::tables")]
     pub params: BTreeMap<String, ParamValue>,
     /// View setting overrides while inside (`pav params prefix=view`, without the `view.`):
-    /// e.g. "light.sun_intensity" = 0.1, bloom = 0.8, sky = "#101830".
-    #[serde(default)]
+    /// e.g. "light.sun_intensity" = 0.1, bloom = 0.8, sky = "#101830". (Or `[view.light]` with
+    /// sun_intensity = 0.1.)
+    #[serde(default, deserialize_with = "crate::params::tables")]
     pub view: BTreeMap<String, ParamValue>,
     /// What is heard here: `music` (a track of sound/music.toml, or the game's own), its
     /// `intensity` (0..1), and the room's `echo` and `wet` (0..1).
@@ -344,6 +350,10 @@ pub struct RoomDef {
     /// to ask for it (H in the game; the `room` tool prints it).
     #[serde(default)]
     pub learn: Learn,
+    /// Whether somebody walks here. `false` in a game where the player points and takes (a battle seen from
+    /// above, a board): no character, and the camera stands over the `player` marker, or the level's middle.
+    #[serde(default = "walked", skip_serializing_if = "Clone::clone")]
+    pub player: bool,
     /// Height of the room's volume (m): above it (plus a margin) you count as outside, which
     /// cancels its courses. Raise it for rooms you fly in.
     #[serde(default = "room_height")]

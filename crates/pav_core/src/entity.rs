@@ -28,6 +28,7 @@ impl Default for Material {
     }
 }
 
+/// Which thing or character, as `Sim::spawn` and `spawn_npc` gave it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct EntityId(pub u32);
 
@@ -280,6 +281,7 @@ impl Default for Hazard {
     }
 }
 
+/// What physics makes of a thing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BodyKind {
@@ -302,6 +304,7 @@ pub struct Bomb {
     pub owner: Option<EntityId>,
 }
 
+/// A thing or a character in the world (`sim.state.entities.get(id)`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entity {
     pub id: EntityId,
@@ -445,6 +448,7 @@ fn half() -> f32 {
 }
 
 impl Spawn {
+    /// Something of that name there: nothing to see or to touch until it is given a visual, a prop or a body.
     pub fn new(name: &str, pos: Vec3) -> Self {
         Self {
             name: name.into(),
@@ -463,6 +467,7 @@ impl Spawn {
             soft: None,
         }
     }
+    /// What it looks like: a plain shape.
     pub fn visual(mut self, v: Visual) -> Self {
         self.visual = Some(v);
         self
@@ -473,14 +478,17 @@ impl Spawn {
         self.prop = Some(prop);
         self
     }
+    /// Whether it stands in the way, falls, is moved by code.
     pub fn body(mut self, b: BodyKind) -> Self {
         self.body = b;
         self
     }
+    /// How it is turned.
     pub fn rot(mut self, r: Quat) -> Self {
         self.rot = r;
         self
     }
+    /// What it does by itself: spin, go to and fro, give off things.
     pub fn behavior(mut self, b: Behavior) -> Self {
         self.behavior = b;
         self
@@ -514,12 +522,14 @@ impl Entities {
         self.next += 1;
         EntityId(self.next)
     }
+    /// One of them (None once it is gone).
     pub fn get(&self, id: EntityId) -> Option<&Entity> {
         self.map.get(&id)
     }
     pub fn get_mut(&mut self, id: EntityId) -> Option<&mut Entity> {
         self.map.get_mut(&id)
     }
+    /// All of them, oldest first.
     pub fn iter(&self) -> impl Iterator<Item = &Entity> {
         self.map.values()
     }
@@ -529,6 +539,7 @@ impl Entities {
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
+    /// The first of that name.
     pub fn find(&self, name: &str) -> Option<&Entity> {
         self.map.values().find(|e| e.name == name)
     }

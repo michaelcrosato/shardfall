@@ -143,8 +143,10 @@ scripts/build-windows.sh           # -> target/x86_64-pc-windows-gnu/dist/shardf
 scripts/smoke-windows.sh 25        # run the .exe under Wine+lavapipe, screenshot + log in out/smoke/
 scripts/smoke-linux.sh 10          # same for the native Linux build
 scripts/build-web.sh               # browser build -> target/web/ (serve over HTTP; Chrome/Edge)
-scripts/build-web.sh --single-file # -> target/web/shardfall.html: one ~14 MB page, runs from file://
-                                   #    (--quick: a minute's build instead of several, for testing)
+scripts/build-web.sh --single-file # -> target/web/shardfall.html: one page (8-9 MB), runs from file://
+                                   #    (--quick: 10 seconds after an edit, twice the size, for testing)
+scripts/page.py PAGE.html          # plays a page in headless Chromium on the graphics card (python3 -P):
+                                   #    clicks, taps, keys, a pad; words, pictures, fps, errors back in seconds
 scripts/hub-check.sh               # 52in1's own check of its page (scripts/build-hub.sh)
 scripts/check-wgsl.sh              # after any WGSL change: Chromium's Tint compiles every module
 ```
@@ -216,7 +218,7 @@ In the Workshop wing, `library_hall` shows every standard object (generated: aft
 Tools: `scenes load step status entities npcs params set camera capture bench gpu player input
 spawn despawn teleport rewind snapshot_save snapshot_load record_save replay rooms room goto
 room_reset room_check room_reload stream signal filmstrip camera_bench course feel audio_capture`;
-looks `look`; teaching `guide`; games on the hook `play`; Shardfall `game hero monster autoplay skills game_reload
+looks `look`; teaching `guide`; games on the hook `play api`; Shardfall `game hero monster autoplay skills game_reload
 loot_roll give inventory game_cmd ui tree tree_map genome bestiary boss turntable animsheet level
 levelmap go goto_feature see campaign theme_swatch lines`; animation `clips clip_import mocap
 anim_reload anim_edit anim_preview`; objects `assets asset_edit asset_preview asset_spawn
@@ -253,9 +255,10 @@ through the plaza's rift; the saved hero is loaded into any game scene), `arena`
 Menagerie of creatures), `level/<n>` (depth n: 1-12 designed, then the endless Depths),
 `trials` (short challenges one after another) and `trial/<id>` (one of them: `game/trials.toml`,
 52in1's challenges: `docs/AI_HUB.md`), `round/<character>` (the world of a 52in1 round).
-Games built on the hook (`pav_core::games::GAMES`) are scenes by their key: `starter` today. A
-game owns its HUD, menus, camera, input, sounds, saves and 52in1 rounds as data
-(`Game::screen`, `SOUNDS`, `keep`, `score`): never patch `pav_app` for one.
+Games built on the hook (`pav_core::games::GAMES`) are scenes by their key: `starter` (somebody
+walks) and `pairs` (the player points) today. A game owns its HUD, buttons, menus, camera, input,
+models, sounds, saves and 52in1 rounds as data (`Game::screen`, `MODELS`, `SOUNDS`, `keep`, `score`):
+never patch `pav_app` for one.
 Code scenes live in `scenes.rs` (Shardfall places in `arpg/scene.rs`).
 
 ## Tests

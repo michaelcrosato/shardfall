@@ -263,6 +263,15 @@ pub fn transform_bounds(bounds: Bounds, pos: Vec3, rot: Quat) -> Bounds {
 }
 
 impl Sim {
+    /// Stands a model at a place (its base there), turned `yaw` degrees: one of the library's
+    /// (`LIB/core/barrel`, a family's preset `LIB/core/fence:low`), or of the game's own
+    /// (`GAME/<key>/<name>`, `Game::MODELS`). Nothing collides with it: `spawn_prop` says more.
+    pub fn put(&mut self, asset: &str, at: Vec3, yaw: f32) -> anyhow::Result<EntityId> {
+        let turned = Quat::from_rotation_y(yaw.to_radians());
+        self.spawn_prop(asset, at, turned, 1.0, false, None).map_err(|e| anyhow::anyhow!(e))
+    }
+
+    /// The same turned any way, at a scale, and solid if it is to `collide`.
     pub fn spawn_prop(
         &mut self,
         asset: &str,

@@ -77,6 +77,11 @@ inherits = "release"
 debug = false
 strip = "debuginfo"
 
+# A page to try an edit in: seconds after one instead of a minute, for twice the size.
+[profile.page]
+inherits = "dev"
+debug = false
+
 # The browser page that goes out: optimised as one program and without names, a fifth less to
 # load for minutes more of building (`--quick` in the web build scripts takes `dist`).
 [profile.web]

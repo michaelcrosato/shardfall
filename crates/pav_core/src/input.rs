@@ -90,6 +90,10 @@ pub struct Raw {
     /// with a value was turned (-1 or 1; 0 taken).
     pub choice: u8,
     pub turn: i8,
+    /// The button of the game's own screen that was taken (`screen::Button::id`; 0 none), and the one the
+    /// pointer or the pad is on.
+    pub taken: u16,
+    pub over: u16,
 }
 
 impl Raw {
@@ -99,12 +103,21 @@ impl Raw {
 }
 
 impl InputFrame {
+    /// Walks a character from where it stands toward a point, at a share of its top speed (0..1), and stands
+    /// still there: what a game's `pre` returns for somebody it drives.
+    pub fn toward(feet: Vec3, to: Vec3, pace: f32) -> Self {
+        let way = Vec2::new(to.x - feet.x, to.z - feet.z);
+        // (Slower over the last steps, or it would walk past and back.)
+        let move_dir = way.normalize_or_zero() * pace.min(way.length() * 2.0).clamp(0.0, 1.0);
+        Self { move_dir: if way.length() < 0.05 { Vec2::ZERO } else { move_dir }, ..Default::default() }
+    }
+
     /// Forgets what happens once: a tick has had it.
     pub fn spend(&mut self) {
         self.pressed = 0;
         self.cmd = None;
         self.raw.look = Vec2::ZERO;
-        (self.raw.menu, self.raw.choice, self.raw.turn) = (false, 0, 0);
+        (self.raw.menu, self.raw.choice, self.raw.turn, self.raw.taken) = (false, 0, 0, 0);
     }
     /// This one, with what was pressed in `before` as well, which no tick has had yet: where frames
     /// come faster than ticks, a press in one of them isn't lost to the next.
@@ -116,11 +129,16 @@ impl InputFrame {
         if self.raw.choice == 0 {
             (self.raw.choice, self.raw.turn) = (before.raw.choice, before.raw.turn);
         }
+        if self.raw.taken == 0 {
+            self.raw.taken = before.raw.taken;
+        }
         self
     }
+    /// Whether a button is held (`input.down(buttons::USE)`).
     pub fn down(&self, b: u32) -> bool {
         self.held & b != 0
     }
+    /// Whether a button was pressed this tick.
     pub fn just(&self, b: u32) -> bool {
         self.pressed & b != 0
     }

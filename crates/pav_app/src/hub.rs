@@ -182,7 +182,28 @@ mod js {
         pub fn settings_json() -> String;
         #[wasm_bindgen(js_namespace = shardfallHub, js_name = takeSettingsChanged)]
         pub fn take_settings_changed() -> bool;
+        #[wasm_bindgen(js_namespace = shardfallHub)]
+        pub fn asked() -> bool;
+        #[wasm_bindgen(js_namespace = shardfallHub)]
+        pub fn tell(json: &str);
     }
+}
+
+/// A check wants to know what is on the screen (`shardfallHub.read()` in the page).
+pub fn asked() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return js::asked();
+    #[cfg(not(target_arch = "wasm32"))]
+    false
+}
+
+/// The answer.
+pub fn tell(words: &[pav_ui::headless::Text]) {
+    let json = serde_json::to_string(words).unwrap_or_else(|_| "[]".into());
+    #[cfg(target_arch = "wasm32")]
+    js::tell(&json);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = json;
 }
 
 /// The page was opened by the hub for a session (and the hub hasn't been found absent).

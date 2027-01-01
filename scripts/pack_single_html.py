@@ -2,7 +2,7 @@
 """Packs the browser build into one self-contained HTML page: no other files, no network loads.
 
 usage: python3 -I scripts/pack_single_html.py BINDGEN_DIR [--title T] [--description D]
-           [--theme-color C] [--scene NAME] [--out PATH]
+           [--theme-color C] [--scene NAME] [--out PATH] [--quick]
 
 BINDGEN_DIR is wasm-bindgen's output (shardfall.js, shardfall_bg.wasm); scripts/build-web.sh
 --single-file makes it and runs this. The page is web/index.html with the options written into
@@ -11,7 +11,7 @@ given), the manifest link dropped, and, before </body>, the gzipped wasm as base
 loader that sets window.loadGame (index.html's script calls it when set) and the JS glue as an
 inline module script. The loader shows a progress line, bakes in --scene (used when the address
 names no room or scene) and unpacks with the browser's DecompressionStream. No blob: or data:
-URLs are needed. Out: target/web/<title>.html.
+URLs are needed. Out: target/web/<title>.html. --quick packs in a moment, a fifth larger.
 
 --lines puts the game's line book (`pav lines out=`) in <head> as the game-lines block (AI Hub
 Languages v1); --fonts DIR adds each .ttf there as a font-NAME block (zlib, base64) that the
@@ -160,6 +160,7 @@ def main():
     ap.add_argument("--theme-color", help="<meta name=theme-color> (default: index.html's)")
     ap.add_argument("--scene", help="start scene when the address names no room or scene (default: the game's)")
     ap.add_argument("--out", type=pathlib.Path, help="output file (default: target/web/<title>.html)")
+    ap.add_argument("--quick", action="store_true", help="pack in a moment, a fifth larger")
     ap.add_argument("--lines", type=pathlib.Path, help="the game's line book (JSON, `pav lines out=`): the game-lines block")
     ap.add_argument("--fonts", type=pathlib.Path, help="folder of .ttf fonts to carry (assets/fonts)")
     ap.add_argument("--hub", type=pathlib.Path, help="the AI Hub's tags (web/hub.json): catalogue, session client and session tags")
@@ -221,7 +222,7 @@ def main():
     page = replace_one(page, r'<link rel="icon" href="[^"]*">\n', lambda m: f'<link rel="icon" href="{ICON}">\n' + after_icon, "icon link")
 
     wasm = wasm_path.read_bytes()
-    packed = gzip.compress(wasm, compresslevel=9, mtime=0)
+    packed = gzip.compress(wasm, compresslevel=1 if a.quick else 9, mtime=0)
     # JSON is valid JS; escaping "<" keeps a scene name from closing the script element.
     loader = LOADER.replace("__SCENE__", json.dumps(a.scene or None).replace("<", "\\u003c"))
     tail = (

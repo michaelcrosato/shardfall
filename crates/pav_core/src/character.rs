@@ -253,6 +253,8 @@ choice_enum! {
         #[default]
         Bombs => "bombs",
         Blaster => "blaster",
+        /// Empty hands: a game on the hook begins with them (`[params] "bombs.weapon"` in its level).
+        None => "none",
     }
 }
 
@@ -1281,7 +1283,8 @@ pub fn tick(
         }
     }
     // --- bombs
-    else if (pressed(buttons::USE) || pressed(buttons::PRIMARY))
+    else if bp.weapon == Weapon::Bombs
+        && (pressed(buttons::USE) || pressed(buttons::PRIMARY))
         && ch.bomb_cooldown <= 0.0
         && !climbing
         && !hanging

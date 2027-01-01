@@ -117,6 +117,7 @@ impl Default for VehicleDef {
 }
 
 impl VehicleDef {
+    /// One of that kind as it usually is.
     pub fn preset(kind: VehicleKind) -> Self {
         match kind {
             VehicleKind::Car => Self {
@@ -634,6 +635,7 @@ impl Sim {
         self.events.push(crate::frame::SimEvent::Pad { pos: self.state.entities.get(vid).map(|e| e.pos).unwrap_or_default() });
     }
 
+    /// Somebody gets out.
     pub fn exit_vehicle(&mut self, who: EntityId, vid: EntityId) {
         let (pos, rot, half) = match self.state.entities.get(vid) {
             Some(e) => (e.pos, e.rot, e.vehicle.as_ref().map(|v| v.def.size).unwrap_or(Vec3::ONE)),

@@ -66,14 +66,21 @@ pub fn build_standalone_room(sim: &mut Sim, key: &str, def: RoomDef) {
         ..Default::default()
     };
     sim.build_room(0);
-    // Player at the "player" marker if the layout has one, else inside the entrance.
+    // Player at the "player" marker if the layout has one, else inside the entrance; who only points, over
+    // the middle.
     let marker = def
         .layout
         .layers
         .iter()
         .any(|l| def.layout.legend.iter().any(|(k, t)| t.marker.as_deref() == Some("player") && l.map.contains(k.as_str())));
-    sim.state.spawn = if marker { find_marker(&def, &place, "player").unwrap_or(place.point(start)) } else { place.point(start) };
-    sim.spawn_player();
+    let usual = if def.player { start } else { Vec3::new(cols as f32, 0.0, rows as f32) * 0.5 };
+    let usual = place.point(usual);
+    sim.state.spawn = if marker { find_marker(&def, &place, "player").unwrap_or(usual) } else { usual };
+    if def.player {
+        sim.spawn_player();
+    } else {
+        sim.state.player = Some(sim.spawn_pointer("player"));
+    }
     sim.state.focus = sim.state.spawn;
     sim.state.world.saved_params = crate::world::enter_overrides(&mut sim.config, &def);
 }
@@ -114,6 +121,9 @@ pub fn build(sim: &mut Sim, name: &str) -> Result<()> {
         None => (name, None),
     };
     if let Some(game) = crate::games::find(base) {
+        // (A level's `[params]` can hand out the engine's own arms.)
+        sim.config.bombs.weapon = crate::character::Weapon::None;
+        crate::games::fresh_models(game.key);
         return (game.build)(sim, start_room);
     }
     match base {

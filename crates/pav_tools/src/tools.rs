@@ -45,7 +45,7 @@ pub(crate) const fn arg(name: &'static str, kind: &'static str, help: &'static s
 pub static FAMILIES: &[(&str, &[&str])] = &[
     ("Run a scene", &["scenes", "load", "step", "status", "input", "player", "entities", "npcs", "spawn", "despawn", "teleport"]),
     ("Look", &["capture", "filmstrip", "camera", "camera_bench", "see", "ui", "look", "gpu"]),
-    ("Check", &["play", "bench", "feel", "course", "record_save", "replay", "rewind", "snapshot_save", "snapshot_load"]),
+    ("Check", &["play", "api", "bench", "feel", "course", "record_save", "replay", "rewind", "snapshot_save", "snapshot_load"]),
     ("Tune", &["params", "set"]),
     ("Levels as data", &["rooms", "room", "goto", "room_check", "room_reload", "room_reset", "stream", "signal", "guide"]),
     ("Sound and words", &["audio_capture", "lines"]),
@@ -387,11 +387,22 @@ pub static TOOLS: &[Tool] = &[
             arg("ticks", "integer", "bot run cap (3600)"),
             arg("seeds", "integer", "bot runs on seeds 1..N"),
             arg("choose", "integer", "take this row of its menu"),
+            arg("take", "string", "take its buttons or spots, by id or label, in turn: 12,Build"),
             arg("players", "integer", "so many in one world, each by the bot"),
             arg("versus", "boolean", "they play against each other"),
             arg("set", "string", "go to this place of it, or place/marker"),
         ],
         run: crate::play_tools::t_play,
+    },
+    Tool {
+        name: "api",
+        help: "What a game can call: signatures with their documentation, from the source as it is. No args: the modules.",
+        args: &[
+            arg("find", "string", "words: path walk, spawn prop, colour"),
+            arg("name", "string", "one item whole: SimEvent, Sim::pop"),
+            arg("limit", "integer", "rows (12)"),
+        ],
+        run: crate::api_tools::t_api,
     },
     Tool {
         name: "autoplay",

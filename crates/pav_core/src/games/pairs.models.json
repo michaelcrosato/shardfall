@@ -1,0 +1,16 @@
+{
+  "stone": {
+    "category": "dungeon",
+    "description": "A round, worn stepping stone with a chiselled rim.",
+    "tags": ["stone", "slab", "tile"],
+    "materials": {
+      "stone": { "base": "MAT/pillar_stone", "color": "#8d99ae" },
+      "rim": { "color": "#6f7a91" }
+    },
+    "mat": "stone",
+    "parts": {
+      "slab": { "type": "cylinder", "radius": 58, "height": 14, "segments": 14, "pos": [0, 7, 0] },
+      "rim": { "type": "tube", "radius": 62, "thickness": 9, "height": 17, "pos": [0, 8.5, 0], "mat": "rim" }
+    }
+  }
+}

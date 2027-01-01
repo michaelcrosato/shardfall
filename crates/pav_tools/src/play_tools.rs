@@ -3,7 +3,7 @@
 
 use anyhow::{Result, bail};
 use pav_core::Sim;
-use pav_core::games::{GAMES, Outcome};
+use pav_core::games::{self, GAMES, Outcome};
 use serde_json::json;
 
 use crate::session::Session;
@@ -54,12 +54,13 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         let scene = s.sim.state.scene.clone();
         let (mut runs, mut not_won) = (Vec::new(), Vec::new());
         let (mut wins, mut ends) = (0, std::collections::BTreeSet::new());
-        for seed in 1..=n {
-            let mut sim = Sim::new(&scene, seed)?;
+        let (tuned, players) = (s.sim.tuned(), get_u64(a, "players", 1)?);
+        let played = games::sweep(&scene, 1..=n, ticks, |sim| {
             // (The level as the file has it now, with what `set` changed on top.)
-            sim.retune(&s.sim.tuned());
-            fill(&mut sim, get_u64(a, "players", 1)?, versus)?;
-            let (outcome, played) = sim.run_bot(ticks);
+            sim.retune(&tuned);
+            fill(sim, players, versus)
+        })?;
+        for games::Run { seed, outcome, ticks: played, mut sim } in played {
             ends.insert((played, sim.play().map(|g| g.status(&sim).to_string())));
             runs.push(match versus {
                 Some(true) => json!([seed, outcome, round2(played as f64 / hz), sim.scores()]),
@@ -97,6 +98,24 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         if m.items[row as usize - 1].off {
             bail!("choose={row}: \"{}\" can't be taken now", m.items[row as usize - 1].label);
         }
+        s.sim.step(&f);
+        s.keep_events();
+        s.sync_camera();
+    }
+    let wanted = a.get("take").map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned));
+    for want in wanted.iter().flat_map(|w| w.split(',')).map(str::trim).filter(|w| !w.is_empty()) {
+        let screen = s.sim.play().map(|g| g.screen(&s.sim)).unwrap_or_default();
+        let (id, low) = (want.parse::<u16>().ok(), want.to_lowercase());
+        let is = |b: &&games::screen::Button| Some(b.id) == id || b.label.to_lowercase() == low;
+        let part = |b: &&games::screen::Button| id.is_none() && b.label.to_lowercase().contains(&low);
+        let Some(b) = screen.buttons.iter().find(is).or_else(|| screen.buttons.iter().find(part)) else {
+            bail!("take={want}: nothing like it to take now (`play` lists the buttons and spots there are)");
+        };
+        if b.shut {
+            bail!("take={want}: [{}] {} can't be taken now", b.id, b.label);
+        }
+        let mut f = pav_core::InputFrame::default();
+        f.raw.taken = b.id;
         s.sim.step(&f);
         s.keep_events();
         s.sync_camera();

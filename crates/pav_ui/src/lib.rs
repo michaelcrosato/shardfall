@@ -14,6 +14,7 @@ pub mod headless;
 pub mod hints;
 pub mod padnav;
 pub mod plaza;
+pub mod pointing;
 pub mod screen;
 pub mod splash;
 pub mod tools;

@@ -192,7 +192,8 @@ fn put_raw(w: &mut Writer, r: &Raw, c: &Raw) {
     let sticks = [(r.left, c.left), (r.right, c.right), (r.triggers, c.triggers), (r.pointer, c.pointer)];
     let new = sticks.iter().enumerate().fold(0u8, |m, (k, (a, b))| m | ((a != b) as u8) << k);
     let menu = r.menu || r.choice != 0 || r.turn != 0;
-    w.u8(new | ((r.look != Vec2::ZERO) as u8) << 4 | (menu as u8) << 5);
+    let button = r.taken != 0 || r.over != c.over;
+    w.u8(new | ((r.look != Vec2::ZERO) as u8) << 4 | (menu as u8) << 5 | (button as u8) << 6);
     for (v, _) in sticks.iter().filter(|(a, b)| a != b) {
         w.u8((v.x * 127.0).round() as i8 as u8);
         w.u8((v.y * 127.0).round() as i8 as u8);
@@ -205,6 +206,10 @@ fn put_raw(w: &mut Writer, r: &Raw, c: &Raw) {
         w.u8(r.menu as u8);
         w.u8(r.choice);
         w.u8(r.turn as u8);
+    }
+    if button {
+        w.u16(r.taken);
+        w.u16(r.over);
     }
 }
 
@@ -222,6 +227,9 @@ fn get_raw(r: &mut Reader, mut raw: Raw) -> Raw {
     }
     if new & 32 != 0 {
         (raw.menu, raw.choice, raw.turn) = (r.u8() != 0, r.u8(), r.u8() as i8);
+    }
+    if new & 64 != 0 {
+        (raw.taken, raw.over) = (r.u16(), r.u16());
     }
     raw
 }
@@ -331,7 +339,10 @@ mod tests {
     fn the_devices_go_along_for_a_game_that_reads_them() {
         let raw = |k: f32| Raw { left: Vec2::new(0.3, -0.9) * k, look: Vec2::new(0.02, -0.013) * k, ..Default::default() };
         let turn = quantized(&InputFrame { raw: raw(1.0), ..Default::default() });
-        let choose = quantized(&InputFrame { raw: Raw { menu: true, choice: 2, turn: -1, ..raw(0.5) }, ..Default::default() });
+        let choose = quantized(&InputFrame {
+            raw: Raw { menu: true, choice: 2, turn: -1, taken: 107, over: 9, ..raw(0.5) },
+            ..Default::default()
+        });
         let run = [turn, turn, carried(&turn), choose, carried(&choose), InputFrame::default()];
         let (mut w, mut before) = (Writer::default(), InputFrame::default());
         for i in &run {

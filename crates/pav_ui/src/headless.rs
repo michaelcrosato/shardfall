@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::Device;
 use crate::arpg_items::GameUi;
 use crate::arpg_ui::{Projector, hud};
+use crate::pointing::{Hit, Pointing};
 use crate::touch::{Touch, View};
 
 /// Passes per frame: windows size themselves from the pass before.
@@ -28,6 +29,7 @@ const HOVER_PASSES: usize = 3;
 pub struct Headless {
     pub game: GameUi,
     pub touch: Touch,
+    pub pointing: Pointing,
     pub device: Device,
     /// The plaza's Language window (`ui open=language`).
     pub language: bool,
@@ -48,8 +50,11 @@ pub struct Drawn {
     pub plaza: Option<&'static str>,
     /// The row of a `games` game's own menu that was clicked, and which way it was turned.
     pub choice: Option<(u8, i8)>,
-    /// What a tap on a touch control presses, for the caller to step with.
+    /// What a click gives a game to step with: a touch control's press, a button of its own screen
+    /// (`raw.taken`), or a click on its world.
     pub press: InputFrame,
+    /// The click was on a button that can't be taken now.
+    pub shut: bool,
 }
 
 /// What is on screen, as text.
@@ -213,7 +218,8 @@ impl Headless {
                 }
                 crate::game_lines(&ctx, hud_lines);
                 if let Some(s) = &hud_lines.screen {
-                    let took = crate::screen::draw(&ctx, s, s.menu.as_ref(), &Projector { vp, size: screen.size() });
+                    let proj = Projector { vp, size: screen.size() };
+                    let took = crate::screen::draw(&ctx, s, s.menu.as_ref(), &proj, &mut self.pointing, input.hover);
                     if pass == PASSES {
                         choice = took;
                     }
@@ -248,7 +254,9 @@ impl Headless {
                     let own = crate::touch::hook_buttons(hud_lines);
                     let look = hud_lines.screen.as_ref().is_some_and(|s| s.mouse_look);
                     let find = game.and_then(|g| self.game.find_name(g));
-                    let view = View { game, auto_attack: true, map_hidden, points, find, covered, hints: false, own, look };
+                    let points_only = hud_lines.screen.as_ref().is_some_and(|s| s.points);
+                    let view =
+                        View { game, auto_attack: true, map_hidden, points, find, covered, hints: false, own, look, points_only };
                     self.touch.draw(&ctx, &view);
                 }
                 if self.title && hud_lines.plaza.is_some() {
@@ -271,11 +279,25 @@ impl Headless {
         if let Some(at) = input.click.filter(|_| touch) {
             press = self.tap(&ctx, at, game, &mut commands);
         }
+        // On a game's own screen: one of its buttons, or the world behind them.
+        let mut shut = false;
+        let own = hud_lines.screen.as_ref().filter(|s| s.menu.is_none() && press.pressed == 0);
+        if let (Some(at), Some(s)) = (input.click, own) {
+            match self.pointing.press(at, touch) {
+                Some(Hit::Take(id)) => press.raw.taken = id,
+                Some(Hit::Shut) => shut = true,
+                None if s.points || !touch => {
+                    (press.held, press.pressed) = (buttons::PRIMARY, buttons::PRIMARY);
+                    press.aim = Projector { vp, size: screen.size() }.ground(at, 0.0);
+                }
+                None => {}
+            }
+        }
         let output = output.unwrap();
         let reading = scaled(self.read(&output, screen, layers), zoom);
         let pixels_per_point = output.pixels_per_point;
         let primitives = ctx.tessellate(output.shapes, pixels_per_point);
-        Drawn { paint: Paint { primitives, textures, pixels_per_point }, reading, commands, plaza, choice, press }
+        Drawn { paint: Paint { primitives, textures, pixels_per_point }, reading, commands, plaza, choice, press, shut }
     }
 
     fn tap(&mut self, ctx: &egui::Context, at: Pos2, game: Option<&GameFrame>, commands: &mut Vec<GameCmd>) -> InputFrame {
@@ -393,10 +415,22 @@ fn window_layers(ctx: &egui::Context, root: egui::LayerId, screen: Rect) -> Vec<
 }
 
 /// Texts with where they are; a drop shadow (the same text a point or two off) is kept once.
+/// Every word among what egui drew, in reading order, with its place in the window (`zoom` undone).
+pub fn words(shapes: &[egui::epaint::ClippedShape], zoom: f32) -> Vec<Text> {
+    let mut all = Vec::new();
+    for s in shapes {
+        collect(&s.shape, s.clip_rect, &mut all);
+    }
+    let mut texts = dedupe(all);
+    texts.iter_mut().for_each(|t| t.at = t.at.map(|v| (v * zoom).round()));
+    sort(&mut texts);
+    texts
+}
+
 fn dedupe(texts: Vec<(Rect, String)>) -> Vec<Text> {
     let mut kept: Vec<(Rect, String)> = Vec::new();
     for (rect, text) in texts {
-        if !kept.iter().any(|(r, t)| *t == text && r.min.distance(rect.min) < 3.0) {
+        if !kept.iter().any(|(r, t)| *t == text && r.min.distance(rect.min) < 4.0) {
             kept.push((rect, text));
         }
     }

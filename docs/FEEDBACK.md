@@ -46,10 +46,34 @@ for or worked around, most first, and where it stands (2026-12-31):
 | Free captures (`camera eye= at=`) | **done** |
 | Several sets in one scene, each with its own fog, culling and view | **done** (2026-12-31): `sim.add_set`, `enter_set` (`games/sets.rs`) |
 | A shared world on the hook, and several pads on one screen | **done** (2026-12-31): `Game::SEATS`, `sim.players()` |
+| Something to click: buttons of a game's own, a tap as a click, a pad that goes from one to the next | **done** (2027-01-01): `Screen::button`, `button_at`, `spot`, `raw.taken` (`pav_ui/src/pointing.rs`) |
+| A game where nobody walks (a hidden puppet under a boulder) | **done** (2027-01-01): `player = false`, the `pairs` template |
+| Models of the game's own in every build | **done** (2027-01-01): `Game::MODELS`, `GAME/<key>/<name>` |
+| A browser check that isn't a frame a second, with flags that work | **done** (2027-01-01): `scripts/page.py` |
+| Engine source read to find what to call | **done** (2027-01-01): `pav api` |
 | Split screen | waiting |
 | A build after every edit: minutes on few cores | **done** (2026-12-31): incremental, seconds |
 | Music that follows the game, a bot that can steer a boat | **done** (2026-12-31): `Game::ambience`, `Sim::stick_to` |
 | Vehicles on uneven ground; a boat; rivals and a game's own steering; riders seen in their seats | **done** (2026-12-31): `vehicle.rs`, `Sim::drive`, `drive_to`, `seats`, `route` (`rooms/harbour.toml`) |
+
+## The same game with and without the engine — 2027-01-01
+Two agents of the same model (Sonnet) had the same brief, a tower defence of ten waves in one HTML page for mouse,
+keys, pad and touch: one on this engine, one from nothing (it took three.js). Both delivered, and a bot
+won both games ten times of ten.
+
+| | From nothing | On the engine, 2026-12-31 |
+|---|---|---|
+| Time | 11 min | 61 min |
+| Tokens | 191,000 | 345,000 |
+| Tool calls | 35 | 100 |
+| Page | 0.6 MB | 17.8 MB |
+
+It looked as good either way (better creatures and light here, a better road and HUD there). **Of the 61
+minutes 9 were thinking and writing and 51 were waiting:** 17 for a browser at a frame a second (our page said to
+run it in software), 10 for pages (three minutes each), 15 for builds and tests, 6 asleep meanwhile. And 290 KB
+of engine source were read, a third of them to get a click into a game, which ended in a patch of `pav_app`.
+What came of it is in the table above; the numbers now: a page 10 seconds after an edit, a browser check 7,
+twenty bot games one, no source to read for a click. To be run again.
 
 ## Tally of the first test game
 | Asked for | Games | Impact | Status |
