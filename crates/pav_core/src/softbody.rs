@@ -60,7 +60,7 @@ fn rope_r() -> f32 {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SoftDef {
     pub shape: SoftShape,
     /// Natural frequency of the springs (Hz): higher = stiffer.

@@ -58,6 +58,8 @@ for or worked around, most first, and where it stands (2026-12-31):
 | A flash of one's own colour and size; things that last a moment; shots that don't stun | **done** (2027-01-01): `SimEvent::burst`, `Spawn::lasting`, `knockback: 0.0` |
 | Balancing by a rebuild per number | **done** (2027-01-01): `play bot=true seeds=10 vary="bow.cost=40,50,60"` |
 | Playing a page in real time to see its end | **done** (2027-01-01): `page.py .. bot=300 shot` |
+| What happened in a bot's run, and when (prints added to the rules, taken out again) | **done** (2027-01-01): `play bot=true log=true` |
+| A level's misspelt key that changes nothing and says nothing | **done** (2027-01-01): refused, with the line and the nearest name |
 | Split screen | waiting |
 | A build after every edit: minutes on few cores | **done** (2026-12-31): incremental, seconds |
 | Music that follows the game, a bot that can steer a boat | **done** (2026-12-31): `Game::ambience`, `Sim::stick_to` |
@@ -117,6 +119,22 @@ score in a sweep, `page.py` finding its Playwright.
 | Rooms/TOML, puppet, moves, clips, the asset and creature studios (props, format 2) | 0 | 1 |
 
 ## Games
+
+### Hollow Light, a first-person escape — 2027-01-01
+- **Result:** a keep in the dark seen through one's own eyes: a lantern to shutter, a crossbow, hounds, spiders and
+  watchers that move while nobody looks, three ember stones, a locked cellar and a barred vault. 1,436 lines of rules,
+  400 of level, 130 of sounds, its own models. Its bot wins 100 of 100, standing still loses 10 of 10, 59 fps.
+- **Agent:** Opus in a worktree of its own, from `docs/MAKE_A_GAME.md` only. 44 minutes (38 of them waiting, on a machine
+  at load 30 to 50), 88 calls, 322k tokens; playable after 14 minutes, the rules compiled at the first try.
+- **Verdict (agent's):** camera, hands, mouse look, lights and sounds were all there as data; a log of the run would
+  have helped most.
+- **Checked and fixed the same day:** the view leapt as the mouse was taken; a page on a phone asked for the pointer;
+  a 2 cm flame lit a room as a lamp does (a glowing part now lights as much as it is large); `say` covered the game's
+  own headline; the pause menu listed the engine's tools; a pad's first press on a title did nothing; `pav api`
+  lacked `world.rs` and `buttons`, and nothing said R2 is `USE`; objects without a name were `object ''`.
+- **Found while checking:** `[[objects]]` for `[[object]]`, or any misspelt key of a level, was passed over in silence;
+  a fixed fence counted as the square it would sweep, so nobody walked near it.
+- **Left:** light without shadows (past the nearest few) still shines through walls.
 
 ### Capital Strike, from Jungle Strike (1993; SNES, Genesis) — 2026-10-12
 - **Result:** one mission over Washington. Gun, rockets, homing missiles, flares and a dash;

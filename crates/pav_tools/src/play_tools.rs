@@ -141,19 +141,30 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         s.sync_camera();
     }
     let mut played = None;
-    if bot {
-        let (_, t) = s.sim.run_bot(ticks);
-        s.keep_events();
+    let mut log = get_bool(a, "log", false)?.then(|| Log::new(&s.sim));
+    if log.is_some() && !bot && !a.contains_key("ticks") {
+        bail!("log=true tells of a run: add bot=true or ticks=N");
+    }
+    if bot || a.contains_key("ticks") {
+        let begun = s.sim.state.tick;
+        for _ in 0..ticks {
+            if bot {
+                if s.sim.outcome() != Outcome::Playing {
+                    break;
+                }
+                let inputs = s.sim.bots();
+                s.sim.step_all(&inputs);
+            } else {
+                // (With nothing pressed: what happens to somebody who does nothing.)
+                s.sim.step(&pav_core::InputFrame::default());
+            }
+            let new = s.keep_events();
+            if let Some(log) = &mut log {
+                log.tick(&s.sim, &s.events[s.events.len() - new..]);
+            }
+        }
         s.sync_camera();
-        played = Some(round2(t as f64 / hz));
-    } else if a.contains_key("ticks") {
-        // (So many, with nothing pressed: what happens to somebody who does nothing.)
-        let on = |s: &mut Session| {
-            s.sim.step(&pav_core::InputFrame::default());
-            s.keep_events();
-        };
-        (0..ticks).for_each(|_| on(s));
-        s.sync_camera();
+        played = bot.then(|| round2((s.sim.state.tick - begun) as f64 / hz));
     }
     if get_bool(a, "map", false)? {
         return walkable(&s.sim).map(Output::Json);
@@ -161,7 +172,7 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
     // Several: how each stands.
     let scores = (s.sim.players().len() > 1).then(|| s.sim.scores());
     let g = s.sim.play().expect("the game is still running");
-    Ok(Output::Json(json!({
+    let mut reply = json!({
         "game": key,
         "set": s.sim.set(),
         "outcome": g.outcome(),
@@ -172,7 +183,165 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         "screen": g.screen(&s.sim).read(),
         "score": g.score(&s.sim),
         "status": g.status(&s.sim),
-    })))
+    });
+    if let Some(log) = log {
+        reply["log"] = log.told(hz);
+    }
+    Ok(Output::Json(reply))
+}
+
+/// What happened in a run, and when: each change of the game's own status, what was heard and said.
+struct Log {
+    was: std::collections::BTreeMap<String, serde_json::Value>,
+    message: Option<u64>,
+    /// (Tick, whose: a field of the status or "", what: from and to, or an event.)
+    rows: Vec<(u64, String, [String; 2])>,
+}
+
+impl Log {
+    /// Rows an answer has at most: past that, what lies close together is told together.
+    const ROWS: usize = 70;
+
+    fn new(sim: &Sim) -> Self {
+        Self { was: Self::fields(sim), message: sim.state.courses.message.as_ref().map(|m| m.1), rows: Vec::new() }
+    }
+
+    /// Every number, word and switch of the status by its path (`doors.cellar`); of a list, how many it holds
+    /// (`hunters[]`) and what each says (`hunters.0.health`).
+    fn fields(sim: &Sim) -> std::collections::BTreeMap<String, serde_json::Value> {
+        fn walk(at: String, v: serde_json::Value, out: &mut std::collections::BTreeMap<String, serde_json::Value>) {
+            let under = |k: &str| if at.is_empty() { k.to_owned() } else { format!("{at}.{k}") };
+            match v {
+                serde_json::Value::Object(m) => m.into_iter().for_each(|(k, v)| walk(under(&k), v, out)),
+                // (A place is one thing.)
+                serde_json::Value::Array(l) if l.is_empty() || l.len() > 4 || !l.iter().all(|v| v.is_number()) => {
+                    out.insert(format!("{at}[]"), l.len().into());
+                    let says = l.into_iter().enumerate().filter(|(_, v)| !v.is_array());
+                    says.for_each(|(k, v)| walk(under(&k.to_string()), v, out))
+                }
+                v => drop(out.insert(at, short(v))),
+            }
+        }
+        // (An f32 as JSON has fifteen places.)
+        fn short(v: serde_json::Value) -> serde_json::Value {
+            match v {
+                serde_json::Value::Number(n) if n.is_f64() => json!(round2(n.as_f64().unwrap_or_default())),
+                serde_json::Value::Array(l) => l.into_iter().map(short).collect(),
+                v => v,
+            }
+        }
+        let mut out = Default::default();
+        walk(String::new(), sim.play().map(|g| g.status(sim)).unwrap_or_default(), &mut out);
+        out
+    }
+
+    fn tick(&mut self, sim: &Sim, events: &[(u64, pav_core::frame::SimEvent)]) {
+        use pav_core::frame::SimEvent as E;
+        let now = sim.state.tick;
+        let fields = Self::fields(sim);
+        // (A list that grew or shrank has others in its places: how many it is now says enough.)
+        let counted = |k: &&String| k.ends_with("[]") && self.was.get(*k) != fields.get(*k);
+        let lists: Vec<String> = fields.keys().filter(counted).map(|k| k.trim_end_matches("[]").to_owned() + ".").collect();
+        let moved = |k: &String| lists.iter().any(|l| k.starts_with(l));
+        let gone = self.was.keys().filter(|k| !fields.contains_key(*k)).map(|k| (k, "gone".to_string()));
+        let new = fields.iter().filter(|(k, v)| self.was.get(*k) != Some(v)).map(|(k, v)| (k, v.to_string()));
+        for (k, to) in new.chain(gone).filter(|(k, _)| !moved(k)) {
+            let from = self.was.get(k).map_or("new".into(), |v| v.to_string());
+            self.rows.push((now, k.clone(), [from, to]));
+        }
+        self.was = fields;
+        let said = sim.state.courses.message.as_ref().filter(|m| Some(m.1) != self.message);
+        if let Some((words, at)) = said {
+            self.rows.push((now, String::new(), [format!("says \"{words}\""), String::new()]));
+            self.message = Some(*at);
+        }
+        for (_, e) in events {
+            let what = match e {
+                E::Step { .. } | E::Impact { .. } | E::Land { .. } | E::Spawned { .. } | E::Burst { .. } => continue,
+                E::Sound { name, .. } => name.to_string(),
+                E::Speak { text, .. } => format!("speaks \"{text}\""),
+                other => {
+                    let name = format!("{other:?}");
+                    name.split([' ', '{', '(']).next().unwrap_or(&name).to_lowercase()
+                }
+            };
+            self.rows.push((now, String::new(), [what, String::new()]));
+        }
+    }
+
+    fn told(self, hz: f64) -> serde_json::Value {
+        let end = self.rows.last().map_or(0, |r| r.0);
+        let begun = self.rows.first().map_or(0, |r| r.0);
+        // What never rests (a clock, where somebody is) says nothing of when.
+        let mut times: std::collections::BTreeMap<&str, usize> = Default::default();
+        self.rows.iter().filter(|r| !r.1.is_empty()).for_each(|r| *times.entry(&r.1).or_default() += 1);
+        let seconds = ((end - begun) as f64 / hz).max(1.0);
+        // (A clock in whole seconds rests between them, but goes by one amount at one pace, give or take a moment
+        // that a blow holds up.)
+        let clock = |whose: &str| {
+            let of = self.rows.iter().filter(|r| r.1 == whose);
+            let beats: Vec<(f64, f64)> = of.filter_map(|r| Some((r.0 as f64, r.2[1].parse().ok()?))).collect();
+            let Some((first, last)) = beats.first().zip(beats.last()).filter(|_| beats.len() > 5) else { return false };
+            let each = |from: f64, to: f64| (to - from) / (beats.len() - 1) as f64;
+            let (pace, by) = (each(first.0, last.0), each(first.1, last.1));
+            let even = |w: &[(f64, f64)]| (w[1].0 - w[0].0 - pace).abs() < pace * 0.3 && (w[1].1 - w[0].1 - by).abs() < 1e-3;
+            beats.windows(2).all(even)
+        };
+        let restless = |whose: &str, n: usize| (n > 12 && n as f64 / seconds > 1.5) || clock(whose);
+        let restless: Vec<&str> = times.iter().filter(|(whose, n)| restless(whose, **n)).map(|t| *t.0).collect();
+        let rows: Vec<_> = self.rows.iter().filter(|r| !restless.contains(&&r.1[..])).collect();
+        let within = |span: f64| {
+            let mut told: Vec<(u64, Vec<(&str, &str, String, usize)>)> = Vec::new();
+            for (t, whose, [from, to]) in rows.iter().copied() {
+                if told.last().is_none_or(|l| (*t - l.0) as f64 / hz >= span) {
+                    told.push((*t, Vec::new()));
+                }
+                let row = &mut told.last_mut().unwrap().1;
+                match row.iter_mut().find(|r| r.0 == whose && (!whose.is_empty() || r.1 == from)) {
+                    Some(r) => (r.2, r.3) = (to.clone(), r.3 + 1),
+                    None => row.push((whose, from, to.clone(), 1)),
+                }
+            }
+            told
+        };
+        let spans = [0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 120.0];
+        let told = spans.iter().map(|s| within(*s)).find(|t| t.len() <= Self::ROWS).unwrap_or_else(|| within(600.0));
+        let lines: Vec<String> = told
+            .into_iter()
+            .map(|(t, row)| {
+                let words = row.into_iter().filter(|(whose, from, to, _)| whose.is_empty() || from != to);
+                let words = words.map(|(whose, from, to, n)| match (whose.is_empty(), n) {
+                    (true, 1) => from.to_owned(),
+                    (true, n) => format!("{from} x{n}"),
+                    (false, _) => format!("{whose} {from} -> {to}"),
+                });
+                format!("{:.1} {}", t as f64 / hz, words.collect::<Vec<_>>().join(", "))
+            })
+            .collect();
+        let mut out = json!({ "seconds what": lines });
+        if !restless.is_empty() {
+            out["left_out"] = json!(format!("changing all the time: {}", restless.join(", ")));
+        }
+        out
+    }
+}
+
+/// The places of a game's level (its markers) nobody can walk to from where the player begins.
+pub(crate) fn apart(file: &str, text: &str, d: &pav_core::room::RoomDef) -> Vec<String> {
+    let game = games::of_file(file).expect("its game has just read it");
+    let Some(Ok(sim)) = games::with_level(file, text, || Sim::new(game.key, 1)) else { return Vec::new() };
+    let Some(grid) = pav_core::nav::NavGrid::for_room(&sim) else { return Vec::new() };
+    let from = sim.state.spawn;
+    let names: std::collections::BTreeSet<&str> = d.layout.legend.values().filter_map(|t| t.marker.as_deref()).collect();
+    let mut out = Vec::new();
+    for name in names {
+        for at in pav_core::scenes::markers(&sim, name) {
+            if grid.path(from, at).is_none() {
+                out.push(format!("{name} [{}, {}]", round2(at.x as f64), round2(at.z as f64)));
+            }
+        }
+    }
+    out
 }
 
 /// The floor one can walk on from where the player began, as `NavGrid::for_room` has it (what bots and chasers go

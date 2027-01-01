@@ -32,6 +32,7 @@ pub enum Device {
 
 /// The door cell (inside the room, on its edge) and the direction out of the room.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Entrance {
     pub at: [i32; 2],
     pub facing: Facing,
@@ -52,6 +53,7 @@ impl Entrance {
 
 /// An object placed freely in the room (position in layout space: x = column, z = row).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ObjectDef {
     #[serde(default)]
     pub name: String,
@@ -129,6 +131,15 @@ pub struct ObjectDef {
 }
 
 impl ObjectDef {
+    /// What a message calls it: its name, or what it is and where.
+    pub fn called(&self) -> String {
+        match (&self.name[..], &self.asset) {
+            ("", Some(a)) => format!("the object without a name ({a}, at {:?})", self.pos.to_array()),
+            ("", None) => format!("the object without a name (at {:?})", self.pos.to_array()),
+            (name, _) => format!("object '{name}'"),
+        }
+    }
+
     /// Rotation in the room's own frame.
     pub fn local_rot(&self) -> glam::Quat {
         glam::Quat::from_euler(glam::EulerRot::YXZ, self.yaw.to_radians(), self.pitch.to_radians(), self.roll.to_radians())
@@ -137,9 +148,9 @@ impl ObjectDef {
     /// A prop's library name, its definition with `patch` applied, and its knob values. Errors:
     /// not a prop, an asset this build lacks, bad knob values or a patch that does not apply.
     pub fn placed(&self) -> Result<(String, std::sync::Arc<crate::props::PropDef>, crate::props::Params), String> {
-        let asset = self.asset.as_deref().ok_or_else(|| format!("object '{}' places no asset", self.name))?;
+        let asset = self.asset.as_deref().ok_or_else(|| format!("{} places no asset", self.called()))?;
         let (name, definition, params) = crate::props::resolve_placed(asset, &self.params)?;
-        let definition = crate::props::patched(&definition, &self.patch).map_err(|e| format!("object '{}': {e}", self.name))?;
+        let definition = crate::props::patched(&definition, &self.patch).map_err(|e| format!("{}: {e}", self.called()))?;
         Ok((name, definition, params))
     }
 }
@@ -160,6 +171,7 @@ fn half() -> f32 {
 
 /// A joint between two named objects (or an object and the world), anchored at `at`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct JointDef {
     pub a: String,
     /// The other object; empty = fixed to the world.
@@ -186,7 +198,7 @@ choice_enum! {
 
 /// A generated chain or rope bridge between two points (layout space).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ChainDef {
     pub from: Vec3,
     pub to: Vec3,
@@ -253,7 +265,7 @@ fn misc() -> String {
 /// A station guide (`[learn]` in a room file). Plain words; explain jargon the first time
 /// (or list it in `terms`, the field guide explains it).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Learn {
     /// What you are looking at, in a few sentences.
     pub what: String,
@@ -295,7 +307,7 @@ impl RoomDef {
 
 /// A piece of engine code on a station guide.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct CodeSnippet {
     pub title: String,
     /// Where it lives (repository path), e.g. "crates/pav_render/src/shaders/post.wgsl".
@@ -306,6 +318,7 @@ pub struct CodeSnippet {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RoomDef {
     #[serde(default)]
     pub name: String,
@@ -390,6 +403,7 @@ pub struct RoomDef {
 
 /// A non-player character or creature (layout space).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NpcDef {
     #[serde(default)]
     pub name: String,
@@ -629,11 +643,22 @@ fn explain(text: &str, e: &toml::de::Error) -> String {
         let from = before.rfind('\n').map_or(0, |i| i + 1);
         text[from..].lines().next().unwrap_or("")
     });
+    let mut words = e.message().split('`').skip(1).step_by(2);
+    if let (true, Some(wrong)) = (e.message().starts_with("unknown field"), words.next()) {
+        // (Its own list of what there is runs to forty names: the nearest comes first.)
+        let hint = crate::issue::unknown("field", wrong, words);
+        let at = e.span().map_or(1, |s| text[..s.start.min(text.len())].lines().count().max(1));
+        return format!("line {at}: {hint}");
+    }
     let named = e.message().split('`').nth(1).filter(|_| e.message().starts_with("missing field"));
-    let key = named.or_else(|| line?.split_once('=').map(|(k, _)| k.trim())).unwrap_or("");
-    let says = |l: &str| l.trim_start_matches('#').trim_start().split_once('=').is_some_and(|(k, _)| k.trim() == key);
+    let of_line = line.and_then(|l| l.split_once('=')).map(|(k, _)| k.trim());
     let template = crate::games::repo_file("rooms/_template.toml").unwrap_or_default();
-    match template.lines().find(|l| !key.is_empty() && says(l)) {
+    let says = |key: &str| {
+        let says = |l: &&str| l.trim_start_matches('#').trim_start().split_once('=').is_some_and(|(k, _)| k.trim() == key);
+        template.lines().find(says)
+    };
+    // (`shape = { half = [1, 1, 1] }` lacks a `type`: what the template says of a shape tells.)
+    match [named, of_line].into_iter().flatten().filter(|k| !k.is_empty()).find_map(says) {
         Some(l) => format!("{e}rooms/_template.toml has: {}", l.trim_start_matches('#').trim()),
         None => e.to_string(),
     }

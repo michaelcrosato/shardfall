@@ -13,6 +13,7 @@ use crate::tools::{Args, Output, get_str, get_u64};
 /// The modules a game uses (`crates/pav_core/src`).
 const MODULES: &[&str] = &[
     "sim",
+    "world",
     "games/mod",
     "games/screen",
     "games/players",
@@ -121,6 +122,17 @@ fn items(text: &str, file: &'static str) -> Vec<Item> {
                 None => i = end,
             }
             doc.clear();
+            i += 1;
+            continue;
+        }
+        // A module written out (`buttons`): whole, and what is in it by its name.
+        if indent(line) == 0 && t.starts_with("pub mod ") && line.ends_with('{') {
+            let name = t["pub mod ".len()..].trim_end_matches('{').trim().to_string();
+            let end = closes().unwrap_or(lines.len() - 1);
+            let (from, doc) = (if doc.is_empty() { i } else { doc_from }, std::mem::take(&mut doc).join(" "));
+            let whole = lines[from..=end].join("\n");
+            out.push(Item { name: name.clone(), sig: format!("mod {name}"), doc, file, line: i + 1, whole });
+            owner = Some((name, end, false));
             i += 1;
             continue;
         }
@@ -247,6 +259,17 @@ mod tests {
         assert!(item("Game::pre").sig.starts_with("fn pre("), "and a trait's methods");
         assert!(item("Screen::spot").whole.ends_with('}'));
         assert!(item("BodyPlan").whole.contains("Blob"), "also out of the choice_enum! macro");
+        assert!(item("buttons").whole.contains("CRAWL") && item("buttons::USE").doc.contains("R2"));
+        // What the guide for a new game calls is there to be asked for.
+        let guide = std::fs::read_to_string(root.join("../../../docs/MAKE_A_GAME.md")).unwrap();
+        for (before, owner) in [("sim.", "Sim"), ("SimEvent::", "SimEvent"), ("Camera::", "Camera"), ("Spawn::", "Spawn")] {
+            for at in guide.match_indices(before).map(|m| m.0 + before.len()) {
+                let word: String = guide[at..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if guide[at + word.len()..].starts_with('(') {
+                    item(&format!("{owner}::{word}"));
+                }
+            }
+        }
         assert!(all.iter().all(|i| !i.name.is_empty() && !i.name.ends_with("::")));
     }
 }

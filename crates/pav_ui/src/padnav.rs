@@ -53,6 +53,9 @@ pub struct PadIn {
     pub cross: bool,
     pub square: bool,
     pub triangle: bool,
+    /// The menu has stood there to be read, as it is for every device: the press that picks the pad up
+    /// takes what it lands on.
+    pub settled: bool,
     pub dt: f32,
 }
 
@@ -385,7 +388,7 @@ impl PadNav {
             // The press that picks the pad up (or one still held as the menus come up: the Cross
             // that opened a vendor) only shows where the pad is: the screen may have moved under it
             // (a pad's prompts and view differ from a mouse's). The next press acts.
-            self.buttons.0 = input.cross && !on_slider;
+            self.buttons.0 = input.cross && !on_slider && !input.settled;
             self.buttons.1 = input.square;
         }
         for (now, was, button, grabbed) in [
@@ -884,6 +887,10 @@ mod egui_tests {
         // The next press acts.
         let ev = nav.frame(&ctx, &PadIn { cross: true, dt: 0.016, ..Default::default() }, None);
         assert_eq!(pass(&ctx, ev), Some(0));
+        // On a game's own title that has been up a while, the first press is meant for it.
+        nav.reset();
+        let ev = nav.frame(&ctx, &PadIn { cross: true, settled: true, dt: 0.016, ..Default::default() }, None);
+        assert_eq!(pass(&ctx, ev), Some(0), "one press plays");
     }
 }
 

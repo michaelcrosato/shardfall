@@ -112,7 +112,9 @@ impl Place {
             }
             if let Some(r) = here.scenery.as_ref().filter(|r| !r.def.camera.is_empty()) {
                 self.camera = Some(camera.clone());
-                params::apply_map(camera, &turned(&r.def.camera, quarters));
+                for u in params::apply_map(camera, &turned(&r.def.camera, quarters)) {
+                    log::warn!("[camera]: {}", params::refused(camera, &u));
+                }
             }
         }
         if let Some(own) = self.view.take() {
@@ -126,7 +128,7 @@ impl Place {
             crate::arpg::place_look(place, mood, view);
         }
         for u in view.apply(&file).into_iter().chain(view.apply(&room_view_map(here.pads, quarters))) {
-            log::warn!("view setting '{u}' is unknown, or cannot take its value");
+            log::warn!("[view]: {}", params::refused(view, &u));
         }
         self.now = Some(Now {
             game: here.game.map(|g| g.0),
@@ -136,6 +138,15 @@ impl Place {
         });
         changes
     }
+}
+
+/// The settings of a level's `[camera]` and `[view]` that don't exist or can't take their value.
+pub fn refused(def: &pav_core::room::RoomDef) -> Vec<String> {
+    let (mut camera, mut view) = (CameraParams::default(), ViewSettings::default());
+    let of_camera = params::apply_map(&mut camera, &def.camera);
+    let of_view = view.apply(&def.view);
+    let camera = of_camera.iter().map(|u| format!("[camera]: {}", params::refused(&mut camera, u)));
+    camera.chain(of_view.iter().map(|u| format!("[view]: {}", params::refused(&mut view, u)))).collect()
 }
 
 /// A room's camera, which is authored for the room's own orientation: it turns with it.

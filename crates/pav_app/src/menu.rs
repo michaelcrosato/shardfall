@@ -39,6 +39,8 @@ pub struct Menu<'a> {
     pub scale: f32,
     pub device: Device,
     pub scene: &'a str,
+    /// A game on the hook: its prompts (`Game::prompts`) are its controls, and nothing of the engine's shows.
+    pub hook: Option<&'a [(String, String)]>,
     /// The hero a new one would replace: name and level, or one this build can't read.
     pub hero: Option<Option<(String, u32)>>,
     /// The page runs inside 52in1 (its own settings apply on top of these).
@@ -52,7 +54,7 @@ const GOLD: Color32 = Color32::from_rgb(240, 198, 112);
 
 /// Draws the menu; returns what the player chose.
 pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
-    let Menu { page, prefs, show_fps, difficulty, portal, scale, device, scene, hero, in_hub, hub } = m;
+    let Menu { page, prefs, show_fps, difficulty, portal, scale, device, scene, hook, hero, in_hub, hub } = m;
     let mut action = None;
     let screen = ctx.content_rect();
     let w = (screen.width() - 32.0).min(460.0);
@@ -80,9 +82,9 @@ pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
             egui::ScrollArea::vertical().max_height(screen.height() - 120.0).show(ui, |ui| {
                 ui.set_width(w);
                 match *page {
-                    Page::Main => main_page(ui, w, game, portal, &mut action),
+                    Page::Main => main_page(ui, w, game, hook.is_some(), portal, &mut action),
                     Page::Settings => settings_page(ui, w, prefs, show_fps, scale, device, in_hub, hub, &mut action),
-                    Page::Controls => controls_page(ui, device, prefs.pad_style, game),
+                    Page::Controls => controls_page(ui, device, prefs.pad_style, game, hook),
                     Page::Difficulty => {
                         if let Some(d) = difficulty {
                             crate::arpg_ui::difficulty_ui(ui, d);
@@ -138,7 +140,7 @@ fn big(ui: &mut egui::Ui, w: f32, text: &str) -> egui::Response {
     ui.add_sized([w, 46.0], egui::Button::new(RichText::new(text).size(20.0)))
 }
 
-fn main_page(ui: &mut egui::Ui, w: f32, game: bool, portal: bool, action: &mut Option<MenuAction>) {
+fn main_page(ui: &mut egui::Ui, w: f32, game: bool, hook: bool, portal: bool, action: &mut Option<MenuAction>) {
     let resume = egui::Button::new(RichText::new(t!("menu.resume")).size(22.0).strong().color(Color32::BLACK)).fill(GOLD);
     if ui.add_sized([w, 52.0], resume).clicked() {
         *action = Some(MenuAction::Resume);
@@ -150,16 +152,16 @@ fn main_page(ui: &mut egui::Ui, w: f32, game: bool, portal: bool, action: &mut O
         (t!("menu.settings"), Page::Settings, true),
         (t!("menu.controls"), Page::Controls, true),
         (t!("menu.difficulty"), Page::Difficulty, game),
-        (t!("menu.tools"), Page::Tools, true),
+        (t!("menu.tools"), Page::Tools, !hook),
     ] {
         if shown && big(ui, w, &label).clicked() {
             *action = Some(MenuAction::Page(page));
         }
     }
-    if big(ui, w, &t!("menu.pavilion")).clicked() {
+    if !hook && big(ui, w, &t!("menu.pavilion")).clicked() {
         *action = Some(MenuAction::Pavilion);
     }
-    if big(ui, w, &t!("menu.developer")).clicked() {
+    if !hook && big(ui, w, &t!("menu.developer")).clicked() {
         *action = Some(MenuAction::Page(Page::Developer));
     }
     if cfg!(not(target_arch = "wasm32")) && big(ui, w, &t!("menu.quit")).clicked() {
@@ -321,7 +323,7 @@ fn voice_row(ui: &mut egui::Ui, w: f32, prefs: &mut crate::save::Prefs, hub: Opt
 }
 
 /// The controls for the device in use, one action to a row, its glyphs drawn.
-fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool) {
+fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool, hook: Option<&[(String, String)]>) {
     let label = match device {
         Device::KeyboardMouse => t!("menu.controls.keyboard"),
         Device::Gamepad => t!("menu.controls.gamepad"),
@@ -329,7 +331,7 @@ fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool)
     };
     ui.label(RichText::new(label).size(18.0).strong());
     if device == Device::Touch {
-        for (a, k) in crate::input::touch_guide() {
+        for (a, k) in crate::input::touch_guide(hook.is_some()) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(a).size(17.0).strong());
                 ui.label(RichText::new(k).size(17.0));
@@ -337,7 +339,11 @@ fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool)
         }
         return;
     }
-    let rows = if game { crate::input::game_rows(device) } else { crate::input::room_rows(device) };
+    let rows = match hook {
+        Some(own) => crate::input::hook_rows(own, device),
+        None if game => crate::input::game_rows(device),
+        None => crate::input::room_rows(device),
+    };
     let h = 26.0;
     egui::Grid::new("controls_grid").spacing([18.0, 10.0]).show(ui, |ui| {
         for (glyphs, what) in rows {
@@ -346,7 +352,7 @@ fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool)
             ui.end_row();
         }
     });
-    if device == Device::KeyboardMouse {
+    if device == Device::KeyboardMouse && hook.is_none() {
         ui.add_space(6.0);
         ui.label(RichText::new(t!("dev.menu.system_keys")).weak());
     }
@@ -403,6 +409,18 @@ mod tests {
         w: f32,
         h: f32,
     ) -> (egui::Context, egui::FullOutput) {
+        drawn(Page::Settings, hub, None, prefs, w, h)
+    }
+
+    /// Any page of it, in a game on the hook with these prompts or not.
+    fn drawn(
+        shown: Page,
+        hub: Option<&crate::hub::Settings>,
+        hook: Option<&[(String, String)]>,
+        prefs: &mut crate::save::Prefs,
+        w: f32,
+        h: f32,
+    ) -> (egui::Context, egui::FullOutput) {
         let ctx = egui::Context::default();
         pav_ui::fonts::install_embedded(&ctx, "en", &[]);
         pav_ui::game_style(&ctx, false, false);
@@ -419,7 +437,7 @@ mod tests {
                 ..Default::default()
             };
             let mut o = ctx.run_ui(raw, |ui| {
-                let mut page = Page::Settings;
+                let mut page = shown;
                 let mut fps = false;
                 let m = Menu {
                     page: &mut page,
@@ -430,6 +448,7 @@ mod tests {
                     scale: 1.0,
                     device: Device::Gamepad,
                     scene: "arena",
+                    hook,
                     hero: None,
                     in_hub: hub.is_some(),
                     hub,
@@ -446,6 +465,11 @@ mod tests {
 
     /// Every text the Settings page drew.
     fn texts(hub: Option<&crate::hub::Settings>, prefs: &mut crate::save::Prefs) -> Vec<String> {
+        // Tall enough that the page needs no scrolling.
+        words(settings(hub, prefs, 1280.0, 2400.0).1)
+    }
+
+    fn words(mut o: egui::FullOutput) -> Vec<String> {
         fn walk(s: &egui::Shape, out: &mut Vec<String>) {
             match s {
                 egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
@@ -453,8 +477,6 @@ mod tests {
                 _ => {}
             }
         }
-        // Tall enough that the page needs no scrolling.
-        let (_, mut o) = settings(hub, prefs, 1280.0, 2400.0);
         o.textures_delta.clear();
         let mut out = Vec::new();
         o.shapes.iter().for_each(|c| walk(&c.shape, &mut out));
@@ -465,6 +487,26 @@ mod tests {
         let mut s = crate::hub::Settings { effects: 1.0, vibration: 1.0, ..Default::default() };
         s.dualsense = crate::hub::DualSense { connected: true, lightbar: true, motion, aim, speaker, ..Default::default() };
         s
+    }
+
+    /// A game on the hook: its own controls, and nothing that leads into the engine.
+    #[test]
+    fn the_pause_menu_of_a_game_is_its_own() {
+        let prompts = [("use".to_string(), "Shoot".to_string()), ("jump".to_string(), "Leap".to_string())];
+        let mut prefs = crate::save::Prefs::default();
+        let mut page = |shown, hook| words(drawn(shown, None, hook, &mut prefs, 1280.0, 2400.0).1);
+        let has = |t: &[String], id: &str| t.iter().any(|x| *x == pav_core::t!(id));
+        let of_engine = ["menu.pavilion", "menu.developer", "menu.tools"];
+        let (own, plain) = (page(Page::Main, Some(&prompts)), page(Page::Main, None));
+        for id in of_engine {
+            assert!(!has(&own, id) && has(&plain, id), "{id}: {own:?}");
+        }
+        assert!(has(&own, "menu.resume") && has(&own, "menu.settings") && has(&own, "menu.controls"), "{own:?}");
+        let controls = page(Page::Controls, Some(&prompts));
+        for word in ["Shoot", "Leap"] {
+            assert!(controls.iter().any(|t| t == word), "{word}: {controls:?}");
+        }
+        assert!(has(&controls, "controls.move") && !controls.iter().any(|t| t.contains("bomb")), "{controls:?}");
     }
 
     #[test]

@@ -69,3 +69,53 @@ fn a_games_floor_is_told_as_a_map() {
     assert!(of('.') > 100 && of('#') > 10 && rows.iter().all(|r| !r.ends_with('#')));
     assert_eq!(r["corner"].as_array().unwrap().len(), 2);
 }
+
+/// What happened in a run and when, without the clock and where everybody is.
+#[test]
+fn a_run_is_told() {
+    let mut s = Session::new("starter", 1).unwrap();
+    assert!(call(&mut s, "play", json!({"log": true})).is_err(), "a log is of a run");
+    let r = call(&mut s, "play", json!({"bot": true, "log": true})).unwrap();
+    let rows: Vec<&str> = r["log"]["seconds what"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
+    assert!((3..30).contains(&rows.len()), "{rows:#?}");
+    assert!(rows[0].contains("shards_left 5 -> 4") && rows[0].contains("4 shards to go"), "{rows:#?}");
+    assert!(rows.last().unwrap().contains("\"playing\" -> \"won\""), "{rows:#?}");
+    let left_out = r["log"]["left_out"].as_str().unwrap();
+    assert!(left_out.contains("time") && left_out.contains("player"), "{left_out}");
+}
+
+/// What is wrong with a level is said, and what nobody can walk to.
+#[test]
+fn a_level_is_checked() {
+    let mut s = Session::new("empty", 1).unwrap();
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../pav_core/src/games/starter.toml")).unwrap();
+    let dir = std::env::temp_dir().join(format!("pav-level-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("starter.toml");
+    let mut check = |text: String| {
+        std::fs::write(&path, text).unwrap();
+        call(&mut s, "room_check", json!({"path": path})).unwrap()
+    };
+    let fine = check(text.clone());
+    assert!(fine["ok"] == true && fine["game"] == "built" && fine["apart"].is_null(), "{fine}");
+    // A key nobody reads, in the file and in its tables.
+    let fence = |key: &str, at: &str, half: &str| {
+        format!("\n[[{key}]]\nshape = {{ type = \"box\", half = {half} }}\nbody = \"fixed\"\npos = {at}\n")
+    };
+    let wrong = check(text.clone() + &fence("objects", "[3.2, 1.0, 2.0]", "[0.1, 1.0, 1.5]"));
+    assert!(wrong["error"].as_str().unwrap().contains("did you mean \"object\""), "{wrong}");
+    for (table, key) in [("camera", "distnce"), ("view", "light.ambiant")] {
+        let own = format!("[{table}]\n\"{key}\" = 1.0\n");
+        let has = text.contains(&format!("\n[{table}]\n"));
+        let wrong = check(match has {
+            true => text.replacen(&format!("\n[{table}]\n"), &format!("\n{own}"), 1),
+            false => text.replacen("\n[layout]\n", &format!("\n{own}\n[layout]\n"), 1),
+        });
+        assert!(wrong["error"].as_str().is_some_and(|e| e.contains(key) && e.contains("did you mean")), "{wrong}");
+    }
+    // Two fences round the shard in the corner.
+    let shut = fence("object", "[3.2, 1.0, 2.0]", "[0.1, 1.0, 1.5]") + &fence("object", "[2.0, 1.0, 3.4]", "[1.5, 1.0, 0.1]");
+    let apart = check(text + &shut);
+    assert_eq!(apart["apart"].as_array().map(Vec::len), Some(1), "{apart}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

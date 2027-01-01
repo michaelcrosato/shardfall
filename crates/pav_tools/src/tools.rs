@@ -398,6 +398,7 @@ pub static TOOLS: &[Tool] = &[
             arg("versus", "boolean", "they play against each other"),
             arg("set", "string", "go to this place of it, or place/marker"),
             arg("map", "boolean", "the walkable floor as text, a letter a metre, with who stands where"),
+            arg("log", "boolean", "with bot or ticks: what happened when: status, sounds, words"),
         ],
         run: crate::play_tools::t_play,
     },
@@ -1856,8 +1857,12 @@ fn t_room_check(_: &mut Session, a: &Args) -> Result<Output> {
                 .objects
                 .iter()
                 .filter(|o| o.asset.is_some())
-                .filter_map(|o| o.placed().err().map(|error| format!("object '{}': {error}", o.name)))
+                .filter_map(|o| {
+                    let error = o.placed().err()?;
+                    Some(if error.contains(&o.called()) { error } else { format!("{}: {error}", o.called()) })
+                })
                 .collect();
+            wrong.extend(pav_view::place::refused(&d));
             // A game's level: the game reads its own numbers and markers.
             let file = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("");
             let said = pav_core::games::try_level(file, &text);
@@ -1867,6 +1872,7 @@ fn t_room_check(_: &mut Session, a: &Args) -> Result<Output> {
                 None if d.game.is_empty() => "",
                 None => "not checked: no game reads a file of this name as it starts",
             };
+            let built = matches!(said, Some(Ok(())));
             wrong.extend(said.and_then(|s| s.err()).map(|e| format!("{e:#}")));
             if let Some(g) = pav_core::games::of_file(file) {
                 wrong.extend(pav_core::games::check_models(g.key));
@@ -1875,6 +1881,15 @@ fn t_room_check(_: &mut Session, a: &Args) -> Result<Output> {
                 json!({ "ok": wrong.is_empty(), "name": d.name, "size": d.layout.extent(), "objects": d.objects.len() });
             if !game.is_empty() {
                 out["game"] = json!(game);
+            }
+            if d.player && built {
+                let apart = crate::play_tools::apart(file, &text, &d);
+                if !apart.is_empty() {
+                    out["apart"] = json!(apart);
+                    out["apart_means"] = json!(
+                        "nobody can walk there from the start as the level begins: right behind a shut door, else something is in the way (`play map=true` draws the floor)"
+                    );
+                }
             }
             if !wrong.is_empty() {
                 out["error"] = json!(wrong.join("; "));

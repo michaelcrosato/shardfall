@@ -61,6 +61,7 @@ impl Placement {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Piece {
     /// Bottom and top, relative to the layer's `y`.
     pub y0: f32,
@@ -127,6 +128,7 @@ impl Piece {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LadderDef {
     /// Direction from the climber toward the wall.
     pub facing: Facing,
@@ -141,6 +143,7 @@ fn ladder_color() -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PropDef {
     pub shape: Shape,
     #[serde(default = "default_color")]
@@ -165,6 +168,7 @@ fn dynamic() -> BodyKind {
 
 /// A trigger zone covering the tile (identical neighbours merge into one rectangle).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ZoneDef {
     pub kind: ZoneKind,
     #[serde(default)]
@@ -206,6 +210,7 @@ fn three() -> f32 {
 /// In-world text. In a legend it sits on the tile; in a room's `[[label]]` list `pos` is in
 /// layout space (x = column, y = height, z = row).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LabelDef {
     pub text: String,
     #[serde(default)]
@@ -252,6 +257,7 @@ impl LabelDef {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TileDef {
     #[serde(default)]
     pub blocks: Vec<Piece>,
@@ -274,6 +280,7 @@ pub struct TileDef {
 /// Grass on a tile: tufts that sway in the wind and part around the player (drawing only:
 /// nothing collides with them).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GrassDef {
     /// Tufts per cell.
     #[serde(default = "grass_density")]
@@ -316,6 +323,7 @@ impl TileDef {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Layer {
     #[serde(default)]
     pub y: f32,
@@ -326,6 +334,7 @@ pub struct Layer {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Layout {
     /// World position of the top-left map character (column 0, row 0).
     #[serde(default)]

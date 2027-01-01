@@ -283,7 +283,7 @@ impl Session {
 
     /// Moves the simulation's new events into the render queue. (The simulation doesn't stamp
     /// them: over a long run their ticks are estimated, evenly apart.)
-    pub fn keep_events(&mut self) {
+    pub fn keep_events(&mut self) -> usize {
         let ev = self.sim.drain_events();
         let now = self.sim.state.tick;
         let (from, n) = (self.kept_at.min(now), ev.len() as u64);
@@ -291,6 +291,7 @@ impl Session {
         self.events.extend(stamped);
         self.events.retain(|(t, _)| t + Self::RECENT >= now);
         self.kept_at = now;
+        n as usize
     }
 
     /// Ticks an event's burst still shows for in a still picture (half a second).

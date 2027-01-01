@@ -204,8 +204,8 @@ each one's own character answering at once, and more controllers join on one scr
 
 ## Controls: controller first, the same game on every device
 Design for a controller on a TV; keyboard and mouse play the same game, touch is an add-on.
-- **Play** reads `InputFrame` bits: `buttons::JUMP` is Cross / Space, `USE` Square / F (a click too is
-  `PRIMARY`), `CROUCH` Circle / C, `CRAWL` Triangle / Z, `INTERACT` D-pad right / E, `FOCUS` L2 / Shift;
+- **Play** reads `InputFrame` bits: `buttons::JUMP` is Cross / Space, `USE` Square or R2 / F (a click is
+  `PRIMARY`: to shoot, take either), `CROUCH` Circle / C, `CRAWL` Triangle / Z, `INTERACT` D-pad right / E, `FOCUS` L2 / Shift;
   `move_dir` is the left stick / WASD, `aim` the right stick / mouse. As words (`key`, `prompts`): `jump`, `bomb`,
   `crouch`, `crawl`, `interact`, `move`, `aim`.
 - **Prompts** follow the device used last, drawn, never typed. PS, and Create + Options together, are 52in1's.
@@ -223,6 +223,7 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 | Question | Command (`pav <tool>` or a `pav repl` line) |
 |---|---|
 | Can it be won? Lost? | `play bot=true seeds=20` (wins, seconds, the state of every run not won; each gets 60 s: `ticks=7200` is 120) |
+| What happened, and when? | `pav play scene=<key> seed=7 bot=true log=true`: a run in a page of text, each change of your `status`, sound and word with its second (put health, ammo, foes and doors in `status`) |
 | What's on screen? | `play` says it as text; `ui width=1280 height=720 device=pad image=true out=out/a.png` draws it as on that device (`mouse`, `pad`, `touch`); to watch the bot, repeat `play bot=true ticks=30` and `capture` |
 | Where can one walk? | `play map=true`: the walkable floor (what `NavGrid::for_room` sees), a letter a metre, with who stands where |
 | Does a rule fire? | `input move=[1,0] ticks=30`, `play take=101,Bow`, `play choose=1`, then `play` |

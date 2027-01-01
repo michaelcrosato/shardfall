@@ -241,6 +241,8 @@ pub struct App {
     /// A `games` game's own menu is open; the row taken from it, for the game's next tick; it
     /// has a pause of its own, which was asked for.
     game_menu: bool,
+    /// Seconds it has been up.
+    game_menu_for: f32,
     kept_at: Instant,
     /// The player was told that the hero can't be saved.
     unsaved: bool,
@@ -374,6 +376,7 @@ impl App {
             plaza_saved: None,
             played: false,
             game_menu: false,
+            game_menu_for: 0.0,
             kept_at: Instant::now(),
             unsaved: false,
             game_choice: None,
@@ -725,6 +728,7 @@ impl App {
             cross: pad.cross_held || taps.contains(&B::Cross),
             square: pad.square_held || taps.contains(&B::Square),
             triangle: pad.triangle_held,
+            settled: self.game_menu_for > 0.5,
             dt,
         };
         // The pad starts from the item the mouse was on (hover moves the focus).
@@ -1284,14 +1288,18 @@ impl App {
         let alone = self.round.is_none();
         let (menu, pause, look) = own.map_or((false, false, false), |s| (s.menu.is_some() && alone, s.own_menu, s.mouse_look));
         self.game_menu = menu && !self.menu_open;
+        self.game_menu_for = if self.game_menu { self.game_menu_for + wall } else { 0.0 };
         if pause != self.game_pause.is_some() {
             self.game_pause = pause.then_some(false);
         }
         let mouse_look = look && !menu && !self.menu_open && !covered;
-        if mouse_look != self.mouse_wanted {
-            self.mouse_wanted = mouse_look;
+        // (A finger or a pad turns the view without it.)
+        let hold = mouse_look && self.input.last_device == Device::KeyboardMouse;
+        if hold != self.mouse_wanted {
+            self.mouse_wanted = hold;
+            self.input.hold_still();
             if let Some(g) = &self.gfx {
-                Self::grab(&g.window, mouse_look);
+                Self::grab(&g.window, hold);
             }
         }
         if studio_mode != self.studio_mode {
@@ -2187,6 +2195,7 @@ impl App {
                     scale: render_scale,
                     device,
                     scene: &scene_name,
+                    hook: hook.then_some(&hud_ctx.hud.prompts[..]),
                     hero,
                     in_hub,
                     hub: hub_settings,
@@ -3064,7 +3073,7 @@ impl ApplicationHandler for App {
 
     fn device_event(&mut self, _el: &ActiveEventLoop, _id: winit::event::DeviceId, event: winit::event::DeviceEvent) {
         if let winit::event::DeviceEvent::MouseMotion { delta } = event {
-            self.input.motion += Vec2::new(delta.0 as f32, delta.1 as f32);
+            self.input.moved(Vec2::new(delta.0 as f32, delta.1 as f32));
         }
     }
 

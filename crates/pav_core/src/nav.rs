@@ -452,8 +452,9 @@ fn solids(sim: &Sim, skip: &dyn Fn(crate::entity::EntityId) -> bool) -> Vec<Soli
             continue;
         }
         let Some(v) = &e.visual else { continue };
-        let he = v.shape.half_extents();
-        let half = Vec3::new(he.x.max(he.z), he.y, he.x.max(he.z));
+        // (As it is turned: a fence across a passage shuts that, not the square it would sweep.)
+        let (he, turned) = (v.shape.half_extents(), glam::Mat3::from_quat(e.rot));
+        let half = turned.x_axis.abs() * he.x + turned.y_axis.abs() * he.y + turned.z_axis.abs() * he.z;
         out.push(Solid { min: e.pos - half, max: e.pos + half, floor: false });
     }
     out
@@ -507,6 +508,21 @@ mod tests {
         let d = f.dir(&grid, from).unwrap();
         assert!(d.z.abs() > 0.3, "flow heads for an end of the wall, not into it: {d}");
         assert!(f.distance(&grid, from).unwrap() > 12.0);
+    }
+
+    #[test]
+    fn a_fence_shuts_its_own_length_only() {
+        let mut sim = Sim::new("empty", 1).unwrap();
+        let shape = crate::shape::Shape::Box { half: Vec3::new(2.0, 1.0, 0.1) };
+        let look = crate::Visual::new(shape, Color::hex("#808080"));
+        let mut fence = crate::entity::Spawn::new("fence", Vec3::new(0.0, 1.0, 0.0)).visual(look);
+        fence.body = BodyKind::Fixed;
+        fence.rot = glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        sim.spawn(fence);
+        let grid = NavGrid::build(&sim, Vec2::splat(-6.0), Vec2::splat(6.0), 0.5, 0.35, &|_| false);
+        let open = |x: f32, z: f32| grid.walkable(Vec3::new(x, 0.0, z));
+        // (Turned, it stands along z.)
+        assert!(!open(0.1, 1.5) && !open(0.1, -1.5) && open(1.2, 0.1) && open(-1.2, 0.1));
     }
 
     fn blocks(list: &[([f32; 3], [f32; 3])]) -> Sim {

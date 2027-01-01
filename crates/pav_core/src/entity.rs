@@ -69,7 +69,7 @@ pub enum Behavior {
 
 /// Spawns props around itself.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SpawnerDef {
     pub shape: crate::shape::Shape,
     /// Colour, or "" for a random bright colour per prop.
@@ -121,7 +121,7 @@ impl Default for SpawnerDef {
 
 /// Back-and-forth motion. Vectors are in the object's own frame (they turn with the room).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct MoverDef {
     /// Displacement at the far end (m).
     pub offset: Vec3,
@@ -157,7 +157,7 @@ impl MoverDef {
 
 /// Rotation about `axis` through `pivot` (both in the object's own frame).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct RotatorDef {
     pub axis: Vec3,
     /// Degrees per second (continuous rotation).
@@ -208,7 +208,7 @@ crate::choice_enum! {
 
 /// Projectile emitter settings plus its running state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct EmitterDef {
     pub pattern: Pattern,
     /// Seconds between shots.
@@ -351,7 +351,7 @@ pub struct Entity {
 
 /// Room data for something the player can shoot down.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct HealthDef {
     pub hp: f32,
     /// Points added to the running course when destroyed.
@@ -375,6 +375,7 @@ impl Default for HealthDef {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PhaseDef {
     /// Switch when health falls below this fraction (0..1).
     pub below: f32,

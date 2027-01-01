@@ -138,7 +138,8 @@ pub fn course_hud(ctx: &egui::Context, h: &HudCtx) {
     if h.hud.course.is_none() && result.is_none() && msg.is_none() && h.hud.boss.is_none() {
         return;
     }
-    egui::Area::new(egui::Id::new("course_hud")).anchor(egui::Align2::CENTER_TOP, [0.0, 10.0]).show(ctx, |ui| {
+    let under = h.hud.screen.as_ref().map_or(0.0, |s| pav_ui::screen::top_taken(ctx, s));
+    egui::Area::new(egui::Id::new("course_hud")).anchor(egui::Align2::CENTER_TOP, [0.0, 10.0 + under]).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 if let Some(c) = &h.hud.course {
