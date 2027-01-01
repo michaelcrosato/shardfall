@@ -1263,7 +1263,9 @@ impl App {
         let game_input = game_input && round_input;
         // A `games` game's own menu, pause and mouse (`pav_core::games::screen`).
         let own = curr.hud.screen.as_deref().filter(|_| !studio_active);
-        let (menu, pause, look) = own.map_or((false, false, false), |s| (s.menu.is_some(), s.own_menu, s.mouse_look));
+        // (In a round on 52in1 what comes after the end is the hub's: no menu of the game's own.)
+        let alone = self.round.is_none();
+        let (menu, pause, look) = own.map_or((false, false, false), |s| (s.menu.is_some() && alone, s.own_menu, s.mouse_look));
         self.game_menu = menu && !self.menu_open;
         if pause != self.game_pause.is_some() {
             self.game_pause = pause.then_some(false);
@@ -1936,7 +1938,8 @@ impl App {
             }
             if let Some(g) = &game_frame {
                 let proj = crate::arpg_ui::Projector { vp: view_proj, size: ctx.content_rect().size() };
-                crate::arpg_ui::hud(&ctx, g, &proj, device, game_ui.map, &mut touch.swipes);
+                let panels = game_ui.panels(&ctx);
+                crate::arpg_ui::hud(&ctx, g, &proj, device, game_ui.map, &mut touch.swipes, &panels);
                 if !menu_open {
                     game_cmds = game_ui.ui(&ctx, g, &proj);
                 }
@@ -1979,7 +1982,8 @@ impl App {
             if let Some(s) = hud_ctx.hud.screen.as_ref().filter(|_| !menu_open) {
                 let ppp = ctx.pixels_per_point();
                 let proj = pav_ui::arpg_ui::Projector { vp: view_proj, size: egui::vec2(w as f32, h as f32) / ppp };
-                game_choice = pav_ui::screen::draw(&ctx, s, &proj).or(game_choice);
+                let menu = s.menu.as_ref().filter(|_| round.is_none());
+                game_choice = pav_ui::screen::draw(&ctx, s, menu, &proj).or(game_choice);
             }
             if let Some(d) = hud_ctx.hud.drive.as_ref().filter(|_| !menu_open) {
                 pav_ui::drive::gear(&ctx, d, touch_ui);
@@ -2077,13 +2081,8 @@ impl App {
             }
             if !touch_ui && !menu_open {
                 if !title_up {
-                    let own_menu = hud_ctx.hud.screen.as_ref().is_some_and(|s| s.own_menu);
-                    let hints = match hook {
-                        true if own_menu || round.is_some() => Vec::new(),
-                        true => vec![menu_prompt(device)],
-                        false => hint_prompts(device, game_frame.as_deref(), round.is_some()),
-                    };
-                    ui::hint_bar(&ctx, &hints, pad_style, hook || game_frame.is_some());
+                    let hints = pav_ui::hints::prompts(device, game_frame.as_deref(), hud_ctx.hud, round.is_some());
+                    pav_ui::hints::bar(&ctx, &hints, pad_style, hook || game_frame.is_some());
                 }
             }
         });
@@ -2966,50 +2965,6 @@ fn car_forward(frame: &pav_core::RenderFrame) -> Option<Vec2> {
     Vec2::new(f.x, f.z).try_normalize()
 }
 
-fn menu_prompt(device: Device) -> pav_ui::glyph::Prompt {
-    pav_ui::glyph::Prompt { glyphs: pav_ui::controls::glyphs("menu", device), label: pav_core::t!("controls.menu") }
-}
-
-/// The prompts along the bottom of the screen: the few things worth a reminder, as the device's
-/// glyphs (the HUD shows the skills', the potion's and anything in reach's). Only what there is:
-/// a map on a level of the descent, no way to town from a trial (nor time for the bag on its
-/// stage), no menu and no way to town in a `round` on 52in1.
-fn hint_prompts(device: Device, game: Option<&pav_core::arpg::GameFrame>, round: bool) -> Vec<pav_ui::glyph::Prompt> {
-    use pav_ui::glyph::Prompt;
-    let p = |action: &str, label: String| Prompt { glyphs: pav_ui::controls::glyphs(action, device), label };
-    let mut out = if round { Vec::new() } else { vec![menu_prompt(device)] };
-    if let Some(g) = game {
-        if g.trial.as_ref().is_some_and(|t| t.stage) {
-            return out;
-        }
-        out.push(p(
-            "inventory",
-            if device == Device::Gamepad { pav_core::t!("hint.hero") } else { pav_core::t!("hint.inventory") },
-        ));
-        if device != Device::Gamepad {
-            out.push(p("tree", pav_core::t!("hint.passives")));
-            if g.trial.is_none() && !round {
-                out.push(p("town", pav_core::t!("controls.town_portal")));
-            }
-        }
-        if g.level.is_some() {
-            out.push(p("map", pav_core::t!("controls.map")));
-        }
-    } else {
-        // In the pavilion: how to get about, and its two toys. (Its panels' keys are in the
-        // pause menu's Controls.)
-        let mut ways = vec![
-            p("move", pav_core::t!("controls.move")),
-            p("jump", pav_core::t!("controls.jump")),
-            p("bomb", pav_core::t!("controls.bomb")),
-        ];
-        ways.append(&mut out);
-        out = ways;
-    }
-    out.retain(|p| !p.glyphs.is_empty());
-    out
-}
-
 /// A round on the AI Hub, each frame: builds the round's world when the hub has said who plays,
 /// holds it until the start, and silences the game at the end. Returns whether the player may
 /// steer.
@@ -3070,26 +3025,4 @@ fn round_frame(
         audio_settings.master = 0.0;
     }
     out.input
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A prompt shows only where there is what it names, on every device.
-    #[test]
-    fn the_prompts_name_only_what_there_is() {
-        let (map, town) = (pav_core::t!("controls.map"), pav_core::t!("controls.town_portal"));
-        let frame = |scene: &str| Sim::new(scene, 1).unwrap().frame().game.unwrap();
-        let (level, village, stage) = (frame("level/1"), frame("town"), frame("trial/pack"));
-        for device in [Device::Gamepad, Device::KeyboardMouse] {
-            let shown = |g, round| hint_prompts(device, Some(g), round).into_iter().map(|p| p.label).collect::<Vec<_>>();
-            assert!(shown(&level, false).contains(&map), "{device:?}");
-            assert!(!shown(&village, false).contains(&map), "{device:?}");
-            assert_eq!(shown(&stage, false), [pav_core::t!("controls.menu")], "{device:?}");
-            assert!(shown(&stage, true).is_empty(), "{device:?}: a round has no menu");
-            assert!(!shown(&level, true).contains(&town), "{device:?}: a round has no way home");
-            assert!(!shown(&stage, false).contains(&town));
-        }
-    }
 }

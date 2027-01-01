@@ -6,6 +6,7 @@ regular, since the game is read across a room) and cuts it down to the character
 
 - Cinzel: the display face for titles, Latin only (other scripts' titles take their own font).
 - Signs: Noto Sans Bold, ASCII and a few symbols: the text on signs in the world (pav_render).
+  Noto Sans has no arrows: `arrows` draws the four.
 - NotoSans: Latin (with Vietnamese, Turkish, Hausa and Yoruba letters and the combining marks),
   Greek, Cyrillic, punctuation.
 - NotoSansArabic (Arabic, Urdu), NotoSansDevanagari (Hindi), NotoSansBengali, NotoSansEthiopic
@@ -17,7 +18,7 @@ regular, since the game is read across a room) and cuts it down to the character
 Needs fontTools (pip install fonttools). Run it when the sets change; its output is committed,
 so builds never need the network.
 
-  python3 scripts/fonts.py
+  python3 scripts/fonts.py [NAME ...]
 """
 import hashlib
 import os
@@ -25,6 +26,7 @@ import sys
 import urllib.request
 
 from fontTools import subset
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
@@ -105,9 +107,32 @@ def fetch(name):
     return dest
 
 
+def arrows(font):
+    """Adds ← ↑ → ↓ to a 1000-unit font: a stem and a head as heavy as its bold letters."""
+    # The one pointing right, around (0, 0): 560 across, 480 high.
+    right = [(-280, 62), (20, 62), (20, 240), (280, 0), (20, -240), (20, -62), (-280, -62)]
+    turns = {"←": lambda x, y: (-x, -y), "↑": lambda x, y: (-y, x), "→": lambda x, y: (x, y), "↓": lambda x, y: (y, -x)}
+    order = font.getGlyphOrder()
+    for char, turn in turns.items():
+        name, pen = f"uni{ord(char):04X}", TTGlyphPen(None)
+        points = [turn(x, y) for x, y in right]
+        for i, (x, y) in enumerate(points):
+            (pen.lineTo if i else pen.moveTo)((x + 330, y + 357))
+        pen.closePath()
+        font["glyf"][name] = glyph = pen.glyph()
+        glyph.recalcBounds(font["glyf"])
+        font["hmtx"][name] = (660, glyph.xMin)
+        for table in font["cmap"].tables:
+            table.cmap[ord(char)] = name
+        order = order + [name] if name not in order else order
+    font.setGlyphOrder(order)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
-    for name, chars in SETS.items():
+    wanted = sys.argv[1:] or list(SETS)
+    for name in wanted:
+        chars = SETS[name]
         font = TTFont(fetch(name))
         if "fvar" in font:
             axes = {a.axisTag: (WEIGHTS.get(name, WEIGHT) if a.axisTag == "wght" else 100) for a in font["fvar"].axes}
@@ -121,6 +146,8 @@ def main():
         s = subset.Subsetter(opts)
         s.populate(unicodes=chars)
         s.subset(font)
+        if name == "Signs":
+            arrows(font)
         dest = os.path.join(OUT, name + ".ttf")
         font.save(dest)
         print(f"{name:20s} {len(chars):6d} characters  {os.path.getsize(dest) / 1e6:5.2f} MB")

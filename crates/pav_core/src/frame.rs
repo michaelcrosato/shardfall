@@ -368,6 +368,9 @@ pub struct RenderFrame {
     pub player: Option<EntityId>,
     /// Everyone's seat and character, where several play.
     pub seats: Vec<(u32, EntityId)>,
+    /// Which place this is: copies of a game in the same one have the same number (a player's
+    /// ghost is drawn only there).
+    pub place: u32,
     pub puppet_def: PuppetDef,
     /// The room the player is in.
     pub room: Option<RoomInfo>,

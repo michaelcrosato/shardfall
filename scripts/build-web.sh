@@ -5,7 +5,7 @@
 #   that runs from file:// or any host (scripts/pack_single_html.py; also --title, --description, --theme-color,
 #   --scene NAME for the start scene when the address names none, --out PATH). The page carries
 #   the game's line book (`pav lines`) and fonts (assets/fonts) for its languages; --hub FILE,
-#   --session-mode MODE, --model NAME and --effort LEVEL make the AI Hub's page (docs/AI_HUB.md).
+#   --model NAME and --effort LEVEL make the AI Hub's page (docs/AI_HUB.md).
 # Needs: rustup target add wasm32-unknown-unknown
 #        cargo install wasm-bindgen-cli --version <the wasm-bindgen version in Cargo.lock>
 set -euo pipefail
@@ -18,7 +18,7 @@ while (($#)); do
 	case $1 in
 	--single-file) single=true ;;
 	--quick) profile=dist ;;
-	--title | --description | --theme-color | --scene | --out | --hub | --session-mode | --model | --effort)
+	--title | --description | --theme-color | --scene | --out | --hub | --model | --effort)
 		(($# > 1)) || { echo "build-web.sh: $1 needs a value" >&2; exit 2; }
 		value=$2
 		[[ ($1 == --out || $1 == --hub) && $value != /* ]] && value=$caller/$value

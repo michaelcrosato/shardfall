@@ -112,6 +112,9 @@ impl SimConfig {
     }
 }
 
+/// Farther than this from every player, the pavilion's figures rest (m).
+const FAR_FIGURES: f32 = 36.0;
+
 /// Everything that changes during play. Cloning it is a snapshot.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SimState {
@@ -355,6 +358,15 @@ impl Sim {
             Act::Leave(seat) => self.leave(seat),
             Act::Enter(key, at) => drop(self.enter_set(&key, &at)),
         }
+    }
+
+    /// `RenderFrame::place`: Shardfall's own code, or for another game its scene and the set in it.
+    fn place_code(&self) -> u32 {
+        if let Some(g) = &self.state.game {
+            return g.place.code();
+        }
+        let name = self.state.scene.bytes().chain(*b"/").chain(self.set().bytes());
+        name.fold(0x811c_9dc5, |h: u32, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
     }
 
     /// An empty world for the next place to be built in, within this tick: the same random
@@ -745,6 +757,20 @@ impl Sim {
         self.record(Act::Set(changed));
     }
 
+    /// In the pavilion, figures nobody is near stand still (they neither think nor move) until
+    /// somebody comes: its rooms are full of them, and most are out of sight.
+    fn rest_the_far(&mut self) {
+        if !self.state.world.enabled {
+            return;
+        }
+        let near: Vec<Vec3> = self.players().iter().filter_map(|p| self.state.entities.get(p.id)).map(|e| e.pos).collect();
+        for e in self.state.entities.map.values_mut().filter(|e| e.ai.is_some()) {
+            let Some(ch) = e.character.as_mut() else { continue };
+            let d = near.iter().map(|p| Vec3::new(p.x - e.pos.x, 0.0, p.z - e.pos.z).length()).fold(f32::MAX, f32::min);
+            ch.dormant = !near.is_empty() && d > if ch.dormant { FAR_FIGURES - 2.0 } else { FAR_FIGURES };
+        }
+    }
+
     fn step_inner(&mut self, input: &InputFrame) {
         // Hit-stop slows the whole world for a moment.
         let raw_dt = self.dt();
@@ -760,11 +786,6 @@ impl Sim {
             self.run_behaviors(dt);
         }
 
-        // Getting in and out of vehicles.
-        for p in self.players() {
-            self.vehicle_interact(p.id, if Some(p.id) == self.state.player { input } else { &p.input });
-        }
-
         // The game decides what the hero and its monsters do this tick.
         let mut events = Vec::new();
         let p = prof::scope("game_pre");
@@ -774,7 +795,15 @@ impl Sim {
         self.steer_others(&mut game_inputs);
         drop(p);
 
+        // Getting in and out of vehicles (as the game has it: what it takes out of a player's input
+        // isn't pressed).
+        for p in self.players() {
+            let own = if Some(p.id) == self.state.player { input } else { &p.input };
+            self.vehicle_interact(p.id, game_inputs.get(&p.id).unwrap_or(own));
+        }
+
         // Characters.
+        self.rest_the_far();
         let p = prof::scope("characters");
         let ids: Vec<EntityId> =
             self.state.entities.iter().filter(|e| e.character.as_ref().is_some_and(|c| !c.dormant)).map(|e| e.id).collect();
@@ -862,7 +891,7 @@ impl Sim {
                 }
             }
         }
-        self.drive_vehicles(input, dt);
+        self.drive_vehicles(input, &game_inputs, dt);
         self.zone_props(dt);
         let collector = EventCollector::default();
         let p = prof::scope("physics");
@@ -1236,7 +1265,13 @@ impl Sim {
     pub fn ambience(&self) -> crate::frame::Ambience {
         match &self.state.game {
             Some(g) => g.ambience(self),
-            None => self.state.world.scenery().and_then(|s| s.def.sound.clone()).unwrap_or_default(),
+            None => {
+                let level = self.state.world.scenery().and_then(|s| s.def.sound.clone()).unwrap_or_default();
+                match &self.state.play {
+                    Some(game) => game.ambience(self, level),
+                    None => level,
+                }
+            }
         }
     }
 
@@ -1302,6 +1337,7 @@ impl Sim {
             drive: self.drive_hud(),
         };
         RenderFrame {
+            place: self.place_code(),
             tick: self.state.tick,
             time: self.time(),
             dt: self.dt(),
@@ -1311,7 +1347,8 @@ impl Sim {
                 .state
                 .entities
                 .iter()
-                .filter(|e| !e.character.as_ref().is_some_and(|c| c.dormant))
+                // (A level's sleepers are in the dark; the pavilion's stand where they were.)
+                .filter(|e| self.state.world.enabled || !e.character.as_ref().is_some_and(|c| c.dormant))
                 .filter_map(|e| {
                     // (A rider is seen where its seat is in the open.)
                     let ride = e.character.as_ref().and_then(|c| c.riding).and_then(|v| self.state.entities.get(v));

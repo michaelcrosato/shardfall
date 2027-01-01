@@ -20,7 +20,7 @@ use super::screen::{Anchor, Draw, Place};
 use super::{Game, GameBox, Outcome, Screen};
 use crate::color::Color;
 use crate::entity::{Behavior, EntityId, Spawn};
-use crate::frame::SimEvent;
+use crate::frame::{Ambience, SimEvent};
 use crate::input::InputFrame;
 use crate::nav::NavGrid;
 use crate::room::RoomDef;
@@ -186,7 +186,7 @@ impl Game for Starter {
         let mut s = Screen::default();
         let (got, total) = (self.total - self.shards.len(), self.total);
         s.text(Anchor::TopLeft, 18.0, 12.0, 26.0, format!("Shards {got} / {total}")).title().color("#9fe8ff");
-        for i in 0..self.rules.lives.max(self.lives) {
+        for i in (0..self.rules.lives.max(self.lives)).filter(|_| !sim.state.players.versus) {
             let left = i < self.lives;
             let dot = Place::Screen(Anchor::TopLeft, 28.0 + 26.0 * i as f32, 62.0);
             s.add(dot, Draw::Circle { r: 9.0 }).color(if left { "#ff6b6b" } else { "#00000080" });
@@ -212,6 +212,14 @@ impl Game for Starter {
             Outcome::Lost => s.menu("Caught!", best, ["Try again"]),
         }
         s
+    }
+
+    /// The nearer a slime, the more of the music plays.
+    fn ambience(&self, sim: &Sim, level: Ambience) -> Ambience {
+        let me = sim.me().and_then(|id| sim.feet(id)).filter(|_| self.outcome == Outcome::Playing);
+        let slimes = self.slimes.iter().filter_map(|&id| sim.feet(id));
+        let near = me.map_or(f32::MAX, |p| slimes.map(|s| flat(s - p)).fold(f32::MAX, f32::min));
+        Ambience { intensity: (1.0 - (near - 2.0) / 7.0).clamp(0.0, 1.0), ..level }
     }
 
     fn prompts(&self, _sim: &Sim) -> Vec<(&'static str, String)> {
@@ -324,16 +332,20 @@ impl Starter {
         }
 
         // Slimes: a touch costs a life and sends the player, and every slime, back to the start.
+        // (Players against each other lose only the way they had come: with lives they share, the
+        // one ahead could end the match by getting caught.)
         let catch = self.rules.catch;
         let caught = self.grace <= 0.0 && self.slimes.iter().any(|&id| sim.feet(id).is_some_and(|s| flat(s - p) < catch));
         if caught {
-            self.lives -= 1;
             events.push(SimEvent::Hit { pos: p + Vec3::Y, strength: 1.0, target: Some(id) });
-            if self.lives == 0 {
-                self.outcome = Outcome::Lost;
-                return;
+            if !sim.state.players.versus {
+                self.lives -= 1;
+                if self.lives == 0 {
+                    self.outcome = Outcome::Lost;
+                    return;
+                }
+                sim.say(format!("Caught! {} lives left", self.lives));
             }
-            sim.say(format!("Caught! {} lives left", self.lives));
             let spawn = sim.state.spawn;
             sim.set_position(id, spawn);
             for (&id, &home) in self.slimes.iter().zip(&self.homes) {

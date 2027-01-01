@@ -6,6 +6,8 @@
 //! bubbles slow monsters to a crawl. Monsters obey the same rules as the hero, which is what
 //! makes the mechanics worth exploiting.
 
+use std::collections::BTreeMap;
+
 use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +15,7 @@ use super::combat::{Buff, BuffKind, Damage, Effect, EffectKind, Rarity, Team};
 use super::levelgen::{Layout, Rect, RoomRole};
 use super::stats::{Mods, Stat};
 use super::world::{LevelPlan, Mechanic, Mood, PackInfo};
-use super::{Game, Place, TeleShape, Telegraph, feet_of, flat, refresh_hero};
+use super::{Game, Place, TeleShape, Telegraph, feet_of, flat};
 use crate::color::Color;
 use crate::entity::{EntityId, Spawn};
 use crate::frame::SimEvent;
@@ -108,7 +110,6 @@ pub enum FeatureKind {
     /// `to`: the partner gate (feature index).
     Gate {
         to: usize,
-        cd: f32,
     },
     Wind {
         min: Vec2,
@@ -180,9 +181,16 @@ pub struct LevelState {
     pub exit_open: bool,
     pub exit_spot: usize,
     pub seal: Option<EntityId>,
-    /// Last firm ground under the hero (falls put you back here).
+    /// Firm ground to begin with, and the last that each hero stood on (falls put you back there).
     pub safe: Vec3,
-    pub lantern: Option<EntityId>,
+    #[serde(default)]
+    pub footing: BTreeMap<EntityId, Vec3>,
+    /// The light each hero carries where it is dark.
+    #[serde(default)]
+    pub lanterns: BTreeMap<EntityId, EntityId>,
+    /// Who a rift gate has just folded, and for how long none takes them again.
+    #[serde(default)]
+    pub folded: BTreeMap<EntityId, f32>,
     pub time: f32,
     /// When a room was last found.
     pub seen_at: f32,
@@ -223,7 +231,9 @@ impl LevelState {
             exit_spot,
             seal: None,
             safe: Vec3::ZERO,
-            lantern: None,
+            footing: BTreeMap::new(),
+            lanterns: BTreeMap::new(),
+            folded: BTreeMap::new(),
             time: 0.0,
             seen_at: 0.0,
             pulse: 0.0,
@@ -339,11 +349,18 @@ fn give_buff(g: &mut Game, sim: &mut Sim, id: EntityId, name: &str, kind: BuffKi
         return;
     }
     a.buffs.push(Buff { kind, name: name.to_string(), time, mods });
-    if Some(id) == g.hero_id {
-        refresh_hero(sim, g, false);
-    } else {
-        a.recompute();
-    }
+    g.refresh_actor(sim, id);
+}
+
+/// Who a boon that `taker` found is for: the whole party, or them alone in a game against each other.
+fn shared_by(g: &Game, sim: &Sim, taker: EntityId) -> Vec<EntityId> {
+    if sim.state.players.versus { vec![taker] } else { g.hero_ids() }
+}
+
+/// Who a hazard's kill counts for: the living hero nearest to it.
+fn credit(heroes: &[(EntityId, Vec3)], at: Vec3) -> Option<EntityId> {
+    let d = |h: &(EntityId, Vec3)| flat(h.1 - at).length();
+    heroes.iter().min_by(|a, b| d(a).total_cmp(&d(b))).map(|h| h.0)
 }
 
 fn set_pos(sim: &mut Sim, id: EntityId, p: Vec3, rot: Option<Quat>) {
@@ -360,26 +377,26 @@ pub(crate) fn update_level(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Ve
     let Some(mut lv) = g.level.take() else { return };
     lv.time += dt;
     lv.pulse += dt;
-    let hero = g.hero_id.and_then(|h| {
-        let a = g.actors.get(&h)?;
-        if a.dead {
-            return None;
-        }
-        Some((h, feet_of(sim, h)?.0))
-    });
-    if let Some((_, hf)) = hero {
-        if let Some(r) = lv.room_at(hf) {
+    // Every living hero, one or a party's: what is in a level is there for each of them.
+    let heroes: Vec<(EntityId, Vec3)> = g.living_heroes(sim).into_iter().map(|(h, f, _)| (h, f)).collect();
+    for (_, hf) in &heroes {
+        if let Some(r) = lv.room_at(*hf) {
             if !std::mem::replace(&mut lv.seen[r], true) {
                 lv.seen_at = lv.time;
             }
         }
     }
-    falls(g, sim, &mut lv, events);
-    if let Some((h, hf)) = hero {
-        let grounded = sim.state.entities.get(h).and_then(|e| e.character.as_ref()).is_some_and(|c| c.grounded);
-        if grounded && hf.y > -0.15 && !lv.on_crumble(hf) {
-            lv.safe = hf + Vec3::Y * 0.05;
+    falls(g, sim, &mut lv, &heroes, events);
+    for (h, hf) in &heroes {
+        let grounded = sim.state.entities.get(*h).and_then(|e| e.character.as_ref()).is_some_and(|c| c.grounded);
+        if grounded && hf.y > -0.15 && !lv.on_crumble(*hf) {
+            lv.footing.insert(*h, *hf + Vec3::Y * 0.05);
         }
+    }
+    lv.folded.values_mut().for_each(|t| *t -= dt);
+    lv.folded.retain(|_, t| *t > 0.0);
+    for (_, light) in lv.lanterns.extract_if(.., |h, _| !g.actors.contains_key(h)) {
+        sim.despawn(light);
     }
     if lv.mechanics.contains(&Mechanic::FrozenLake) {
         let ids: Vec<EntityId> = g.actors.keys().copied().collect();
@@ -392,14 +409,16 @@ pub(crate) fn update_level(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Ve
         }
     }
     if lv.mechanics.contains(&Mechanic::LightlessDeep) {
-        lantern(sim, &mut lv, hero.map(|h| h.1));
+        for (h, hf) in &heroes {
+            lantern(sim, &mut lv, *h, *hf);
+        }
     }
     let pulse = lv.pulse > 1.6;
     if pulse {
         lv.pulse = 0.0;
     }
     for i in 0..lv.features.len() {
-        feature(g, sim, &mut lv, i, hero, dt, pulse, events);
+        feature(g, sim, &mut lv, i, &heroes, dt, pulse, events);
     }
     // The boss: when it falls, the way down opens.
     if let Some(b) = lv.boss {
@@ -436,29 +455,29 @@ pub(crate) fn update_level(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Ve
     g.level = Some(lv);
 }
 
-/// Whoever falls through the floor: monsters are gone (the hero gets the credit), the hero
+/// Whoever falls through the floor: monsters are gone (the nearest hero gets the credit), a hero
 /// climbs back out where the ground was firm, a little hurt.
-fn falls(g: &mut Game, sim: &mut Sim, lv: &mut LevelState, events: &mut Vec<SimEvent>) {
+fn falls(g: &mut Game, sim: &mut Sim, lv: &mut LevelState, heroes: &[(EntityId, Vec3)], events: &mut Vec<SimEvent>) {
     let ids: Vec<EntityId> = g.actors.iter().filter(|(_, a)| !a.dead).map(|(id, _)| *id).collect();
     for id in ids {
         let Some((f, _)) = feet_of(sim, id) else { continue };
         if f.y > -2.5 {
             continue;
         }
-        if Some(id) == g.hero_id {
-            sim.set_position(id, lv.safe);
+        if g.actors[&id].team == Team::Hero {
+            let firm = lv.footing.get(&id).copied().unwrap_or(lv.safe);
+            sim.set_position(id, firm);
             let a = g.actors.get_mut(&id).unwrap();
             let loss = a.sheet.life_max * 0.1;
             a.life = (a.life - loss).max(1.0);
             a.iframes = a.iframes.max(1.0);
-            g.float_text(lv.safe + Vec3::Y * 2.2, crate::t!("float.fell"));
-            events.push(SimEvent::Land { pos: lv.safe, speed: 6.0 });
+            g.float_text(firm + Vec3::Y * 2.2, crate::t!("float.fell"));
+            events.push(SimEvent::Land { pos: firm, speed: 6.0 });
         } else {
             sim.set_position(id, Vec3::new(f.x, 0.05, f.z));
-            let hero = g.hero_id;
             if let Some(a) = g.actors.get_mut(&id) {
                 if a.team == Team::Monster {
-                    a.last_hit = hero;
+                    a.last_hit = credit(heroes, f);
                 }
             }
             g.float_text(Vec3::new(f.x, 1.8, f.z), crate::t!("float.fell"));
@@ -467,11 +486,10 @@ fn falls(g: &mut Game, sim: &mut Sim, lv: &mut LevelState, events: &mut Vec<SimE
     }
 }
 
-fn lantern(sim: &mut Sim, lv: &mut LevelState, hero: Option<Vec3>) {
-    let Some(hf) = hero else { return };
-    let at = hf + Vec3::Y * 2.6;
-    match lv.lantern {
-        Some(id) if sim.state.entities.get(id).is_some() => set_pos(sim, id, at, None),
+fn lantern(sim: &mut Sim, lv: &mut LevelState, hero: EntityId, feet: Vec3) {
+    let at = feet + Vec3::Y * 2.6;
+    match lv.lanterns.get(&hero) {
+        Some(id) if sim.state.entities.get(*id).is_some() => set_pos(sim, *id, at, None),
         _ => {
             let mut v = Visual::new(Shape::Sphere { radius: 0.01 }, Color::hex("#000000"));
             v.look = Look::Unlit;
@@ -483,7 +501,8 @@ fn lantern(sim: &mut Sim, lv: &mut LevelState, hero: Option<Vec3>) {
                 shadows: true,
                 ..Default::default()
             }));
-            lv.lantern = Some(sim.spawn(Spawn::new("~lantern", at).visual(v)));
+            let light = sim.spawn(Spawn::new("~lantern", at).visual(v));
+            lv.lanterns.insert(hero, light);
         }
     }
 }
@@ -494,13 +513,13 @@ fn feature(
     sim: &mut Sim,
     lv: &mut LevelState,
     i: usize,
-    hero: Option<(EntityId, Vec3)>,
+    heroes: &[(EntityId, Vec3)],
     dt: f32,
     pulse: bool,
     events: &mut Vec<SimEvent>,
 ) {
     let pos = lv.features[i].pos;
-    let near = |r: f32| hero.filter(|(_, h)| flat(*h - pos).length() < r && (h.y - pos.y).abs() < 2.0);
+    let near = |r: f32| heroes.iter().copied().find(|(_, h)| flat(*h - pos).length() < r && (h.y - pos.y).abs() < 2.0);
     match lv.features[i].kind.clone() {
         FeatureKind::Shrine { boon, used } => {
             if used {
@@ -509,7 +528,9 @@ fn feature(
             let Some((h, _)) = near(1.7) else { return };
             lv.features[i].kind = FeatureKind::Shrine { boon, used: true };
             g.did(sim, super::bounty::Deed::Shrine, lv.features[i].pos, events);
-            give_buff(g, sim, h, boon.name(), BuffKind::Custom, 15.0, boon.mods(), 30.0);
+            for h in shared_by(g, sim, h) {
+                give_buff(g, sim, h, boon.name(), BuffKind::Custom, 15.0, boon.mods(), 30.0);
+            }
             g.float_text(pos + Vec3::Y * 2.4, crate::t!(&format!("shrine.{}", boon.name().to_lowercase())));
             events.push(SimEvent::Spell { pos, element: 3 });
             g.effects.push(ring(pos, 3.0, Color::hex(boon.color()).0, 0.6));
@@ -525,10 +546,10 @@ fn feature(
         FeatureKind::Keg { fuse } => {
             let Some(id) = lv.features[i].entity else { return };
             if g.actors.get(&id).is_none_or(|a| a.dead) {
-                explode(g, sim, lv, i, events);
+                explode(g, sim, lv, i, heroes, events);
             } else if fuse > 0.0 {
                 if fuse - dt <= 0.0 {
-                    explode(g, sim, lv, i, events);
+                    explode(g, sim, lv, i, heroes, events);
                 } else {
                     lv.features[i].kind = FeatureKind::Keg { fuse: fuse - dt };
                 }
@@ -553,7 +574,7 @@ fn feature(
                     if d.x.abs() > half + 0.3 || d.z.abs() > half + 0.3 || f.y > 1.0 {
                         continue;
                     }
-                    strike(g, sim, id, 0, 0.1, 0.4, pos, 2.5, events);
+                    strike(g, sim, id, credit(heroes, f), 0, 0.1, 0.4, pos, 2.5, events);
                 }
                 events.push(SimEvent::Slam { pos, radius: half });
             }
@@ -570,23 +591,19 @@ fn feature(
             }
             lv.features[i].kind = FeatureKind::Spikes { half, period, phase, up: now_up, spikes };
         }
-        FeatureKind::Gate { to, cd } => {
-            let cd = (cd - dt).max(0.0);
-            lv.features[i].kind = FeatureKind::Gate { to, cd };
-            if cd > 0.0 || to >= lv.features.len() {
+        FeatureKind::Gate { to } => {
+            if to >= lv.features.len() {
                 return;
             }
-            let Some((h, _)) = near(1.0) else { return };
             let dest = lv.features[to].pos;
             let room = lv.layout.rooms[lv.features[to].room].rect.center();
             let out = (Vec2::new(room.x, room.y) - Vec2::new(dest.x, dest.z)).normalize_or(Vec2::X);
             let land = dest + Vec3::new(out.x, 0.0, out.y) * 2.4 + Vec3::Y * 0.05;
+            // Each by themselves, and not straight back.
+            let Some((h, _)) = near(1.0).filter(|(h, _)| !lv.folded.contains_key(h)) else { return };
             sim.set_position(h, land);
-            lv.safe = land;
-            lv.features[i].kind = FeatureKind::Gate { to, cd: 1.5 };
-            if let FeatureKind::Gate { cd, .. } = &mut lv.features[to].kind {
-                *cd = 1.5;
-            }
+            lv.footing.insert(h, land);
+            lv.folded.insert(h, 1.5);
             events.push(SimEvent::Spell { pos, element: 3 });
             events.push(SimEvent::Spell { pos: dest, element: 3 });
             g.effects.push(ring(dest, 2.5, [0.7, 0.45, 1.0], 0.5));
@@ -653,7 +670,7 @@ fn feature(
             for id in ids {
                 let Some((f, _)) = feet_of(sim, id) else { continue };
                 if flat(f - pos).length() < radius && f.y < 0.6 {
-                    strike(g, sim, id, 1, 0.04, 0.09, f, 0.0, events);
+                    strike(g, sim, id, credit(heroes, f), 1, 0.04, 0.09, f, 0.0, events);
                 }
             }
         }
@@ -690,11 +707,13 @@ fn feature(
             for id in ids {
                 let Some((f, _)) = feet_of(sim, id) else { continue };
                 if flat(f - pos).length() < 7.5 {
-                    strike(g, sim, id, 1, 0.0, 0.4, pos, 3.0, events);
+                    strike(g, sim, id, Some(h), 1, 0.0, 0.4, pos, 3.0, events);
                 }
             }
             let kindled = Mods::default().with(Stat::DamageMore, 25.0).with(Stat::MoveSpeed, 10.0);
-            give_buff(g, sim, h, "Kindled", BuffKind::Custom, 30.0, kindled, 45.0);
+            for h in shared_by(g, sim, h) {
+                give_buff(g, sim, h, "Kindled", BuffKind::Custom, 30.0, kindled.clone(), 45.0);
+            }
             g.effects.push(ring(pos, 7.5, [1.0, 0.6, 0.25], 0.6));
             events.push(SimEvent::Blast { pos, element: 1 });
             g.float_text(pos + Vec3::Y * 2.0, crate::t!("float.well"));
@@ -714,7 +733,7 @@ fn feature(
                 if !inside(f) {
                     continue;
                 }
-                if Some(id) == g.hero_id {
+                if g.actors[&id].team == Team::Hero {
                     let m = Mods::default().with(Stat::MoveSpeed, 30.0).with(Stat::AttackSpeed, 20.0).with(Stat::CastSpeed, 20.0);
                     give_buff(g, sim, id, "Quickened", BuffKind::Haste, 0.3, m, 0.3);
                 } else if let Some(a) = g.actors.get_mut(&id).filter(|a| a.team == Team::Monster) {
@@ -741,13 +760,14 @@ fn feature(
     }
 }
 
-/// A hazard hit: monsters lose `share` (times their rarity factor) of their life with the hero
-/// credited; the hero loses `hero` of theirs. Element index as in `Damage::amount`.
+/// A hazard hit: monsters lose `share` (times their rarity factor) of their life, for which the
+/// hero `by` is credited; a hero loses `hero` of theirs. Element index as in `Damage::amount`.
 #[allow(clippy::too_many_arguments)]
 fn strike(
     g: &mut Game,
     sim: &mut Sim,
     id: EntityId,
+    by: Option<EntityId>,
     element: usize,
     hero: f32,
     share: f32,
@@ -758,8 +778,8 @@ fn strike(
     let Some(a) = g.actors.get(&id) else { return };
     let (amount, source) = match a.team {
         Team::Hero => (a.sheet.life_max * hero, None),
-        Team::Monster => (a.sheet.life_max * share * monster_share(a.rarity) / (1.0 - resist(a, element)), g.hero_id),
-        Team::Neutral => (a.sheet.life_max, g.hero_id),
+        Team::Monster => (a.sheet.life_max * share * monster_share(a.rarity) / (1.0 - resist(a, element)), by),
+        Team::Neutral => (a.sheet.life_max, by),
     };
     if amount <= 0.0 {
         return;
@@ -777,11 +797,13 @@ fn ring(pos: Vec3, radius: f32, color: [f32; 3], dur: f32) -> Effect {
     Effect { kind: EffectKind::Ring, pos, radius, t: 0.0, dur, color, team: Team::Neutral, dmg: None, dir: Vec3::X, angle: 360.0 }
 }
 
-/// A keg goes up: everything near is hurt (monsters badly), nearby kegs catch.
-fn explode(g: &mut Game, sim: &mut Sim, lv: &mut LevelState, i: usize, events: &mut Vec<SimEvent>) {
+/// A keg goes up: everything near is hurt (monsters badly), nearby kegs catch. It is the work of
+/// whoever struck it, or struck the one it caught from.
+fn explode(g: &mut Game, sim: &mut Sim, lv: &mut LevelState, i: usize, heroes: &[(EntityId, Vec3)], events: &mut Vec<SimEvent>) {
     let pos = lv.features[i].pos;
+    let mut by = credit(heroes, pos);
     if let Some(id) = lv.features[i].entity.take() {
-        g.actors.remove(&id);
+        by = g.actors.remove(&id).and_then(|a| a.last_hit).or(by);
         sim.despawn(id);
     }
     for d in std::mem::take(&mut lv.features[i].deco) {
@@ -797,6 +819,7 @@ fn explode(g: &mut Game, sim: &mut Sim, lv: &mut LevelState, i: usize, events: &
         }
         if g.actors[&id].team == Team::Neutral {
             // Another keg: it goes up a moment later.
+            g.actors.get_mut(&id).unwrap().last_hit = by;
             if let Some(k) = lv.features.iter_mut().find(|k| k.entity == Some(id)) {
                 if let FeatureKind::Keg { fuse } = &mut k.kind {
                     if *fuse == 0.0 {
@@ -806,7 +829,7 @@ fn explode(g: &mut Game, sim: &mut Sim, lv: &mut LevelState, i: usize, events: &
             }
             continue;
         }
-        strike(g, sim, id, 1, 0.12, 0.75, pos, 4.0, events);
+        strike(g, sim, id, by, 1, 0.12, 0.75, pos, 4.0, events);
     }
     events.push(SimEvent::Explosion { pos, radius });
     events.push(SimEvent::Blast { pos, element: 1 });

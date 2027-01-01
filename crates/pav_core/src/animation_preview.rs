@@ -310,6 +310,7 @@ impl PreviewState {
         });
         objects.sort_by_key(|o| o.id);
         RenderFrame {
+            place: 0,
             ambience: Default::default(),
             tick: self.ticks,
             time: info.time as f64,

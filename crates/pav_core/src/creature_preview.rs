@@ -295,6 +295,7 @@ impl CreaturePreviewState {
 /// draws the isolated stage rather than exposing the room behind it.
 pub(crate) fn empty_frame(config: Arc<SimConfig>, dt: f32, ticket: u64) -> RenderFrame {
     RenderFrame {
+        place: 0,
         ambience: Default::default(),
         tick: 0,
         time: 0.0,

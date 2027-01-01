@@ -404,6 +404,16 @@ impl Vehicle {
         if self.def.kind == VehicleKind::Car { self.def.steer.to_radians().max(0.1) } else { 0.6 }
     }
 
+    /// How tight a circle it goes round in, at least (its radius, m).
+    fn circle(&self) -> f32 {
+        let steer = self.def.steer.to_radians().max(0.05);
+        match self.def.kind {
+            VehicleKind::Car => self.def.size.z * 1.36 / steer.tan(),
+            VehicleKind::Boat => self.def.max_speed / (2.5 * steer),
+            VehicleKind::Helicopter => 0.0,
+        }
+    }
+
     /// A rider in the open as it is seen: which clip it sits in.
     pub(crate) fn sitting(&self, who: EntityId) -> Option<&'static str> {
         self.seat_of(who).filter(|i| *i < self.def.seats.len()).map(|i| if i == 0 { "Driving_Loop" } else { "Sitting_Idle_Loop" })
@@ -707,6 +717,33 @@ impl Sim {
         v.orders = Some(c);
     }
 
+    /// The stick a good player at its wheel holds to get to `target`, for a game's `bot`: the way
+    /// there, pushed less into a turn. Held straight at the point, a boat circles one that lies
+    /// inside its turn: then this backs off first.
+    pub fn stick_to(&self, vid: EntityId, target: Vec3) -> Vec2 {
+        let Some((e, v)) = self.state.entities.get(vid).and_then(|e| Some((e, e.vehicle.as_ref()?))) else { return Vec2::ZERO };
+        let f = e.rot * Vec3::Z;
+        let (to, ahead) = (Vec2::new(target.x - e.pos.x, target.z - e.pos.z), Vec2::new(f.x, f.z).normalize_or(Vec2::Y));
+        let (dist, way, turn) = (to.length(), to.normalize_or_zero(), wrap(to.x.atan2(to.y) - ahead.x.atan2(ahead.y)));
+        // Inside the circle it turns in, on that side. (Once it slows for that it backs off well
+        // clear, or it would go to and fro on the spot.)
+        let chord = 2.3 * v.circle() * turn.abs().min(1.5).sin();
+        let slow = 1.0 - ((v.speed - 0.5) / 2.5).clamp(0.0, 1.0);
+        if turn.abs() > 0.3 && dist < chord * (1.0 + 0.6 * slow) {
+            return (-ahead - way * 0.7).normalize_or_zero();
+        }
+        // Behind it: round in a turn (the stick pulled back would drive it there backwards).
+        let (turn, way) = match turn.abs() > 1.7 && v.circle() > 0.0 {
+            true => (1.7f32, Vec2::from_angle(-1.7 * turn.signum()).rotate(ahead)),
+            false => (turn.abs(), way),
+        };
+        let mut want = v.def.max_speed * (1.0 - 0.75 * (turn / 1.3).min(1.0));
+        if turn > 0.25 {
+            want = want.min(2.0 + 0.5 * dist);
+        }
+        way * (0.3 - (v.speed - want) * 0.5).clamp(0.15, 1.0)
+    }
+
     /// Nobody at the wheel and no orders: on round its route.
     fn drive_route(&mut self, vid: EntityId) {
         let Some(e) = self.state.entities.get_mut(vid) else { return };
@@ -734,8 +771,14 @@ impl Sim {
         water.map(|(_, z)| z.max.y).max_by(f32::total_cmp)
     }
 
-    /// Drives every vehicle one tick (before the physics step).
-    pub(crate) fn drive_vehicles(&mut self, input: &InputFrame, dt: f32) {
+    /// Drives every vehicle one tick (before the physics step). `given`: inputs the game put in place
+    /// of the players' own.
+    pub(crate) fn drive_vehicles(
+        &mut self,
+        input: &InputFrame,
+        given: &std::collections::BTreeMap<EntityId, InputFrame>,
+        dt: f32,
+    ) {
         let ids: Vec<EntityId> = self.state.entities.iter().filter(|e| e.vehicle.is_some()).map(|e| e.id).collect();
         let players = self.players();
         for id in ids {
@@ -758,6 +801,7 @@ impl Sim {
             let driver = players.iter().find(|p| v.driver == Some(p.id));
             let idle = InputFrame::default();
             let inp = match driver {
+                Some(p) if given.contains_key(&p.id) => &given[&p.id],
                 Some(p) if Some(p.id) == self.state.player => input,
                 Some(p) => &p.input,
                 None => &idle,
@@ -796,6 +840,11 @@ impl Sim {
 
 impl Vehicle {
     fn drive_car(&mut self, ph: &mut crate::physics::PhysicsState, body: RigidBodyHandle, c: Controls, manned: bool, dt: f32) {
+        // (A car that has stood for a moment is asleep to the physics, and the wheels alone don't
+        // wake it.)
+        if let Some(b) = ph.bodies.get_mut(body).filter(|_| c.throttle != 0.0) {
+            b.wake_up(true);
+        }
         let side = ph.bodies.get(body).map_or(0.0, |b| b.linvel().dot(*b.rotation() * Vec3::X));
         self.throttle += (c.throttle - self.throttle) * (1.0 - (-10.0 * dt).exp());
         self.steer += (-c.steer - self.steer) * (1.0 - (-12.0 * dt).exp());

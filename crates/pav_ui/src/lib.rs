@@ -11,6 +11,7 @@ pub mod drive;
 pub mod fonts;
 pub mod glyph;
 pub mod headless;
+pub mod hints;
 pub mod padnav;
 pub mod plaza;
 pub mod screen;
@@ -26,6 +27,17 @@ pub enum Device {
     Gamepad,
     /// A phone or tablet (touch.rs).
     Touch,
+}
+
+impl Device {
+    /// As the tools call it (`ui device=`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Device::KeyboardMouse => "mouse",
+            Device::Gamepad => "pad",
+            Device::Touch => "touch",
+        }
+    }
 }
 
 /// The UI's zoom (egui's `zoom_factor`) for a screen of `[width, height]` logical pixels: the

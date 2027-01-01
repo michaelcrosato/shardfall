@@ -128,14 +128,24 @@ pub fn event_pos(ev: &SimEvent) -> Option<Vec3> {
     }
 }
 
+/// A footstep carries this far (m). Everything else fades with the distance until nobody hears it.
+const STEPS_CARRY: f32 = 16.0;
+/// What is fainter than this share of itself is not played: the mixer has so many voices.
+const FAINT: f32 = 0.05;
+
 /// The playings an event asks for, by where the listener is.
 pub fn plays(ev: &SimEvent, l: &Listener) -> Vec<(String, Play)> {
     let (pan, near) = match event_pos(ev) {
         Some(p) => {
             let d = p - l.pos;
-            ((d.dot(l.right) / 12.0).clamp(-0.85, 0.85), 1.0 / (1.0 + (d.length() / 14.0).powi(2)))
+            let far = matches!(ev, SimEvent::Step { .. }) && d.length() > STEPS_CARRY;
+            let near = if far { 0.0 } else { 1.0 / (1.0 + (d.length() / 14.0).powi(2)) };
+            ((d.dot(l.right) / 12.0).clamp(-0.85, 0.85), near)
         }
         None => (0.0, 1.0),
     };
+    if near < FAINT {
+        return Vec::new();
+    }
     sounds_for(ev).into_iter().map(|(n, gain, pitch)| (n, Play { gain: gain * near, pitch, pan, delay: 0.0 })).collect()
 }

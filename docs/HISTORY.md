@@ -5,6 +5,49 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## The audit, round three: everyone in a party, and edits in six seconds — 2026-12-31
+Gemini 4 Carbon read and ran the engine and reported 19 findings; each was run again here, and all held, three of
+them only in part. A newcomer (an agent with only `docs/MAKE_A_GAME.md`) then built a game with boats, two places and
+four seats in 22 minutes and wrote down what it had missed.
+- **A party's others count** (`arpg/mechanics.rs`, `Game::{refresh_actor, member_of}`). Much of a level only
+  knew the first hero: a war cry left everybody else at 1 life and no mana (their gear was forgotten when their
+  numbers were worked out again), the map, shrines, gates, wells, pits and lanterns did nothing for them, and
+  a kill by a keg or a totem paid nobody. Now each works for whoever is there, and a line meant for one
+  player (`Game::tell`) is on that player's screen only.
+- **A round ends when it is decided** (`round.rs`). A hook game went on after its result, and a guest could
+  still change what had been reported. It is reported once and stands still; there is no menu of the game's
+  own in a round.
+- **An edit to a game's rules is playable in 6 seconds** instead of 48: incremental builds in the dev profile
+  (`Cargo.toml`). Programs run as fast (2% at most). This was the longest wait in making a game here.
+- **Cars that had stood for half a second never started again**: asleep to the physics, and the wheels don't
+  wake a body. `Sim::stick_to(id, point)` is the stick a bot holds at the wheel: held straight at a point
+  inside its turn, a boat circles it for good. Getting in and out comes after the game's `pre`, so a game
+  can keep its players aboard.
+- **The pavilion rests** (`Sim::rest_the_far`): figures farther than 36 m from everybody stand still (22 of 38
+  at the start; a tick takes 0.2 ms instead of 0.6), and steps carry 16 m: 170 a second had been played on
+  the plaza, where now there are 36.
+- **Music** (`sound/music.toml`). The dungeon's calm parts had 70-90% of their sound under 150 Hz, where a
+  laptop or a phone plays nothing: half now, with a middle of harp, lute, pad and flute. `meadow` is new, for
+  light games. **`Game::ambience`** lets a game on the hook change its music and how much of it plays; the
+  starter's swells as a slime comes near.
+- **Screens.** The skill bar, the orbs and the map step aside for open panels; arrows, monsters' bars and
+  messages keep clear of titles, clocks and the level's card; a phone's bag uses its height; in town an arrow
+  points to the portal while it is out of sight; signs have real arrows (`scripts/fonts.py` draws them: Noto
+  Sans has none). With Blood Magic the bar says what life can pay for (`Actor::can_pay`, one rule for the
+  bar, the bot and the skills).
+- **For agents.** `pav repl` keeps lists and quotes with spaces whole (`move=[1, 0]` was cut in two without a word)
+  and names a word that isn't `key=value`. Captures show the corner's prompts as the window does; `camera
+  preset=` and `camera_bench` work over a game's own camera; `goto_feature` says what a level has, and goes to
+  its boss; `play versus=true`; `play seeds=` says when every seed went the same way; `audio_capture` finds a
+  game's sounds without its scene.
+
+Decisions:
+- No crate of its own for the games: it would have saved a little more than incremental builds do, for a
+  registry in every binary and the tests moved.
+- Lava stays as it looks: it stands out from level 7's floor (the report had it blend in). What was unfair
+  there was wind that carries into it: no lava lies in a wind now, nor 4 m down it. (Spikes do: they can
+  be timed, and level 5 is made of the two.)
+
 ## Several places in one game — 2026-12-31
 At least six of the 28 builders put several sets into one world (a house and its cellar, a shop, the scenes
 of a story) and worked round the engine to do it: fog, light, camera and culling by hand for each.

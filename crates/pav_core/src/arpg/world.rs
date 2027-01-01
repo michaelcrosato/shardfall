@@ -711,7 +711,7 @@ pub(crate) fn build_stage(sim: &mut Sim, stage: &super::trials::Stage, side: f32
         let (rp, rq) = (room_of(&b, p), room_of(&b, q));
         let (i, j) = (b.gate(p, rp), b.gate(q, rq));
         for (from, dest) in [(i, j), (j, i)] {
-            if let FeatureKind::Gate { to, .. } = &mut b.features[from].kind {
+            if let FeatureKind::Gate { to } = &mut b.features[from].kind {
                 *to = dest;
             }
         }
@@ -1292,10 +1292,10 @@ impl<'a> Builder<'a> {
                 let (Some(pa), Some(pb)) = (pa, pb) else { continue };
                 let ia = self.gate(pa, a);
                 let ib = self.gate(pb, b);
-                if let FeatureKind::Gate { to, .. } = &mut self.features[ia].kind {
+                if let FeatureKind::Gate { to } = &mut self.features[ia].kind {
                     *to = ib;
                 }
-                if let FeatureKind::Gate { to, .. } = &mut self.features[ib].kind {
+                if let FeatureKind::Gate { to } = &mut self.features[ib].kind {
                     *to = ia;
                 }
             }
@@ -1379,7 +1379,10 @@ impl<'a> Builder<'a> {
                 let n = 1 + (w(Mechanic::MoltenFloor) >= 1.0) as u32 + self.rng.below(2);
                 for _ in 0..n {
                     let radius = self.rng.range(1.8, 3.2);
-                    if let Some(p) = self.spot(room, radius + 0.8, radius + 1.5) {
+                    let spot = (0..4).find_map(|_| {
+                        self.spot(room, radius + 0.8, radius + 1.5).filter(|p| !self.in_the_wind(*p, radius + 0.6))
+                    });
+                    if let Some(p) = spot {
                         self.lava(p, room, radius);
                     }
                 }
@@ -1483,7 +1486,7 @@ impl<'a> Builder<'a> {
         v.distortion =
             Some(Box::new(DistortDef { kind: "ripple".into(), radius: 1.3, strength: 0.4, period: 0.9, offset: Vec3::Y * 0.3 }));
         let e = self.sim.spawn(Spawn::new("rift gate", at + Vec3::Y * 0.04).visual(v));
-        self.feature(FeatureKind::Gate { to: usize::MAX, cd: 0.0 }, at, room, Some(e), Vec::new())
+        self.feature(FeatureKind::Gate { to: usize::MAX }, at, room, Some(e), Vec::new())
     }
 
     fn wind(&mut self, rect: Rect, dir: Vec3, room: usize) {
@@ -1549,6 +1552,17 @@ impl<'a> Builder<'a> {
             Some(air),
             Vec::new(),
         );
+    }
+
+    /// Whether a wind blows over a place that wide, or onto it: nobody can keep out of lava there.
+    /// (Spikes can be timed.)
+    fn in_the_wind(&self, p: Vec2, radius: f32) -> bool {
+        const CARRY: f32 = 4.0;
+        self.features.iter().any(|f| {
+            let FeatureKind::Wind { min, max, dir, .. } = &f.kind else { return false };
+            let on = Vec2::new(dir.x, dir.z) * CARRY;
+            p.clamp(min.min(*min + on), max.max(*max + on)).distance(p) < radius
+        })
     }
 
     fn spikes(&mut self, p: Vec2, room: usize, phase: f32) {

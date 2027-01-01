@@ -15,7 +15,7 @@ use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::entity::EntityId;
-use crate::frame::SimEvent;
+use crate::frame::{Ambience, SimEvent};
 use crate::input::InputFrame;
 use crate::sim::Sim;
 
@@ -91,6 +91,12 @@ pub trait Game: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
     /// HUD lines: drawn at the top left of the window, returned by the `play` tool.
     fn hud(&self, _sim: &Sim) -> Vec<String> {
         Vec::new()
+    }
+
+    /// What is heard all the time, given the level's own `[sound]`: another piece of music, or more
+    /// of it. Raise `intensity` (0..1) as it gets tense, and more of its parts play.
+    fn ambience(&self, _sim: &Sim, level: Ambience) -> Ambience {
+        level
     }
 
     /// Prompts along the bottom of the screen: `(action, what it does)`. The engine draws each
@@ -245,6 +251,9 @@ impl GameBox {
     pub fn screen(&self, sim: &Sim) -> Screen {
         self.0.screen(sim)
     }
+    pub fn ambience(&self, sim: &Sim, level: Ambience) -> Ambience {
+        self.0.ambience(sim, level)
+    }
     pub fn keep(&self) -> Option<serde_json::Value> {
         self.0.keep()
     }
@@ -302,6 +311,7 @@ trait DynGame: Send + Sync {
     fn outcome(&self) -> Outcome;
     fn bot(&mut self, sim: &Sim) -> InputFrame;
     fn screen(&self, sim: &Sim) -> Screen;
+    fn ambience(&self, sim: &Sim, level: Ambience) -> Ambience;
     fn keep(&self) -> Option<serde_json::Value>;
     fn restore(&mut self, kept: &serde_json::Value);
     fn score(&self, sim: &Sim) -> Option<(f64, String)>;
@@ -348,6 +358,9 @@ impl<G: Game> DynGame for G {
     }
     fn bot(&mut self, sim: &Sim) -> InputFrame {
         Game::bot(self, sim)
+    }
+    fn ambience(&self, sim: &Sim, level: Ambience) -> Ambience {
+        Game::ambience(self, sim, level)
     }
     fn screen(&self, sim: &Sim) -> Screen {
         Game::screen(self, sim)

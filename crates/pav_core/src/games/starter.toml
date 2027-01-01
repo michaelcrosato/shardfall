@@ -21,6 +21,12 @@ grace = 2.0
 tilt = 58.0
 distance = 17.0
 
+# (How much of it plays is the rules': starter.rs `ambience`.)
+[sound]
+music = "meadow"
+echo = 0.25
+wet = 0.3
+
 [layout]
 origin = [-9.0, 0.0, -6.5]
 

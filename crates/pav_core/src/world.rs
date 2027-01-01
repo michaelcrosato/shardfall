@@ -349,10 +349,10 @@ fn wing_signs(w: &World) -> Vec<(Vec<Decor>, crate::zones::Label)> {
         }
         // An arrow says which way: the board stands beside the corridor, not in it.
         let arrow = match f {
-            Facing::North => "^",
-            Facing::South => "v",
-            Facing::East => ">",
-            Facing::West => "<",
+            Facing::North => "↑",
+            Facing::South => "↓",
+            Facing::East => "→",
+            Facing::West => "←",
         };
         let titles: Vec<String> = wings.iter().map(|w| format!("{arrow} {}", wing_title(w))).collect();
         let longest = titles.iter().map(|t| t.chars().count()).max().unwrap_or(1) as f32;

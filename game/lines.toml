@@ -355,12 +355,12 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hud.goal.town" = "Take the portal down to level {depth}"
 "bounty.goal" = "Bounty: {what}  {done}/{need}"
 "bounty.done" = "Bounty done: {what}"
-"bounty.slay" = "slay {count} monsters"
-"bounty.elites" = "slay {count} rares or champions"
+"bounty.slay" = { one = "slay a monster", other = "slay {count} monsters" }
+"bounty.elites" = { one = "slay a rare or a champion", other = "slay {count} rares or champions" }
 "bounty.boss" = "slay a guardian"
-"bounty.shrine" = "use {count} shrines"
-"bounty.chest" = "open {count} cursed chests"
-"bounty.level" = "reach {count} new levels"
+"bounty.shrine" = { one = "use a shrine", other = "use {count} shrines" }
+"bounty.chest" = { one = "open a cursed chest", other = "open {count} cursed chests" }
+"bounty.level" = { one = "reach a new level", other = "reach {count} new levels" }
 "bounty.crowd" = "slay {count} in one go"
 "hud.sealed.short" = "Sealed: slay {boss}"
 "hud.monster_affixes" = "{name} ({affixes})"

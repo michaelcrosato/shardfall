@@ -437,6 +437,51 @@ fn a_rival_drives_its_route() {
     panic!("reached {next} of {} posts: {}", posts.len(), sim.state.entities.get(id).unwrap().pos);
 }
 
+/// Whoever gets in and looks round first can still drive off: a car that stands is asleep to the
+/// physics by then.
+#[test]
+fn a_car_that_stood_a_while_starts() {
+    for name in ["car", "heli"] {
+        let mut sim = room();
+        get_in(&mut sim, name);
+        sim.run(300, &InputFrame::default());
+        sim.run(60, &hold(Vec2::new(0.0, 1.0), 0));
+        assert!(speed(&sim, name) > 2.0, "the {name} is under way: {}", speed(&sim, name));
+    }
+}
+
+/// With the stick alone, as a game's bot plays, a vehicle gets to a point near or far on any side of
+/// it, those inside its turning circle too.
+#[test]
+fn the_stick_to_a_point_gets_there() {
+    for kind in [VehicleKind::Car, VehicleKind::Boat, VehicleKind::Helicopter] {
+        let mut sim = yard(kind == VehicleKind::Boat);
+        let start = Vec3::new(0.0, 0.0, -25.0);
+        let id = sim.spawn_vehicle("it", VehicleDef::preset(kind), start, glam::Quat::IDENTITY, None);
+        sim.enter_vehicle(sim.state.player.unwrap(), id);
+        sim.run(60, &InputFrame::default());
+        let (from, mut slowest) = (sim.state.clone(), 0);
+        for k in 0..8 {
+            for far in [4.0, 9.0, 16.0] {
+                sim.state = from.clone();
+                let way = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * far;
+                let point = start + Vec3::new(way.x, 0.0, way.y);
+                let there = |sim: &Sim| {
+                    let at = sim.state.entities.get(id).unwrap().pos;
+                    Vec2::new(at.x - point.x, at.z - point.z).length() < 1.6
+                };
+                let ticks = (0..60 * 20).take_while(|_| {
+                    let stick = sim.stick_to(id, point);
+                    sim.run(1, &hold(stick, 0));
+                    !there(&sim)
+                });
+                slowest = slowest.max(ticks.count());
+                assert!(slowest < 60 * 9, "{kind:?}: {way} not reached: {}", sim.state.entities.get(id).unwrap().pos);
+            }
+        }
+    }
+}
+
 /// Someone who leaves the world leaves their seat to the next.
 #[test]
 fn a_seat_is_free_again_when_its_rider_is_gone() {

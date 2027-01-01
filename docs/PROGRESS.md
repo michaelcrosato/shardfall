@@ -11,7 +11,8 @@ The current state, kept to one page because every session reads it (Claude Code 
   through the rift, the trials, the engine's tools as stations.
 - **The audit** (2026-12-31, `docs/HISTORY.md`): speed, the first minute, trials and bounties, music
   and sound as text, a game's own screen on the hook, netcode that never waits, saves; then what
-  outside auditors found: exact replays with a party, fair rounds, a smoother campaign.
+  outside auditors found: exact replays with a party, levels that work for everyone in it, fair
+  rounds, a smoother campaign; and a rule's edit playable in 6 seconds.
 - **Games on the engine** (`docs/MAKE_A_GAME.md`, the starter): HUD, menus, camera, input, sounds,
   saves and 52in1 rounds are data a game returns (`pav_core::games`); 28 built so far, their
   feedback in `docs/FEEDBACK.md`.

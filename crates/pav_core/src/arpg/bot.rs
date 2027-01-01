@@ -199,7 +199,7 @@ impl Bot {
         for (slot, key) in g.hero.bar.iter().enumerate() {
             let Some(id) = d.skill_id(key) else { continue };
             let s = super::skills::skill_of(hero, id);
-            if hero.cooldown(id) > 0.0 || hero.mana < s.cost * hero.sheet.mana_cost {
+            if hero.cooldown(id) > 0.0 || !hero.can_pay(super::skills::cost_of(hero, &s)) {
                 continue;
             }
             // Blink only to close a long gap.

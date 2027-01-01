@@ -27,8 +27,8 @@ fn hero_json(s: &Session) -> Result<Value> {
         "name": g.hero.name,
         "character": g.hero.character_key(&d),
         "level": g.hero.level,
-        "xp": g.hero.xp.round(),
-        "xp_next": pav_core::arpg::hero::xp_to_next(g.hero.level).round(),
+        "xp": g.hero.xp.floor(),
+        "xp_next": pav_core::arpg::hero::xp_to_next(g.hero.level).ceil(),
         "gold": g.hero.gold,
         "kills": g.hero.kills,
         "deaths": g.hero.deaths,
@@ -1252,7 +1252,7 @@ pub fn t_go(s: &mut Session, a: &Args) -> Result<Output> {
 }
 
 /// Puts the hero next to a level feature (shrine, keg, gate, totem, lava, well, chest, bubble,
-/// spikes, wind, ice, crumble), the exit or the portal: the quickest way to look at one.
+/// spikes, wind, ice, crumble), the exit, the portal or the boss: the quickest way to look at one.
 pub fn t_goto_feature(s: &mut Session, a: &Args) -> Result<Output> {
     let kind = get_str(a, "kind").ok_or_else(|| anyhow!("kind is required (shrine, keg, gate, exit, ...)"))?;
     let nth = get_u64(a, "n", 0)? as usize;
@@ -1261,13 +1261,20 @@ pub fn t_goto_feature(s: &mut Session, a: &Args) -> Result<Output> {
     let pos = match kind {
         "exit" => g.spots.iter().find(|s| s.kind == pav_core::arpg::SpotKind::Exit).map(|s| s.pos),
         "portal" => g.spots.iter().find(|s| s.kind == pav_core::arpg::SpotKind::Portal).map(|s| s.pos),
+        "boss" => lv.boss.and_then(|b| s.sim.feet(b)),
         k => lv.features.iter().filter(|f| feature_name(&f.kind) == k).nth(nth).map(|f| f.pos),
     }
-    .ok_or_else(|| anyhow!("no '{kind}' #{nth} in this level"))?;
+    .ok_or_else(|| {
+        let mut here: std::collections::BTreeMap<&str, usize> = Default::default();
+        lv.features.iter().for_each(|f| *here.entry(feature_name(&f.kind)).or_default() += 1);
+        let here: Vec<String> = here.into_iter().map(|(k, n)| format!("{k} ({n})")).collect();
+        let boss = if lv.boss.is_some() { ", boss" } else { "" };
+        anyhow!("no '{kind}' #{nth} in this level: it has exit, portal{boss}, {}", here.join(", "))
+    })?;
     let off = match vec_arg(a, "offset")? {
         Some(v) if v.len() == 3 => Vec3::new(v[0], v[1], v[2]),
         Some(_) => bail!("offset is [x, y, z]"),
-        None => Vec3::new(0.0, 0.0, 3.0),
+        None => Vec3::new(0.0, 0.0, if kind == "boss" { 6.0 } else { 3.0 }),
     };
     let hid = g.hero_id.ok_or_else(|| anyhow!("no hero"))?;
     s.sim.set_position(hid, pos + off + Vec3::Y * 0.05);

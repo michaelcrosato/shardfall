@@ -76,6 +76,9 @@ impl Splash {
         let pulse = 0.72 + 0.28 * (self.age * 2.6).sin();
         let at = screen.center_bottom() - Vec2::new(0.0, h * 0.09);
         let font = FontId::proportional((h * 0.032).clamp(15.0, 30.0));
+        // (On a ground of its own: the plaza's stones are as bright as the letters.)
+        let size = p.layout_no_wrap(line.clone(), font.clone(), Color32::WHITE).size() + Vec2::new(44.0, 16.0);
+        p.rect_filled(egui::Rect::from_center_size(at, size), size.y * 0.5, Color32::from_black_alpha((125.0 * show) as u8));
         crate::arpg_ui::text(&p, at, Align2::CENTER_CENTER, line, font, fade(Color32::WHITE, show * pulse));
     }
 }

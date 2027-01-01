@@ -216,6 +216,31 @@ fn unique_powers_work() {
     assert_eq!(game(&sim).shots.iter().filter(|s| s.orbit.is_some()).count(), 0);
 }
 
+/// Blood Magic pays in life: the bar shows what life can pay for, and the skill goes off.
+#[test]
+fn blood_magic_pays_in_life_and_the_bar_says_so() {
+    use pav_core::arpg::powers::{Power, PowerKind};
+    let mut sim = Sim::new("arena", 15).unwrap();
+    sim.run(3, &InputFrame::default());
+    let id = sim.state.player.unwrap();
+    let hero = |sim: &mut Sim, f: &dyn Fn(&mut pav_core::arpg::combat::Actor)| {
+        f(sim.state.game.as_mut().unwrap().actors.get_mut(&id).unwrap())
+    };
+    hero(&mut sim, &|a| a.mana = 0.0);
+    let bar = |sim: &mut Sim| sim.frame().game.as_ref().unwrap().hero.as_ref().unwrap().slots[1].clone();
+    assert!(!bar(&mut sim).affordable, "no mana, no fireball");
+    hero(&mut sim, &|a| a.powers.push(Power { kind: PowerKind::BloodMagic, a: 0.0, b: 0.0 }));
+    assert!(bar(&mut sim).affordable, "life pays");
+    let (life, cost) = (game(&sim).actors[&id].life, bar(&mut sim).cost);
+    assert!(cost > 1.0);
+    let press = buttons::SECONDARY;
+    sim.run(1, &InputFrame { pressed: press, held: press, ..Default::default() });
+    let after = game(&sim).actors[&id].life;
+    assert!((life - after - cost).abs() < 0.5, "it cost {cost} of {life}: {after} left");
+    hero(&mut sim, &|a| a.life = 2.0);
+    assert!(!bar(&mut sim).affordable, "nobody dies of a fireball of their own");
+}
+
 #[test]
 fn the_bot_picks_up_loot_nearby() {
     // Without this the bot fought level 4's boss in its starting gear (campaign runs).
