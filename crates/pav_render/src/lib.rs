@@ -10,6 +10,7 @@ pub mod scene;
 pub mod shadows;
 pub mod text;
 mod upscale;
+pub mod walls;
 
 pub use mesh::{MeshData, MeshKey};
 pub use renderer::{RenderStats, Renderer};

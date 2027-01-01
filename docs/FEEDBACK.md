@@ -134,7 +134,7 @@ score in a sweep, `page.py` finding its Playwright.
   lacked `world.rs` and `buttons`, and nothing said R2 is `USE`; objects without a name were `object ''`.
 - **Found while checking:** `[[objects]]` for `[[object]]`, or any misspelt key of a level, was passed over in silence;
   a fixed fence counted as the square it would sweep, so nobody walked near it.
-- **Left:** light without shadows (past the nearest few) still shines through walls.
+- **And then:** light past the nearest few lamps shone through walls; walls stop it all now (`pav_render/src/walls.rs`).
 
 ### Capital Strike, from Jungle Strike (1993; SNES, Genesis) — 2026-10-12
 - **Result:** one mission over Washington. Gun, rockets, homing missiles, flares and a dash;

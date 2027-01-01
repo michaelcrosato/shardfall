@@ -624,6 +624,8 @@ pub struct Scene {
     pub sun: Sun,
     pub ambient: Ambient,
     pub point_lights: Vec<PointLight>,
+    /// What those don't shine through.
+    pub walls: crate::walls::Walls,
     pub meshes: Vec<MeshInstance>,
     pub sdfs: Vec<SdfInstance>,
     /// Linear RGB.
@@ -662,6 +664,7 @@ impl Default for Scene {
             sun: Sun::default(),
             ambient: Ambient::default(),
             point_lights: Vec::new(),
+            walls: Default::default(),
             meshes: Vec::new(),
             sdfs: Vec::new(),
             clear_color: srgb(0x8f, 0xb8, 0xd8),

@@ -37,6 +37,9 @@ struct PointLight {
 @group(0) @binding(3) var shadow_sampler: sampler_comparison;
 @group(0) @binding(4) var point_shadow: texture_depth_2d_array;
 @group(0) @binding(5) var<storage, read> point_mats: array<mat4x4<f32>>;
+// How far the nearest wall is from each light, a row of WALL_DIRECTIONS level directions each (walls.rs).
+@group(0) @binding(6) var<storage, read> light_walls: array<f32>;
+const WALL_DIRECTIONS: u32 = 256u;
 
 const FLAG_NO_CUT: u32 = 1u;
 const FLAG_NO_RECEIVE_SHADOW: u32 = 4u;
@@ -200,6 +203,19 @@ fn point_shadow_factor(slot: u32, light: vec3<f32>, p: vec3<f32>, n: vec3<f32>) 
     return s * 0.25;
 }
 
+// Whether light `i` reaches p, walls being in the way or not (1 = it does); soft over one direction.
+fn past_walls(i: u32, light: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
+    // (Off its own wall, by more than that wall comes nearer from one direction to the next.)
+    let d = p.xz + n.xz * 0.25 - light.xz;
+    let dist = length(d) * 0.97 - 0.06;
+    let way = (atan2(d.y, d.x) / 6.28318531 + 1.0) * f32(WALL_DIRECTIONS) - 0.5;
+    let low = floor(way);
+    let a = u32(low) % WALL_DIRECTIONS;
+    let b = (a + 1u) % WALL_DIRECTIONS;
+    let lit = step(vec2<f32>(dist), vec2<f32>(light_walls[i * WALL_DIRECTIONS + a], light_walls[i * WALL_DIRECTIONS + b]));
+    return mix(lit.x, lit.y, way - low);
+}
+
 fn view_dir(p: vec3<f32>) -> vec3<f32> {
     if (g.eye.w > 0.5) {
         return normalize(g.eye.xyz - p);
@@ -264,8 +280,12 @@ fn shade(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, emissive: f32, style: u3
         if (dist < r) {
             let ld = d / max(dist, 1e-4);
             var att = pow(clamp(1.0 - dist / r, 0.0, 1.0), 2.0);
-            if (pl.color.w > 0.5 && (flags & FLAG_NO_RECEIVE_SHADOW) == 0u) {
-                att *= point_shadow_factor(u32(pl.color.w - 0.5), pl.pos_radius.xyz, p, n);
+            if ((flags & FLAG_NO_RECEIVE_SHADOW) == 0u) {
+                if (pl.color.w > 0.5) {
+                    att *= point_shadow_factor(u32(pl.color.w - 0.5), pl.pos_radius.xyz, p, n);
+                } else {
+                    att *= past_walls(i, pl.pos_radius.xyz, p, n);
+                }
             }
             var k = max(dot(n, ld), 0.0) * att;
             if (style == 0u) {

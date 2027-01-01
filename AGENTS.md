@@ -161,7 +161,7 @@ setup); other crates only skip disk access there (the browser has no files) or p
 backend. Check it with `cargo clippy -p pav_app --target wasm32-unknown-unknown`. Headless
 Chromium runs it only with the right flags (WebGPU on SwiftShader); those and phone emulation are
 in `docs/REFERENCE.md`, "Browser and phones".
-Disk: cloud containers have a fixed allowance. Dev builds use line-table debug info; their
+Disk: cloud containers have a fixed allowance. Dev builds have no debug info (`Cargo.toml` says why); their
 incremental cache (an edit builds in seconds) takes 2-6 GB: `CARGO_INCREMENTAL=0` where that is too
 much. If the disk fills up, delete stale binaries in `target/debug/deps` (or run `cargo clean`).
 

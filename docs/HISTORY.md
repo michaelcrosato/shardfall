@@ -5,6 +5,18 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## Walls stop light, and an edit costs a tenth — 2027-01-01
+- **Every light is stopped by walls** (`pav_render/src/walls.rs`). Only the nearest four lights with `shadows` had
+  shadow maps; a lamp in a corridor lit the floors behind its walls, and pillars cast nothing. Now each light has the
+  distance to the nearest wall in 256 level directions, worked out on the processor (microseconds a light, kept while
+  light and walls stay) and compared in the scene shader. Walls are a level's blocks and solid decor a metre high and
+  more that reach past the light; what ends below it or begins above it lets it pass. No difference a `bench` shows.
+  Props, doors and characters still need a shadow map.
+- **An edit to a game's rules compiles in 10 to 45 processor seconds instead of 145** (7 s on a busy machine, not 34):
+  with line tables (`debug = "line-tables-only"`) a changed line had the whole of `pav_core` compiled again. The dev
+  profile has none now; a panic says its file and line all the same. Turning off optimisation between a crate's parts
+  (`lto = "off"`) saves as much but makes the simulation half again as slow.
+
 ## A run told in a page, and levels that say what is wrong with them — 2027-01-01
 What the second newcomer stumbled over (`docs/FEEDBACK.md`, Hollow Light), checked and fixed.
 - **`play bot=true log=true`**: what happened in a run, and when: each change of the game's `status`, each sound and

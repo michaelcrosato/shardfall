@@ -57,9 +57,10 @@ too_many_arguments = "allow"
 
 [profile.dev]
 opt-level = 1
-# Keeps the target folder small (cloud containers have a fixed disk allowance); backtraces
-# still show file:line.
-debug = "line-tables-only"
+# With line tables, one changed line has the whole of pav_core compiled again (145 processor seconds; without, 10 to 45).
+# A panic says its file and line without them; for a debugger or a backtrace with lines:
+# CARGO_PROFILE_DEV_DEBUG=line-tables-only.
+debug = false
 # An edit to a game's rules is playable in 6 seconds instead of 48. It keeps 2 GB in target/debug
 # (6 with the tests): where disk is short, CARGO_INCREMENTAL=0.
 incremental = true
@@ -80,7 +81,6 @@ strip = "debuginfo"
 # A page to try an edit in: seconds after one instead of a minute, for twice the size.
 [profile.page]
 inherits = "dev"
-debug = false
 
 # The browser page that goes out: optimised as one program and without names, a fifth less to
 # load for minutes more of building (`--quick` in the web build scripts takes `dist`).
