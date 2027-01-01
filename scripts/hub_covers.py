@@ -6,8 +6,8 @@ the UI grows with it. Chromium's emulated device scale would draw at half the si
 
 usage: python3 -P scripts/hub_covers.py PAGE.html OUT_DIR [--soft]   (-P, not -I: Playwright is a user package)
 
-0.jpg: the title over the plaza. 1.jpg, 2.jpg: play (the swarm, the
-town). It plays with keys and mouse as a player would, and leaves OUT_DIR/more/ with the other
+0.jpg: the title over the plaza. 1.jpg, 2.jpg: play (the Hollow King, the
+swarm). It plays with keys and mouse as a player would, and leaves OUT_DIR/more/ with the other
 moments it took of each, to pick a better one from. --soft draws with SwiftShader, without a GPU:
 a frame takes about a second, so every wait is ten times as long.
 """
@@ -74,9 +74,8 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=SOFT if soft else GPU)
         play(browser, page.as_uri(), slow, [((), None, None, 5)], out / "0.jpg", 0)
-        play(browser, page.as_uri() + "?scene=trial/swarm&seed=3", slow, fight(3, KEYS), out / "1.jpg", 0)
-        walk = [((), None, None, 3)] + [((k,), None, None, t) for k, t in [("KeyW", 1.2), ("KeyA", 0.7), ("KeyW", 0.8), ("KeyD", 0.6)]]
-        play(browser, page.as_uri() + "?scene=town&seed=5", slow, walk, out / "2.jpg", 3)
+        play(browser, page.as_uri() + "?scene=trial/hollow-king&seed=3", slow, fight(3.2, KEYS), out / "1.jpg", 3)
+        play(browser, page.as_uri() + "?scene=trial/swarm&seed=3", slow, fight(3, KEYS), out / "2.jpg", 0)
         browser.close()
 
 

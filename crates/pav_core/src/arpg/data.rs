@@ -107,6 +107,8 @@ pub enum Behavior {
     Blink,
     /// `count` small blasts scattered over `scatter` metres around the target.
     Rain,
+    /// Nothing of its own lands: it calls the fallen back (tricks.rs).
+    Call,
 }
 
 /// One skill (hero skill or monster attack). See game/skills.toml for the fields.
@@ -240,6 +242,8 @@ pub enum Archetype {
     Bomber,
     /// Hangs back and calls its brood.
     Summoner,
+    /// Runs from you, stopping for breath (tricks.rs).
+    Runner,
 }
 
 /// A monster family (game/monsters.toml).
@@ -258,6 +262,15 @@ pub struct FamilyDef {
     pub speed: f32,
     pub xp: f32,
     pub look: toml::Table,
+    /// What it can do besides its skills (`PowerKind`).
+    pub powers: Vec<super::powers::Power>,
+    /// How many make a pack (least, most), and who comes with them: `{ family = [least, most] }`.
+    pub pack: [u32; 2],
+    pub with: std::collections::BTreeMap<String, [u32; 2]>,
+    /// From this depth on.
+    pub from: u32,
+    /// What it asks of a player: said once, as their hero first meets it.
+    pub hint: String,
     /// Resolved at load.
     #[serde(skip)]
     pub puppet: PuppetDef,
@@ -279,6 +292,11 @@ impl Default for FamilyDef {
             speed: 1.0,
             xp: 1.0,
             look: toml::Table::new(),
+            powers: Vec::new(),
+            pack: [3, 5],
+            with: Default::default(),
+            from: 1,
+            hint: String::new(),
             puppet: PuppetDef::default(),
             skill_ids: Vec::new(),
         }
@@ -514,7 +532,7 @@ fn load_files() -> Result<Data, String> {
         for s in &f.skills {
             f.skill_ids.push(d.skill_id(s).ok_or_else(|| format!("monster '{k}': unknown skill '{s}'"))?);
         }
-        if f.skill_ids.is_empty() {
+        if f.skill_ids.is_empty() && !matches!(f.archetype, Archetype::Bomber | Archetype::Runner) {
             return Err(format!("monster '{k}' has no skills"));
         }
         d.families.push(f);

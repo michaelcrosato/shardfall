@@ -326,6 +326,16 @@ layer = [
   { wave = "fm", freq = 2093, fm = [3.4, 0.9, 0.05], decay = 0.13, volume = 0.10 },
   { wave = "fm", freq = 2794, fm = [3.4, 0.9, 0.06], delay = 0.045, decay = 0.22, volume = 0.10 },
 ]
+# A purse on six legs, running: gold shaken up and down.
+[sound.foe.runner]
+wet = 0.3
+vary = 0.05
+layer = [
+  { wave = "fm", freq = 1568, fm = [3.4, 1.1, 0.06], decay = 0.16, volume = 0.13 },
+  { wave = "fm", freq = 2093, fm = [3.4, 1.1, 0.06], delay = 0.09, decay = 0.16, volume = 0.13 },
+  { wave = "fm", freq = 1760, fm = [3.4, 1.1, 0.06], delay = 0.18, decay = 0.16, volume = 0.12 },
+  { wave = "fm", freq = 2637, fm = [3.4, 1.1, 0.06], delay = 0.27, decay = 0.4, volume = 0.13 },
+]
 [sound.loot]
 wet = 0.2
 layer = [{ wave = "sine", freq = [520, 390], decay = 0.08, volume = 0.10 }]

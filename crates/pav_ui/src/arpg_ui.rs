@@ -262,7 +262,7 @@ pub(crate) fn skill_icon(p: &egui::Painter, rect: Rect, key: &str, color: Color3
                 .collect();
             p.add(Shape::line(pts, st));
         }
-        Behavior::Buff => {
+        Behavior::Buff | Behavior::Call => {
             for k in 0..3 {
                 let rr = r * (0.35 + 0.3 * k as f32);
                 let pts: Vec<Pos2> = (0..=10)

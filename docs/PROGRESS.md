@@ -21,7 +21,7 @@ The current state, kept to one page because every session reads it (Claude Code 
   materials, 437 clips); looks, water, volumetric light; three playable characters.
 - **Controller first**: one controls table (`pav_ui::controls`), drawn prompts, D-pad menus, any
   pad, a TV's scale, touch; the DualSense's extras in 52in1.
-- **On 52in1** (`docs/AI_HUB.md`): one page plays every online mode and 21 challenges, couch co-op,
+- **On 52in1** (`docs/AI_HUB.md`): one page plays every online mode and 25 challenges, couch co-op,
   the player's settings and saves, any language; `scripts/hub-check.sh` runs the hub's own check.
 - Builds: one-file builds sent in chat, no hosted site (`CLAUDE.md`); Lite is frozen.
 
@@ -40,7 +40,7 @@ The current state, kept to one page because every session reads it (Claude Code 
   benchmark agent, and the triggers listed there, each with a small plan when it fires.
 
 ## Open issues
-- Balance: the `campaign` bot is through levels 1-12 in 27-56 game minutes on seeds 1-10 (2026-12-31),
+- Balance: the `campaign` bot is through levels 1-12 in 29-49 game minutes on seeds 1-12 (2026-12-31),
   by the luck of its finds; levels 4, 7, 8 and 10-12 are where an unlucky hero falls most.
 - Older known issues and limits: "Known issues and limits" in `docs/HISTORY.md`.
 

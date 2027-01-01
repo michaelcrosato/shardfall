@@ -473,8 +473,12 @@ pub(crate) fn spawn_pack(
     aggro: bool,
 ) -> Vec<EntityId> {
     let d = data();
-    let generated = rng.f32() < info.genome_share || info.families.is_empty();
-    let (spec, k, big) = if generated {
+    let here: Vec<&super::data::FamilyDef> =
+        info.families.iter().filter_map(|f| d.family(f)).filter(|f| f.from <= info.depth.max(1)).collect();
+    let generated = rng.f32() < info.genome_share || here.is_empty();
+    // (Who, how many, and who comes along.)
+    let mut band: Vec<(super::genome::MonsterSpec, u32)> = Vec::new();
+    if generated {
         let seed = ((rng.next_u32() as u64) << 16) | info.depth as u64;
         let total: f32 = info.elements.iter().sum::<f32>().max(1e-3);
         let mut pick = rng.f32() * total;
@@ -495,25 +499,28 @@ pub(crate) fn spawn_pack(
         match super::genome::Genome::generate(&d, seed, level, &opts) {
             Ok(gn) => {
                 let big = gn.puppet.scale > 1.3 || gn.archetype == "tank";
-                (gn.spec(&d), gn.pack, big)
+                let count = if big { 1 } else { ((3.0 + rng.below(3) as f32) * gn.pack).round().max(1.0) as u32 };
+                band.push((gn.spec(&d), count));
             }
             Err(_) => return Vec::new(),
         }
     } else {
-        let fam = info.families[rng.below(info.families.len() as u32) as usize].clone();
-        let Some(f) = d.family(&fam) else { return Vec::new() };
-        let k = if fam == "skitterer" { 2.0 } else { 1.0 };
-        (f.spec(), k, fam == "bonecrusher")
-    };
-    let count = if big { 1 } else { ((3.0 + rng.below(3) as f32) * k).round().max(1.0) as u32 };
+        let mut some = |[least, most]: [u32; 2]| least + rng.below(most.saturating_sub(least) + 1);
+        let n = some([0, here.len() as u32 - 1]);
+        let f = here[n as usize];
+        band.push((f.spec(), some(f.pack)));
+        for (k, n) in &f.with {
+            band.extend(d.family(k).map(|w| (w.spec(), some(*n))));
+        }
+    }
     let pack = g.next_pack;
     g.next_pack += 1;
     let mut out = Vec::new();
-    for i in 0..count {
+    for (i, spec) in band.iter().flat_map(|(spec, n)| (0..*n).map(move |_| spec)).enumerate() {
         let r = if rarity == Rarity::Rare && i > 0 { Rarity::Normal } else { rarity };
         let a = i as f32 * 2.4;
         let at = feet + Vec3::new(a.cos(), 0.0, a.sin()) * (0.6 + i as f32 * 0.4);
-        if let Some(id) = super::spawn_spec_into(sim, g, &spec, level, r, at, pack) {
+        if let Some(id) = super::spawn_spec_into(sim, g, spec, level, r, at, pack) {
             if let Some(b) = g.actors.get_mut(&id).and_then(|a| a.brain.as_mut()) {
                 b.aggro = aggro;
             }
@@ -1776,6 +1783,18 @@ impl<'a> Builder<'a> {
                         }
                     }
                 }
+            }
+        }
+        // Now and then something golden is about.
+        let quiet: Vec<usize> =
+            (0..self.layout.rooms.len()).filter(|i| *i != self.layout.start && *i != self.layout.exit).collect();
+        if depth >= 2 && !quiet.is_empty() && self.chance(0.3) {
+            let room = quiet[self.rng.below(quiet.len() as u32) as usize];
+            if let (Some(at), Some(f)) = (self.spot(room, 1.5, 3.0), data().family("gilded_scarab")) {
+                let g = self.game.as_mut().unwrap();
+                let pack = g.next_pack;
+                g.next_pack += 1;
+                super::spawn_spec_into(self.sim, g, &f.spec(), level, Rarity::Normal, Vec3::new(at.x, 0.1, at.y), pack);
             }
         }
         // The boss waits at the exit.

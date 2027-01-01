@@ -247,6 +247,75 @@ way = [[0, 11], [5.5, 6.2], [6, -11.2]]
 gates = [[-6, 6, -6, -7.5], [0, 5, -4, -12], [6, 6, 6, -7.5]]
 mark_glow = true
 
+[[trial]]
+id = "scarab"
+kind = "moment"
+verb = "catch"
+seconds = 14
+goal = "defeat"
+level = 12
+text = "Catch the gilded scarab"
+theme = "sunken_temple"
+rooms = [[-12, -10, 12, 10]]
+hero = [0, 7]
+walls = [[-6, -4, -4.6, 3, 1.4], [4.6, -3, 6, 4, 1.4], [-2, -5.4, 2, -4.2, 1.4]]
+foes = [{ family = ["gilded_scarab"], at = [0, -6.4], n = 1, level = 7, awake = true }]
+
+[[trial]]
+id = "gravecaller"
+kind = "moment"
+verb = "defeat"
+seconds = 15
+goal = "defeat"
+level = 15
+text = "Fell the gravecaller, then its dead"
+theme = "bone_crypts"
+rooms = [[-12, -11, 12, 11]]
+hero = [0, 7]
+foes = [
+  { family = ["ghoul"], at = [0, -1], n = 6, level = 9, awake = true },
+  { family = ["gravecaller"], at = [0, -9], n = 1, level = 9, awake = true },
+]
+
+[[trial]]
+id = "mounds"
+kind = "moment"
+verb = "sneak"
+seconds = 12
+goal = "reach"
+level = 8
+fragile = true
+text = "Cross without waking what lies beneath"
+theme = "overgrown_ruins"
+rooms = [[-9, -14, 9, 14]]
+hero = [0, 12]
+way = [[0, 12], [-1.2, 8.6], [5.4, 3.6], [5.6, 0.2], [-1.2, -3.4], [-5.2, -7], [0, -11.8]]
+foes = [
+  { family = ["lurker"], at = [4.6, 8.4], n = 1, level = 9, awake = false },
+  { family = ["lurker"], at = [-6.2, 7.6], n = 1, level = 9, awake = false },
+  { family = ["lurker"], at = [0.2, 2.6], n = 1, level = 9, awake = false },
+  { family = ["lurker"], at = [-6.4, 1.2], n = 1, level = 9, awake = false },
+  { family = ["lurker"], at = [4.4, -5.6], n = 1, level = 9, awake = false },
+  { family = ["lurker"], at = [-0.4, -7.8], n = 1, level = 9, awake = false },
+]
+
+[[trial]]
+id = "fusewicks"
+kind = "moment"
+verb = "destroy"
+seconds = 13
+goal = "defeat"
+level = 10
+text = "Lead the walking bombs into the pack"
+theme = "ashen_halls"
+rooms = [[-11, -11, 11, 11]]
+hero = [0, 6]
+foes = [
+  { family = ["ghoul"], at = [0, -5], n = 9, level = 7, awake = false, spread = 0.7 },
+  { family = ["fusewick"], at = [-8, 9], n = 3, level = 4, awake = true, spread = 0.9 },
+  { family = ["fusewick"], at = [8, 9], n = 3, level = 4, awake = true, spread = 0.9 },
+]
+
 # ------------------------------------------------------------------------------------- Shorts
 [[trial]]
 id = "way-down"

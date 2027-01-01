@@ -4,8 +4,16 @@
 # body       biped | spider | lizard | beetle | blob (the puppet skeleton)
 # archetype  melee (close in and hit) | ranged (keep distance, strafe, shoot) | charger
 #            (close in, then charge through)
+#            | swarm | skirmisher (in, strike, out) | caster | summoner | bomber (runs at
+#            you and is gone with a bang) | runner (away from you)
 # skills     keys from skills.toml; the brain picks whichever is ready and in range
 # life / damage / speed / xp   multipliers on the level's base values
+# powers     what it does besides (arpg/tricks.rs): { kind = "guard", a = percent stopped, b = arc },
+#            raise (a = their life, b = every s), ambush (a = m), hoard (a = piles, b = s), powder
+#            (a = percent of a hero's life, b = m), or any power of uniques.toml
+# pack       [least, most] of them together; with = { family = [least, most] } others along
+# from       the first depth it is met at
+# hint       how to fight it, said once: the first time a hero meets one
 # look       any puppet setting over the body plan's preset (colours, proportions, weapon)
 
 [ghoul]
@@ -37,6 +45,7 @@ name = "Bonecrusher"
 body = "biped"
 archetype = "melee"
 skills = ["smash", "claw"]
+pack = [1, 1]
 scale = 1.45
 life = 2.8
 damage = 1.7
@@ -64,6 +73,7 @@ name = "Skitterer"
 body = "spider"
 archetype = "melee"
 skills = ["bite"]
+pack = [6, 10]
 scale = 0.75
 life = 0.45
 damage = 0.6
@@ -138,16 +148,19 @@ weapon = { kind = "staff", color = "#ff8a3a", grip = "#3a2a22", glow = 1.2 }
 gear = { helm = "hood", helm_color = "#5a1714", cape = 0.9, cape_color = "#4a100e", belt = "#e8a23a" }
 parts = [{ kind = "orbs", count = 2, size = 0.6, color = "#ff9a3a", glow = 2.0 }]
 
-# Behind its shield, until the cold bursts out of it.
+# Behind its shield, until the cold bursts out of it: get round it, or strike while it swings.
 [rimeguard]
 name = "Rimeguard"
 body = "biped"
 archetype = "melee"
 skills = ["claw", "frost_nova"]
+powers = [{ kind = "guard", a = 75, b = 150 }]
+hint = "Rimeguard: get behind its shield, or strike as it swings"
+pack = [2, 3]
 scale = 1.15
-life = 1.9
+life = 1.6
 damage = 0.8
-speed = 0.8
+speed = 0.75
 xp = 1.8
 
 [rimeguard.look]
@@ -160,6 +173,9 @@ accent = "#7f9db4"
 torso_radius = 0.22
 weapon = { kind = "mace", color = "#9fc4dc", grip = "#38485a", offhand = "shield", offhand_color = "#6f94b0" }
 gear = { helm = "great", helm_color = "#7f9db4", pauldrons = 1.0, armor_color = "#7f9db4", belt = "#38485a" }
+idle_clip = "MESH2MOTION/Idle_Shield"
+walk_clip = "STYLE100/ShieldedLeft_Walk"
+run_clip = "STYLE100/ShieldedLeft_Walk"
 
 # Stands well back while the sky turns green.
 [bog_witch]
@@ -182,3 +198,85 @@ lean = 1.3
 weapon = { kind = "staff", color = "#a8e04a", grip = "#4a3a2a", glow = 1.0 }
 gear = { helm = "hood", helm_color = "#3a2c48", cape = 0.7, cape_color = "#2e223a" }
 parts = [{ kind = "hair", size = 1.1, color = "#c9d6b8" }]
+
+# Stands behind the others and calls them back when they fall. It goes first, or nothing stays down.
+[gravecaller]
+name = "Gravecaller"
+body = "biped"
+archetype = "caster"
+skills = ["bone_shard"]
+powers = [{ kind = "raise", a = 50, b = 5 }]
+hint = "Gravecaller: it raises the dead, so fell it first"
+pack = [1, 1]
+with = { ghoul = [3, 5] }
+from = 3
+scale = 1.12
+life = 1.1
+damage = 0.7
+speed = 0.75
+xp = 2.6
+
+[gravecaller.look]
+skin = "#cfd6c2"
+shirt = "#23302b"
+pants = "#1b2521"
+shoes = "#141b18"
+eyes = "#7dff8a"
+lean = 0.7
+torso_radius = 0.16
+head_radius = 0.17
+weapon = { kind = "staff", color = "#7dff8a", grip = "#d8d2bd", glow = 1.8 }
+gear = { helm = "hood", helm_color = "#1d2924", cape = 1.1, cape_color = "#16201c", belt = "#c9c2a8" }
+parts = [{ kind = "orbs", count = 3, size = 0.5, color = "#7dff8a", glow = 2.4 }]
+idle_clip = "MESH2MOTION/Idle_Torch"
+walk_clip = "STYLE100/RaisedRightArm_Walk"
+death_clip = "MESH2MOTION/Death_C"
+attack_clips = { raise_dead = "MESH2MOTION/Zombie Yell", bone_shard = "QUATERNIUS/Spell_Simple_Shoot" }
+
+# A spider that waits under the floor, a low mound of turned earth over it, and bursts out.
+[lurker]
+name = "Lurker"
+body = "spider"
+archetype = "skirmisher"
+skills = ["bite"]
+powers = [{ kind = "ambush", a = 3.4 }]
+hint = "Lurkers: they wait under the mounds of earth"
+pack = [2, 4]
+from = 2
+scale = 1.2
+life = 1.0
+damage = 1.1
+speed = 1.15
+xp = 1.2
+look = { skin = "#6e5a3c", shirt = "#8a7048", accent = "#e0b868", eyes = "#ff8a3a", parts = [{ kind = "mandibles", size = 1.5, color = "#e0b868" }, { kind = "spikes", count = 4, size = 0.8, color = "#4a3a26" }] }
+
+# A bomb that hops. Down it goes off, and hurts whoever is near: its own friends the most.
+[fusewick]
+name = "Fusewick"
+body = "blob"
+archetype = "bomber"
+powers = [{ kind = "powder", a = 15, b = 3.3 }]
+hint = "Fusewick: it blows up, so fell it among its friends"
+pack = [2, 3]
+with = { skitterer = [2, 4] }
+from = 2
+scale = 0.72
+life = 0.4
+speed = 1.2
+xp = 0.7
+look = { skin = "#2a2a34", shirt = "#2a2a34", accent = "#ffb03a", eyes = "#ffcf5a", parts = [{ kind = "spikes", count = 1, size = 0.9, color = "#c9a36a" }, { kind = "orbs", count = 1, size = 0.7, color = "#ffb03a", glow = 3.5 }] }
+
+# Made of gold, and gone with it in a moment. (Not one of a theme's: a level may have one.)
+[gilded_scarab]
+name = "Gilded Scarab"
+body = "beetle"
+archetype = "runner"
+powers = [{ kind = "hoard", a = 6, b = 18 }]
+hint = "A Gilded Scarab! Catch it before it digs in"
+pack = [1, 1]
+from = 2
+scale = 0.85
+life = 3.2
+speed = 1.55
+xp = 3.0
+look = { skin = "#e8b83a", shirt = "#ffd45a", accent = "#fff1b0", eyes = "#ff4a6a", parts = [{ kind = "plates", count = 3, size = 1.1, color = "#ffd45a", glow = 0.5 }, { kind = "horns", size = 1.2, color = "#fff1b0", glow = 0.4 }] }

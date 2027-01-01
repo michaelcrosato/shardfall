@@ -77,6 +77,8 @@ pub struct Hero {
     /// The bounty they are on, and how many they have done.
     pub bounty: Option<super::bounty::Bounty>,
     pub bounties: u32,
+    /// The families they have met that say something of themselves (`FamilyDef::hint`).
+    pub met: std::collections::BTreeSet<String>,
 }
 
 impl Default for Hero {
@@ -131,6 +133,7 @@ impl Default for Hero {
             max_depth: 0,
             bounty: None,
             bounties: 0,
+            met: Default::default(),
         }
     }
 }

@@ -436,7 +436,7 @@ pub fn roll_damage(g: &Game, sim: &mut Sim, id: EntityId, def: &SkillDef, mult: 
 fn targets(g: &Game, sim: &Sim, team: Team, pred: impl Fn(Vec3, f32) -> bool) -> Vec<(EntityId, Vec3)> {
     g.actors
         .iter()
-        .filter(|(_, a)| !a.dead && team.hostile(a.team))
+        .filter(|(_, a)| !a.dead && a.tricks.under.is_none() && team.hostile(a.team))
         .filter_map(|(id, a)| {
             let (feet, _) = feet_of(sim, *id)?;
             pred(feet, a.radius).then_some((*id, feet))
@@ -748,6 +748,7 @@ pub(crate) fn fire_cast(
             center = c.target;
             events.push(SimEvent::Spell { pos: feet, element: def.element as u8 });
         }
+        Behavior::Call => super::tricks::raise(g, sim, id, events),
         Behavior::Blink => {
             let to = flat(c.target - feet);
             let len = to.length().min(def.range);
@@ -1078,7 +1079,7 @@ pub fn telegraph(a: &Actor, c: &Cast, feet: Vec3) -> Option<Telegraph> {
             length: 1.2 + def.count.max(1) as f32 * def.radius * 1.45,
             width: def.radius * 2.0,
         },
-        Behavior::Blink => return None,
+        Behavior::Blink | Behavior::Call => return None,
     };
     Some(Telegraph { shape, progress, color: if def.color == "#ffffff" { [1.0, 0.25, 0.15] } else { def.rgb() } })
 }

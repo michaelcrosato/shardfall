@@ -42,10 +42,21 @@ pub enum PowerKind {
     Summon,
     /// Below a% life: b% more damage and faster attacks.
     Enrage,
+    // The tricks (tricks.rs).
+    /// Blows from the front (an arc of b degrees) do a% less, except while it swings.
+    Guard,
+    /// Calls the fallen back, with a% of their life, every b seconds.
+    Raise,
+    /// Waits under the floor until somebody is a metres away.
+    Ambush,
+    /// Runs off with the gold: a piles fall as it is hurt, and after b seconds it is gone.
+    Hoard,
+    /// Once down it blows up, b metres wide, and hurts everyone: a% of a hero's life.
+    Powder,
 }
 
 impl PowerKind {
-    pub const ALL: [PowerKind; 20] = [
+    pub const ALL: [PowerKind; 25] = [
         PowerKind::CorpseBurst,
         PowerKind::FrostCrits,
         PowerKind::BloodMagic,
@@ -66,6 +77,11 @@ impl PowerKind {
         PowerKind::DeathBurst,
         PowerKind::Summon,
         PowerKind::Enrage,
+        PowerKind::Guard,
+        PowerKind::Raise,
+        PowerKind::Ambush,
+        PowerKind::Hoard,
+        PowerKind::Powder,
     ];
 }
 
@@ -112,6 +128,11 @@ impl Power {
             PowerKind::DeathBurst => "power.death_burst",
             PowerKind::Summon => "power.summon",
             PowerKind::Enrage => "power.enrage",
+            PowerKind::Guard => "power.guard",
+            PowerKind::Raise => "power.raise",
+            PowerKind::Ambush => "power.ambush",
+            PowerKind::Hoard => "power.hoard",
+            PowerKind::Powder => "power.powder",
             PowerKind::Convert => {
                 let e = super::data::Element::ALL[(self.a.max(0.0) as usize).min(4)];
                 return crate::lines::logical("power.convert", &[("element", super::lines::element_name(e).into())]);

@@ -5,6 +5,38 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## New foes, each with a question — 2026-12-31
+Ten families of monsters differed in speed, reach and life, and all had one answer: more blows. Five new
+ones each ask for something else (`arpg/tricks.rs`).
+- **Rimeguard** (it was there, its shield a decoration): three quarters of a blow from the front is stopped,
+  none from behind or while it swings, and it turns slower than a hero gets round it. **Gravecaller**: raises
+  the fallen of its band, each once, with half their life and nothing to give. **Lurker**: waits under the
+  floor, a mound of earth over it; the ground bursts half a second after somebody comes near. **Fusewick**:
+  a bomb that hops; down it goes off, and hurts its friends five times as much as the hero. **Gilded
+  Scarab**: on three levels in ten; runs from whoever comes, sheds gold as it is hurt, leaves treasure when
+  it is caught and is gone after 18 seconds.
+- **They are powers** (`PowerKind::{Guard, Raise, Ambush, Hoard, Powder}`), so a family (`powers` in
+  `game/monsters.toml`), an affix, a boss or a genome can have any of them. Families say how many make a
+  pack (`pack`), who comes with them (`with`) and from which depth (`from`); two of them were special cases
+  in the code before.
+- **The first of its kind says how to fight it**, once per hero (`hint`, `Hero::met`): "Gravecaller: it
+  raises the dead, so fell it first".
+- **Four challenges more** on 52in1 and in the plaza's hourglass, two with verbs of their own (catch,
+  sneak): 25 now.
+- **Nobody stays wedged** (`character.rs`, `held`). On more seeds the campaign bot stood still on a frozen
+  level, and so would a player have: between a wall and a low block, the round foot of a character rests on
+  both, and rapier's controller finds no way out, on plain floor in two directions of eight, on ice in none
+  (only a dodge got away). After six ticks of pushing for nothing a character is lifted a step, moved
+  across and set down again, if it comes down on something flat or no higher than it was. Every character of
+  every game has it.
+- The bot itself also hung in two places: out of a corner and back in exactly a second, for good (no two of
+  its tries are alike now), and into the same hole in a crumbled floor (it plans round holes now). Twelve
+  seeds of twelve finish the twelve levels, in 29-49 minutes.
+- `scripts/hub-publish.sh` puts a build on 52in1 in one step, and pushes nothing unless the commit holds
+  the whole change and the hub's tests pass. (By hand, a path that was gone made `git add` add nothing, and
+  the first commit for v12 only took v11 away. The next, a minute later, held the page, and the site went
+  from one to the other.)
+
 ## The audit, round three: everyone in a party, and edits in six seconds — 2026-12-31
 Gemini 4 Carbon read and ran the engine and reported 19 findings; each was run again here, and all held, three of
 them only in part. A newcomer (an agent with only `docs/MAKE_A_GAME.md`) then built a game with boats, two places and

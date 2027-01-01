@@ -76,6 +76,14 @@ impl Brain {
         if self.arch == Archetype::Bomber && dist <= reach + 0.7 {
             return Decision { move_dir: Vec2::ZERO, cast: None, detonate: true };
         }
+        // Runners run, and stop for breath: two seconds and a half, and not quite one.
+        if self.arch == Archetype::Runner {
+            self.wait -= dt;
+            if self.wait < -0.8 {
+                self.wait = rng.range(2.2, 2.9);
+            }
+            return Decision { move_dir: if self.wait > 0.0 { -dir } else { Vec2::ZERO }, cast: None, detonate: false };
+        }
         // Skirmishers back off after striking.
         if self.arch == Archetype::Skirmisher && self.wait > 0.0 {
             self.wait -= dt;
@@ -111,6 +119,7 @@ impl Brain {
             }
         }
         let move_dir = match self.arch {
+            Archetype::Runner => -dir,
             Archetype::Melee | Archetype::Charger | Archetype::Swarm | Archetype::Bomber | Archetype::Skirmisher => {
                 if dist > reach * 0.9 + 0.3 { dir } else { Vec2::ZERO }
             }
