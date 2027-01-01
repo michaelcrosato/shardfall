@@ -183,6 +183,17 @@ pub fn suggestion<'a>(input: &str, candidates: impl IntoIterator<Item = &'a str>
     did_you_mean(input, candidates).map(|best| format!("did you mean \"{best}\"?"))
 }
 
+/// `unknown slot 'glove' — did you mean "gloves"?`; with nothing near, the names there are, if they are few.
+pub fn unknown<'a>(what: &str, given: &str, names: impl IntoIterator<Item = &'a str>) -> String {
+    let names: Vec<&str> = names.into_iter().filter(|n| !n.is_empty()).collect();
+    let help = match suggestion(given, names.iter().copied()) {
+        Some(near) => format!(" — {near}"),
+        None if names.len() <= 30 => format!(" ({})", names.join(", ")),
+        None => String::new(),
+    };
+    format!("unknown {what} '{given}'{help}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

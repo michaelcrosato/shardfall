@@ -4,8 +4,10 @@
 //! browser's local storage, where 52in1 carries them from device to device (AI Hub Saves v1,
 //! docs/AI_HUB.md). The hero is written after every step forward and as the page is hidden, never
 //! before play begins (`Keeper`), and read whenever a game scene starts. A save this build can't
-//! read stays as it is until the player agrees to replace it.
+//! read stays as it is until the player agrees to replace it. What the storage won't take (it is full, or
+//! closed to the game) is kept here and stays what the player has, in any scene, until it goes through.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -34,17 +36,42 @@ pub struct Best {
 }
 
 /// Text kept under a name: a file beside the executable, or an item of the browser's storage.
-struct Slot(std::borrow::Cow<'static, str>);
+#[derive(Clone)]
+struct Slot(Cow<'static, str>);
 
 const fn slot(name: &'static str) -> Slot {
-    Slot(std::borrow::Cow::Borrowed(name))
+    Slot(Cow::Borrowed(name))
 }
+
+/// What the storage didn't take, by name, until it does.
+static WAITING: Mutex<BTreeMap<Cow<'static, str>, String>> = Mutex::new(BTreeMap::new());
 
 const HERO: Slot = slot("shardfall_save");
 const BEST: Slot = slot("shardfall_best");
 const PREFS: Slot = slot("shardfall_prefs");
 
 impl Slot {
+    fn waiting(&self) -> Option<String> {
+        WAITING.lock().unwrap().get(&self.0).cloned()
+    }
+
+    /// What was put here last, whether the storage took it or not.
+    fn get(&self) -> Option<String> {
+        self.waiting().or_else(|| self.read())
+    }
+
+    /// Keeps `text`; whether the storage took it.
+    fn put(&self, text: &str) -> bool {
+        let kept = self.write(text);
+        let mut waiting = WAITING.lock().unwrap();
+        if kept {
+            waiting.remove(&self.0);
+        } else if waiting.insert(self.0.clone(), text.into()).is_none() {
+            log::warn!("{} could not be saved: it is tried again", self.0);
+        }
+        kept
+    }
+
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     fn path(&self) -> std::path::PathBuf {
         crate::boot::exe_dir().join(format!("{}.json", self.0))
@@ -92,17 +119,15 @@ impl Slot {
     }
 }
 
-/// The hero as it was last read or written here.
+/// The hero as the storage has it.
 #[derive(Default)]
 struct Stored {
     text: Option<String>,
     /// Something is there that this build can't read: nothing is written over it.
     unreadable: bool,
-    /// The last write failed (and was logged).
-    full: bool,
 }
 
-static STORED: Mutex<Stored> = Mutex::new(Stored { text: None, unreadable: false, full: false });
+static STORED: Mutex<Stored> = Mutex::new(Stored { text: None, unreadable: false });
 
 /// What there is to go on with.
 pub enum Saved {
@@ -122,11 +147,11 @@ fn parse(text: &str) -> Result<(Hero, BTreeMap<String, Hero>), String> {
 
 /// The saved hero and the others waiting in the hall.
 pub fn load() -> Saved {
-    let text = HERO.read();
+    let (waiting, text) = (HERO.waiting(), HERO.read());
     let mut stored = STORED.lock().unwrap();
     stored.unreadable = false;
     stored.text = text;
-    match stored.text.as_deref().map(parse) {
+    match waiting.as_deref().or(stored.text.as_deref()).map(parse) {
         None => Saved::Nothing,
         Some(Ok((hero, roster))) => Saved::Hero(Box::new(hero), roster),
         Some(Err(e)) => {
@@ -142,10 +167,24 @@ pub fn unreadable() -> bool {
     STORED.lock().unwrap().unreadable
 }
 
-/// The last save didn't go through (the storage is full, or closed to the game): it is tried
-/// again while playing.
+/// The hero isn't saved: the storage is full, or closed to the game. It is tried again.
 pub fn failing() -> bool {
-    STORED.lock().unwrap().full
+    HERO.waiting().is_some()
+}
+
+/// Something isn't saved: `save_from` tries it again, whatever is being played by now.
+pub fn behind() -> bool {
+    !WAITING.lock().unwrap().is_empty()
+}
+
+fn retry() {
+    let waiting = WAITING.lock().unwrap().clone();
+    for (name, text) in waiting {
+        let hero = name == HERO.0;
+        if Slot(name).put(&text) && hero {
+            STORED.lock().unwrap().text = Some(text);
+        }
+    }
 }
 
 /// Writes the hero and the others waiting in the hall; true when they are kept.
@@ -157,18 +196,14 @@ pub fn write(hero: &Hero, roster: &BTreeMap<String, Hero>) -> bool {
         return false;
     }
     if stored.text.as_ref() == Some(&text) {
-        stored.full = false;
+        WAITING.lock().unwrap().remove(&HERO.0);
         return true;
     }
-    if !HERO.write(&text) {
-        if !std::mem::replace(&mut stored.full, true) {
-            log::warn!("the hero could not be saved");
-        }
-        return false;
+    let kept = HERO.put(&text);
+    if kept {
+        stored.text = Some(text);
     }
-    stored.full = false;
-    stored.text = Some(text);
-    true
+    kept
 }
 
 /// The player starts anew, over whatever is there: the next save takes its place.
@@ -176,6 +211,7 @@ pub fn replace() {
     let mut stored = STORED.lock().unwrap();
     stored.unreadable = false;
     stored.text = None;
+    WAITING.lock().unwrap().remove(&HERO.0);
 }
 
 /// Where a game of `pav_core::games` keeps its own (`Game::keep`): `<key>_save`.
@@ -184,13 +220,15 @@ fn kept(key: &str) -> Slot {
 }
 
 /// Saves the running game's hero, where it is the player's own, a run's best, or what a `games`
-/// game keeps.
+/// game keeps; and what there was no room for before.
 pub fn save_from(sim: &pav_core::Sim) {
+    retry();
     if let Some((key, Some(v))) = sim.play().map(|g| (g.key(), g.keep())) {
-        static LAST: Mutex<String> = Mutex::new(String::new());
-        let (text, mut last) = (v.to_string(), LAST.lock().unwrap());
-        if *last != text && kept(key).write(&text) {
-            *last = text;
+        static LAST: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+        let (new, mut last) = ((key.to_string(), v.to_string()), LAST.lock().unwrap());
+        if *last != new {
+            kept(key).put(&new.1);
+            *last = new;
         }
     }
     let Some(g) = &sim.state.game else { return };
@@ -205,7 +243,7 @@ pub fn save_from(sim: &pav_core::Sim) {
 /// Puts what was saved into a freshly built game scene: the player's hero, a run's best.
 pub fn restore_into(sim: &mut pav_core::Sim) -> Option<u32> {
     if let Some(g) = &mut sim.state.play
-        && let Some(v) = kept(g.key()).read().and_then(|t| serde_json::from_str(&t).ok())
+        && let Some(v) = kept(g.key()).get().and_then(|t| serde_json::from_str(&t).ok())
     {
         g.restore(&v);
     }
@@ -222,23 +260,21 @@ pub fn restore_into(sim: &mut pav_core::Sim) -> Option<u32> {
 }
 
 pub fn best() -> Best {
-    BEST.read().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    BEST.get().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// Keeps a run's best (never a lower one over it, nor anything over a newer build's); true when
-/// there is nothing left to keep.
-fn keep_best(run: u32) -> bool {
+/// Keeps a run's best (never a lower one over it, nor anything over a newer build's).
+fn keep_best(run: u32) {
     let old = best();
-    if run <= old.run || old.version > VERSION {
-        return true;
+    if run > old.run && old.version <= VERSION {
+        BEST.put(&serde_json::to_string(&Best { version: VERSION, run }).unwrap_or_default());
     }
-    let b = Best { version: VERSION, run };
-    BEST.write(&serde_json::to_string(&b).unwrap_or_default())
 }
 
-/// Decides when the hero is written while playing: within a second of a step forward (a level,
-/// a find, a purchase, a skill or passive, another place), and every ten seconds while anything
-/// else changes (gold, kills, experience) or the last save didn't go through.
+/// Decides when the hero is written while playing: at every step forward (a level, a find, a purchase,
+/// a skill or passive, another place), at once (a burst of them five times a second: a full save takes a
+/// millisecond), and every ten seconds while anything else changes (gold, kills, experience) or the
+/// last save didn't go through.
 #[derive(Default)]
 pub struct Keeper {
     seen: Option<Seen>,
@@ -257,12 +293,9 @@ impl Keeper {
     /// Called every frame of a game, `now` in seconds: whether to save.
     pub fn due(&mut self, g: &GameFrame, now: f64) -> bool {
         if let Some(run) = g.trial.as_ref().and_then(|t| t.run) {
-            // (At once; where that fails, again each second.)
-            if run.beaten && run.best > self.run && now >= self.last {
-                match keep_best(run.best) {
-                    true => self.run = run.best,
-                    false => self.last = now + 1.0,
-                }
+            if run.beaten && run.best > self.run {
+                keep_best(run.best);
+                self.run = run.best;
             }
             return false;
         }
@@ -280,7 +313,7 @@ impl Keeper {
             (seen.step, self.waiting) = (new.step, true);
         }
         let since = now - self.last;
-        let due = (self.waiting && since >= 1.0) || ((seen.rest != new.rest || failing()) && since >= 10.0);
+        let due = (self.waiting && since >= 0.2) || ((seen.rest != new.rest || failing()) && since >= 10.0);
         if due {
             (seen.rest, self.waiting, self.last) = (new.rest, false, now);
         }
@@ -388,10 +421,31 @@ mod tests {
         pub static SHELF: std::cell::RefCell<Shelf> = Default::default();
     }
 
+    /// The storage is one for the program: one test at a time, from nothing.
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        WAITING.lock().unwrap().clear();
+        *STORED.lock().unwrap() = Stored::default();
+        SHELF.with_borrow_mut(|s| *s = Shelf::default());
+        one
+    }
+
+    fn full(v: bool) {
+        SHELF.with_borrow_mut(|s| s.full = v);
+    }
+
+    fn saved_level() -> Option<u32> {
+        match load() {
+            Saved::Hero(h, _) => Some(h.level),
+            _ => None,
+        }
+    }
+
     #[test]
     fn a_save_that_fails_is_tried_again_until_it_goes_through() {
         use pav_core::arpg::HeroHud;
-        let full = |v| SHELF.with_borrow_mut(|s| s.full = v);
+        let _one = alone();
         let mut sim = pav_core::Sim::new("town", 1).unwrap();
         let mut k = Keeper::default();
         let play = |sim: &mut pav_core::Sim, k: &mut Keeper, from: u32, to: u32| {
@@ -407,35 +461,69 @@ mod tests {
         full(true);
         sim.state.game.as_mut().unwrap().hero.level = 5;
         play(&mut sim, &mut k, 5, 30);
-        assert!(failing() && matches!(load(), Saved::Nothing), "it says so");
+        assert!(failing() && HERO.read().is_none(), "it says so");
         full(false);
         play(&mut sim, &mut k, 30, 60);
         assert!(!failing());
-        assert!(matches!(load(), Saved::Hero(h, _) if h.level == 5), "and nothing was lost");
+        assert_eq!(saved_level(), Some(5), "and nothing was lost");
         let tries = SHELF.with_borrow(|s| s.tries);
         play(&mut sim, &mut k, 60, 90);
         assert_eq!(SHELF.with_borrow(|s| s.tries), tries, "nothing changed, nothing written");
     }
 
+    /// No room on the device: the hero goes from place to place as they are, not as they were last saved, and
+    /// is saved as soon as there is room, from wherever the player is then.
+    #[test]
+    fn what_could_not_be_saved_is_still_what_the_player_has() {
+        let _one = alone();
+        let hero = |sim: &pav_core::Sim| sim.state.game.as_ref().unwrap().hero.clone();
+        let mut sim = pav_core::Sim::new("town", 1).unwrap();
+        sim.state.game.as_mut().unwrap().hero.gold = 100;
+        save_from(&sim);
+        full(true);
+        sim.state.game.as_mut().unwrap().hero.gold = 300;
+        save_from(&sim);
+        assert!(failing() && behind());
+        // Another scene, as the app loads it.
+        let mut next = pav_core::Sim::new("level/1", 1).unwrap();
+        restore_into(&mut next);
+        assert_eq!(hero(&next).gold, 300);
+        save_from(&next);
+        assert!(failing(), "and it still says so");
+        // To a trial, with a hero of its own; the player's is saved from there.
+        let trial = pav_core::Sim::new("trial/pack", 1).unwrap();
+        full(false);
+        save_from(&trial);
+        assert!(!failing() && !behind());
+        let mut town = pav_core::Sim::new("town", 1).unwrap();
+        restore_into(&mut town);
+        assert_eq!(hero(&town).gold, 300);
+        // So with what a game of the hook keeps.
+        full(true);
+        kept("starter").put("7");
+        assert_eq!((kept("starter").get().as_deref(), kept("starter").read()), (Some("7"), None));
+        full(false);
+        save_from(&trial);
+        assert_eq!(kept("starter").read().as_deref(), Some("7"));
+    }
+
     #[test]
     fn a_runs_best_is_kept_as_the_page_goes_and_after_a_failure() {
+        let _one = alone();
         let mut sim = pav_core::Sim::new("trials", 1).unwrap();
         let g = sim.state.game.as_mut().unwrap();
         let run = g.run.as_mut().unwrap();
         (run.cleared, run.best, run.beaten) = (4, 4, true);
         save_from(&sim);
         assert_eq!(best().run, 4);
-        SHELF.with_borrow_mut(|s| s.full = true);
+        full(true);
         sim.state.game.as_mut().unwrap().run.as_mut().unwrap().best = 6;
         let frame = sim.frame().game.unwrap();
-        let mut k = Keeper::default();
-        k.due(&frame, 1.0);
-        assert_eq!(best().run, 4);
-        SHELF.with_borrow_mut(|s| s.full = false);
-        k.due(&frame, 1.5);
-        assert_eq!(best().run, 4, "each second, not each frame");
-        k.due(&frame, 2.1);
-        assert_eq!(best().run, 6);
+        Keeper::default().due(&frame, 1.0);
+        assert!(behind() && best().run == 6 && !BEST.read().unwrap().contains('6'));
+        full(false);
+        save_from(&sim);
+        assert!(!behind() && BEST.read().unwrap().contains('6'));
     }
 
     #[test]
@@ -456,16 +544,17 @@ mod tests {
     }
 
     #[test]
-    fn steps_are_saved_within_a_second_and_the_rest_now_and_then() {
+    fn steps_are_saved_at_once_and_the_rest_now_and_then() {
         use pav_core::arpg::HeroHud;
         let frame = |level, kills| GameFrame { hero: Some(HeroHud { level, kills, ..Default::default() }), ..Default::default() };
         let mut k = Keeper::default();
         assert!(!k.due(&frame(1, 0), 20.0), "arriving is no step");
-        assert!(!k.due(&frame(2, 3), 20.5));
         assert!(k.due(&frame(2, 3), 21.0), "a level is");
-        assert!(!k.due(&frame(2, 9), 24.0), "kills wait");
-        assert!(k.due(&frame(2, 9), 31.0));
-        assert!(!k.due(&frame(2, 9), 90.0), "nothing changed");
+        assert!(!k.due(&frame(3, 3), 21.1), "two in one go wait for each other");
+        assert!(k.due(&frame(3, 3), 21.25));
+        assert!(!k.due(&frame(3, 9), 24.0), "kills wait");
+        assert!(k.due(&frame(3, 9), 32.0));
+        assert!(!k.due(&frame(3, 9), 90.0), "nothing changed");
     }
 
     #[test]

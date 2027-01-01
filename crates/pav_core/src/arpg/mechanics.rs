@@ -206,6 +206,17 @@ pub struct LevelState {
     pub flows: Vec<std::sync::Arc<crate::nav::FlowField>>,
 }
 
+/// A saved level is taken up: its walking grid follows from the level and isn't saved, and whoever plans by
+/// it in the next tick (a bot, a tool) would find none.
+pub(crate) fn take_up(sim: &mut Sim) {
+    let Some(mut game) = sim.state.game.take() else { return };
+    let g = &mut *game;
+    if let Some(lv) = g.level.as_mut() {
+        lv.nav_grid(sim, &g.actors);
+    }
+    sim.state.game = Some(game);
+}
+
 impl LevelState {
     pub fn new(plan: &LevelPlan, layout: Layout, seed: u64, exit_spot: usize) -> Self {
         let n = layout.rooms.len();

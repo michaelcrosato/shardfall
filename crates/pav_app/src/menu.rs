@@ -87,10 +87,12 @@ pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
                         if let Some(d) = difficulty {
                             crate::arpg_ui::difficulty_ui(ui, d);
                             ui.add_space(8.0);
-                            if big(ui, w, &t!("menu.new_hero")).clicked() {
+                            if hero.is_some() && big(ui, w, &t!("menu.new_hero")).clicked() {
                                 action = Some(MenuAction::Page(Page::NewHero));
                             }
-                            if crate::save::failing() {
+                            if hero.is_none() {
+                                // (A trial's hero, not the player's.)
+                            } else if crate::save::failing() {
                                 ui.label(RichText::new(t!("menu.unsaved")).color(Color32::from_rgb(255, 150, 80)));
                             } else {
                                 ui.label(RichText::new(t!("menu.saved")).weak());

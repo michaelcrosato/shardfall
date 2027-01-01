@@ -158,6 +158,23 @@ fn what_lies_under_the_floor_bursts_out() {
     }
 }
 
+/// Nothing gets at what lies under the floor, a burning aura no more than a blow.
+#[test]
+fn an_aura_burns_nothing_under_the_floor() {
+    use pav_core::arpg::powers::{Power, PowerKind};
+    let mut sim = arena();
+    let at = sim.feet(hero(&sim)).unwrap() + Vec3::new(4.2, 0.0, 0.0);
+    let id = spawn(&mut sim, "lurker", at);
+    sim.run(2, &InputFrame::default());
+    assert!(game(&sim).actors[&id].tricks.under.is_some(), "it waits");
+    let me = hero(&sim);
+    let aura = Power::new(PowerKind::IgniteAura, 6.0, 50.0);
+    sim.state.game.as_mut().unwrap().actors.get_mut(&me).unwrap().powers.push(aura);
+    sim.run(90, &InputFrame::default());
+    let a = &game(&sim).actors[&id];
+    assert!(a.life >= a.sheet.life_max && a.ailments.ignite.time <= 0.0);
+}
+
 /// A scarab runs from whoever is after it, sheds gold as it is hurt, leaves treasure when it is
 /// caught and is gone when its time is up.
 #[test]
@@ -231,4 +248,19 @@ fn tricks_rewind_exactly() {
     assert!(game(&sim).actors.values().filter(|a| a.team == Team::Monster).count() < 8, "some have fallen");
     assert!(sim.rewind_to(tick - 300) && sim.rewind_to(tick));
     assert_eq!(sim.state_hash(), hash);
+}
+
+/// Who leaves a bomb behind isn't met by it in town.
+#[test]
+fn a_lit_bomb_stays_where_it_was() {
+    let mut sim = arena();
+    let at = sim.feet(hero(&sim)).unwrap() + Vec3::new(1.0, 0.0, 0.0);
+    let id = spawn(&mut sim, "fusewick", at);
+    kill(&mut sim, id);
+    assert!(!game(&sim).charges.is_empty(), "it lies there, lit");
+    sim.state.game.as_mut().unwrap().travel = Some(pav_core::arpg::Place::Town.code());
+    sim.run(2, &InputFrame::default());
+    let g = game(&sim);
+    assert_eq!(g.place, pav_core::arpg::Place::Town);
+    assert!(g.charges.is_empty() && g.fallen.is_empty());
 }

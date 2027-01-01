@@ -10,6 +10,7 @@ use pav_core::arpg::combat::{Rarity, Team};
 use pav_core::arpg::data::data;
 use pav_core::arpg::items::{EquipSlot, Item, RollSpec, Slot, roll_item, unique_item};
 use pav_core::arpg::{GameCmd, Place};
+use pav_core::issue::unknown;
 use serde_json::{Value, json};
 
 use crate::session::Session;
@@ -74,6 +75,10 @@ pub fn t_game(s: &mut Session, _: &Args) -> Result<Output> {
 
 pub fn t_hero(s: &mut Session, a: &Args) -> Result<Output> {
     game(s)?;
+    // (Looking changes nothing.)
+    if a.is_empty() {
+        return Ok(Output::Json(hero_json(s)?));
+    }
     let mut g = s.sim.state.game.take().unwrap();
     let r = (|| -> Result<()> {
         if let Some(k) = get_str(a, "character") {
@@ -103,7 +108,7 @@ pub fn t_hero(s: &mut Session, a: &Args) -> Result<Output> {
                 bail!("slot is 0-5");
             }
             if data().skill_id(k).is_none() {
-                bail!("unknown skill '{k}'");
+                bail!("{}", data().no_skill(k));
             }
             g.hero.bar[slot] = k.to_string();
         }
@@ -130,7 +135,7 @@ pub fn t_monster(s: &mut Session, a: &Args) -> Result<Output> {
         return Ok(Output::Json(json!(list)));
     };
     if d.family(family).is_none() {
-        bail!("unknown family '{family}' (known: {})", d.families.iter().map(|f| f.key.as_str()).collect::<Vec<_>>().join(", "));
+        bail!("{}", d.no_family(family));
     }
     let g = game(s)?;
     let level = get_u64(a, "level", g.hero.level as u64)? as u32;
@@ -139,7 +144,7 @@ pub fn t_monster(s: &mut Session, a: &Args) -> Result<Output> {
         "magic" => Rarity::Magic,
         "rare" => Rarity::Rare,
         "unique" | "boss" => Rarity::Unique,
-        o => bail!("unknown rarity '{o}'"),
+        o => bail!("{}", unknown("rarity", o, RARITIES)),
     };
     let count = get_u64(a, "count", 1)?.clamp(1, 60) as usize;
     let (feet, facing) = match s.sim.player() {
@@ -214,7 +219,7 @@ pub fn t_skills(_: &mut Session, a: &Args) -> Result<Output> {
         .map(|k| serde_json::to_value(k).unwrap_or_default())
         .collect();
     if list.is_empty() {
-        bail!("unknown skill '{}'", only.unwrap_or(""));
+        bail!("{}", d.no_skill(only.unwrap_or("")));
     }
     Ok(Output::Json(json!(list)))
 }
@@ -225,6 +230,8 @@ pub fn t_game_reload(_: &mut Session, _: &Args) -> Result<Output> {
     Ok(Output::Json(json!({ "skills": d.skills.len(), "families": d.families.len() })))
 }
 
+const RARITIES: [&str; 4] = ["normal", "magic", "rare", "unique"];
+
 fn rarity_arg(a: &Args) -> Result<Option<Rarity>> {
     Ok(match get_str(a, "rarity") {
         None => None,
@@ -232,14 +239,17 @@ fn rarity_arg(a: &Args) -> Result<Option<Rarity>> {
         Some("magic") => Some(Rarity::Magic),
         Some("rare") => Some(Rarity::Rare),
         Some("unique") => Some(Rarity::Unique),
-        Some(o) => bail!("unknown rarity '{o}'"),
+        Some(o) => bail!("{}", unknown("rarity", o, RARITIES)),
     })
 }
 
 fn slot_arg(a: &Args) -> Result<Option<Slot>> {
     match get_str(a, "slot") {
         None => Ok(None),
-        Some(k) => Slot::ALL.iter().copied().find(|s| s.key() == k).map(Some).ok_or_else(|| anyhow!("unknown slot '{k}'")),
+        Some(k) => Slot::ALL.iter().copied().find(|s| s.key() == k).map(Some).ok_or_else(|| {
+            let slots = Slot::ALL.iter().map(|s| s.key());
+            anyhow!(unknown("slot", k, slots))
+        }),
     }
 }
 
@@ -322,20 +332,18 @@ pub fn t_give(s: &mut Session, a: &Args) -> Result<Output> {
     game(s)?;
     let d = data();
     let level = get_u64(a, "level", game(s)?.hero.level as u64)? as u32;
+    let (rarity, slot) = (rarity_arg(a)?, slot_arg(a)?);
     let mut g = s.sim.state.game.take().unwrap();
     let id = g.hero.new_id();
     let item = if let Some(u) = get_str(a, "unique") {
         match d.unique(u) {
             Some(def) => Ok(unique_item(&d, &mut s.sim.state.rng, def, level, id)),
-            None => Err(anyhow!(
-                "unknown unique '{u}' (known: {})",
-                d.uniques.iter().map(|u| u.key.as_str()).collect::<Vec<_>>().join(", ")
-            )),
+            None => Err(anyhow!(unknown("unique", u, d.uniques.iter().map(|u| u.key.as_str())))),
         }
     } else if let Some(b) = get_str(a, "base") {
-        d.base(b).map(|b| Item::plain(id, b, level)).ok_or_else(|| anyhow!("unknown base '{b}'"))
+        d.base(b).map(|b| Item::plain(id, b, level)).ok_or_else(|| anyhow!(d.no_base(b)))
     } else {
-        let spec = RollSpec { level, rarity: rarity_arg(a)?, slot: slot_arg(a)?, rarity_bonus: 0.0 };
+        let spec = RollSpec { level, rarity, slot, rarity_bonus: 0.0 };
         roll_item(&d, &mut s.sim.state.rng, spec, id).ok_or_else(|| anyhow!("nothing fits"))
     };
     let item = match item {
@@ -377,6 +385,24 @@ pub fn t_inventory(s: &mut Session, a: &Args) -> Result<Output> {
     })))
 }
 
+const ACTIONS: [&str; 15] = [
+    "pickup",
+    "equip",
+    "unequip",
+    "drop",
+    "sell",
+    "buy",
+    "stash",
+    "take",
+    "sell_all",
+    "auto_loot",
+    "sort",
+    "bar",
+    "travel",
+    "use",
+    "character",
+];
+
 pub fn t_game_cmd(s: &mut Session, a: &Args) -> Result<Output> {
     game(s)?;
     let d = data();
@@ -384,7 +410,8 @@ pub fn t_game_cmd(s: &mut Session, a: &Args) -> Result<Output> {
     let id = || -> Result<u32> { Ok(get_u64(a, "id", 0)? as u32) };
     let eslot = || -> Result<u8> {
         let k = get_str(a, "slot").ok_or_else(|| anyhow!("slot is required"))?;
-        Ok(EquipSlot::from_key(k).ok_or_else(|| anyhow!("unknown slot '{k}'"))?.index() as u8)
+        Ok(EquipSlot::from_key(k).ok_or_else(|| anyhow!(unknown("slot", k, EquipSlot::ALL.iter().map(|s| s.key()))))?.index()
+            as u8)
     };
     let cmd = match what {
         "pickup" => GameCmd::Pickup(id()?),
@@ -402,15 +429,19 @@ pub fn t_game_cmd(s: &mut Session, a: &Args) -> Result<Output> {
         "bar" => {
             let slot = get_str(a, "slot").and_then(|x| x.parse::<u8>().ok()).ok_or_else(|| anyhow!("slot 0-5 is required"))?;
             let k = get_str(a, "skill").ok_or_else(|| anyhow!("skill is required"))?;
-            GameCmd::Bar(slot, d.skill_id(k).ok_or_else(|| anyhow!("unknown skill '{k}'"))?)
+            GameCmd::Bar(slot, d.skill_id(k).ok_or_else(|| anyhow!(d.no_skill(k)))?)
         }
         "travel" => GameCmd::Travel(place_arg(a)?.code()),
         "use" => GameCmd::Use(get_u64(a, "spot", 0)? as u32),
         "character" => {
             let k = get_str(a, "name").ok_or_else(|| anyhow!("name=KEY is required (a game/heroes.toml character)"))?;
-            GameCmd::Character(d.character_index(k).ok_or_else(|| anyhow!("no character '{k}'"))? as u8)
+            GameCmd::Character(
+                d.character_index(k)
+                    .ok_or_else(|| anyhow!(unknown("character", k, d.characters.iter().map(|c| c.key.as_str()))))?
+                    as u8,
+            )
         }
-        o => bail!("unknown action '{o}'"),
+        o => bail!("{}", unknown("action", o, ACTIONS)),
     };
     let floaters_before = game(s)?.floaters.len();
     s.sim.step(&pav_core::InputFrame { cmd: Some(cmd), ..Default::default() });
@@ -702,7 +733,7 @@ fn genome_opts(a: &Args) -> Result<pav_core::arpg::genome::GenomeOpts> {
                 .iter()
                 .position(|n| *n == b)
                 .map(pav_core::puppet::BodyPlan::from_index)
-                .ok_or_else(|| anyhow!("unknown body '{b}' (biped spider lizard beetle blob)"))?,
+                .ok_or_else(|| anyhow!(unknown("body", b, pav_core::puppet::BodyPlan::NAMES.iter().copied())))?,
         ),
     };
     let element = match get_str(a, "element") {
@@ -712,7 +743,7 @@ fn genome_opts(a: &Args) -> Result<pav_core::arpg::genome::GenomeOpts> {
                 .iter()
                 .copied()
                 .find(|x| x.name().eq_ignore_ascii_case(e))
-                .ok_or_else(|| anyhow!("unknown element '{e}'"))?,
+                .ok_or_else(|| anyhow!(unknown("element", e, pav_core::arpg::data::Element::ALL.iter().map(|x| x.name()))))?,
         ),
     };
     let parts = match get_str(a, "parts") {
@@ -724,7 +755,7 @@ fn genome_opts(a: &Args) -> Result<pav_core::arpg::genome::GenomeOpts> {
                         .iter()
                         .position(|n| *n == p.trim())
                         .map(pav_core::parts::AttachKind::from_index)
-                        .ok_or_else(|| anyhow!("unknown part '{p}' ({})", pav_core::parts::AttachKind::NAMES.join(" ")))
+                        .ok_or_else(|| anyhow!(unknown("part", p, pav_core::parts::AttachKind::NAMES.iter().copied())))
                 })
                 .collect::<Result<Vec<_>>>()?,
         ),
@@ -835,7 +866,7 @@ pub fn t_boss(s: &mut Session, a: &Args) -> Result<Output> {
     let mut gm = s.sim.state.game.take().unwrap();
     let id = gm.spawn_boss(&mut s.sim, &key, level, feet + Vec3::new(0.0, 0.0, -9.0));
     s.sim.state.game = Some(gm);
-    let id = id.ok_or_else(|| anyhow!("unknown boss '{key}'"))?;
+    let id = id.ok_or_else(|| anyhow!(d.no_boss(&key)))?;
     let g = game(s)?;
     let b = &g.actors[&id];
     Ok(Output::Json(
@@ -849,12 +880,12 @@ fn creature_look(s: &Session, a: &Args) -> Result<(String, pav_core::puppet::Pup
     let level = get_u64(a, "level", 20)? as u32;
     let first_skill = |skills: &[u16]| skills.first().map(|k| d.skill(*k).clone());
     if let Some(k) = get_str(a, "boss") {
-        let def = pav_core::arpg::boss::boss_def(&d, k, level).ok_or_else(|| anyhow!("unknown boss '{k}'"))?;
+        let def = pav_core::arpg::boss::boss_def(&d, k, level).ok_or_else(|| anyhow!(d.no_boss(k)))?;
         let spec = pav_core::arpg::boss::boss_spec(&d, &def, level).map_err(|e| anyhow!(e))?;
         return Ok((spec.name.clone(), spec.puppet.clone(), first_skill(&spec.skills)));
     }
     if let Some(k) = get_str(a, "family") {
-        let f = d.family(k).ok_or_else(|| anyhow!("unknown family '{k}'"))?;
+        let f = d.family(k).ok_or_else(|| anyhow!(d.no_family(k)))?;
         return Ok((f.name.clone(), f.puppet.clone(), first_skill(&f.skill_ids)));
     }
     if let Some(k) = get_str(a, "character") {
@@ -897,7 +928,7 @@ fn authored_look(s: &Session, a: &Args) -> Result<(String, pav_core::puppet::Pup
                 .iter()
                 .position(|n| *n == b)
                 .map(pav_core::puppet::BodyPlan::from_index)
-                .ok_or_else(|| anyhow!("unknown body '{b}'"))?;
+                .ok_or_else(|| anyhow!(unknown("body", b, pav_core::puppet::BodyPlan::NAMES.iter().copied())))?;
             name = format!("a new {b}");
             serde_json::to_value(pav_core::puppet::PuppetDef::preset(plan))?
         }
@@ -1087,7 +1118,7 @@ pub fn t_animsheet(s: &mut Session, a: &Args) -> Result<Output> {
         (Motion::Act { anim, hit, side }, json!({ "move": mv.name, "about": mv.about, "hit": hit }))
     } else {
         let def = match get_str(a, "skill") {
-            Some(k) => d.skill_id(k).map(|i| d.skill(i).clone()).ok_or_else(|| anyhow!("unknown skill '{k}'"))?,
+            Some(k) => d.skill_id(k).map(|i| d.skill(i).clone()).ok_or_else(|| anyhow!(d.no_skill(k)))?,
             None => first.ok_or_else(|| anyhow!("no skill to show"))?,
         };
         // Which swing of a combo (1, 2, 3...): alternate swings come from the other side.

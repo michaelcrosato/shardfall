@@ -388,6 +388,8 @@ impl Sim {
         g.gold.clear();
         g.spots.clear();
         g.echoes.clear();
+        g.charges.clear();
+        g.fallen.clear();
         g.npcs.clear();
         g.exhibits.clear();
         g.performers.clear();
@@ -399,6 +401,7 @@ impl Sim {
         g.shake = 0.0;
         g.travel = None;
         g.hero.potions = g.hero.potion_max;
+        g.fit_bounty();
         g.spawn = self.state.spawn;
         let mut a = Actor::new(Team::Hero, &g.hero.name, g.hero.level, g.hero.sheet());
         a.radius = 0.42;
@@ -417,6 +420,8 @@ impl Sim {
         self.note(|| crate::history::Act::Hero(Box::new(hero.clone())));
         let Some(mut g) = self.state.game.take() else { return false };
         g.hero = hero;
+        g.buyback.clear();
+        g.fit_bounty();
         g.hero.potions = g.hero.potion_max;
         refresh_hero(self, &mut g, true);
         if g.place == Place::Town {
@@ -913,31 +918,37 @@ impl Game {
                 events.push(SimEvent::Potion { pos: feet });
             }
         }
+        // A channel that waits its turn is given up with its button; a frozen hero gives up whatever waits.
+        let gone = |q: &(u16, Vec3, u32)| frozen || d.skill(q.0).behavior == Behavior::Channel && !input.down(q.2);
+        if let Some(a) = self.actors.get_mut(&hid).filter(|a| a.queued.as_ref().is_some_and(gone)) {
+            a.queued = None;
+        }
         // Skills: a fresh press wins over a held button; held buttons keep repeating.
         let slots = [buttons::PRIMARY, buttons::SECONDARY, buttons::SKILL3, buttons::SKILL4, buttons::SKILL5, buttons::SKILL6];
+        let body = sim.state.entities.get(hid).and_then(|e| e.character.as_ref());
+        let dodging = body.is_some_and(|c| c.dash_time > 0.0 && c.dash_roll);
+        let free = |g: &Game| !dodging && g.actors[&hid].cast.is_none();
+        if free(self) {
+            skills::cast_queued(self, sim, hid);
+        }
         let want = slots.iter().position(|b| input.just(*b)).or_else(|| slots.iter().position(|b| input.down(*b)));
-        if let Some(slot) = want.filter(|_| !frozen) {
-            if let Some(skill) = d.skill_id(&self.hero.bar[slot]) {
-                let a = &self.actors[&hid];
-                let dodging = sim
-                    .state
-                    .entities
-                    .get(hid)
-                    .and_then(|e| e.character.as_ref())
-                    .is_some_and(|c| c.dash_time > 0.0 && c.dash_roll);
-                match &a.cast {
-                    None if !dodging => {
-                        if skills::try_cast(self, sim, hid, skill, aim) {
-                            if let Some(c) = self.actors.get_mut(&hid).and_then(|a| a.cast.as_mut()) {
-                                c.button = slots[slot];
-                            }
-                        }
-                    }
-                    Some(c) if c.fired && c.dur - c.t < c.dur * 0.45 && input.just(slots[slot]) => {
-                        self.actors.get_mut(&hid).unwrap().queued = Some((skill, aim));
-                    }
-                    _ => {}
+        if let Some(slot) = want.filter(|_| !frozen)
+            && let Some(skill) = d.skill_id(&self.hero.bar[slot])
+        {
+            // No press is lost: one that comes while the hero is busy waits (`skills::gives_way`), but for the
+            // same skill again early in it, or a tap too many would do it twice.
+            let again = |c: &combat::Cast| c.skill == skill && c.dur - c.t >= c.dur * 0.45;
+            if free(self) {
+                if skills::try_cast(self, sim, hid, skill, aim)
+                    && let Some(c) = self.actors.get_mut(&hid).and_then(|a| a.cast.as_mut())
+                {
+                    c.button = slots[slot];
                 }
+            } else if input.just(slots[slot])
+                && !self.actors[&hid].cast.as_ref().is_some_and(again)
+                && skills::ready(self, sim, hid, skill)
+            {
+                self.actors.get_mut(&hid).unwrap().queued = Some((skill, aim, slots[slot]));
             }
         }
         // Channels last while their button is held.
@@ -1212,14 +1223,21 @@ impl Game {
             p.time -= dt;
         }
         ail.poison.retain(|p| p.time > 0.0);
-        let killer = ail.ignite.source.or(ail.bleed.source).or(ail.poison.first().and_then(|p| p.source));
+        // What eats at it most is what fells it, and whoever laid that on gets the kill.
+        let mut eats: Vec<(EntityId, f32)> = Vec::new();
+        for x in [&ail.ignite, &ail.bleed].into_iter().chain(&ail.poison).filter(|x| x.time > 0.0) {
+            let Some(by) = x.source else { continue };
+            match eats.iter_mut().find(|e| e.0 == by) {
+                Some(e) => e.1 += x.dps,
+                None => eats.push((by, x.dps)),
+            }
+        }
+        let killer = eats.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a }).map(|e| e.0);
         a.life -= dot * a.sheet.taken;
         a.life = (a.life + a.sheet.life_regen * dt).min(a.sheet.life_max);
         a.mana = (a.mana + a.sheet.mana_regen * dt).min(a.sheet.mana_max);
         if a.life <= 0.0 {
-            if a.last_hit.is_none() {
-                a.last_hit = killer;
-            }
+            a.last_hit = killer.or(a.last_hit);
             self.kill(sim, id, events);
         }
         if buffs_changed {
@@ -1492,8 +1510,12 @@ impl Game {
             let gid = sim.spawn(crate::entity::Spawn::new("~gib", at).visual(v).body(crate::entity::BodyKind::Dynamic).rot(rot));
             if let Some(e) = sim.state.entities.get_mut(gid) {
                 e.lifetime = Some(life);
-                if let Some(bd) = e.body.and_then(|h| sim.state.physics.bodies.get_mut(h)) {
+                let ph = &mut sim.state.physics;
+                if let Some(bd) = e.body.and_then(|h| ph.bodies.get_mut(h)) {
                     bd.set_linvel(vel, true);
+                    for c in bd.colliders() {
+                        ph.colliders[*c].set_collision_groups(crate::physics::BITS);
+                    }
                 }
             }
         }

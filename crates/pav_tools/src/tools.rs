@@ -532,6 +532,7 @@ pub static TOOLS: &[Tool] = &[
             arg("body", "string", "fix the body"),
             arg("archetype", "string", "fix the archetype"),
             arg("element", "string", "fix the element"),
+            arg("parts", "string", "fix the parts, comma separated"),
         ],
         run: crate::game_tools::t_bestiary,
     },
@@ -558,7 +559,9 @@ pub static TOOLS: &[Tool] = &[
             arg("element", "string", "genome element"),
             arg("parts", "string", "genome parts, comma separated (horns,wings,...)"),
             arg("def", "object", "puppet fields over it: colours, proportions, parts, body plan"),
+            arg("level", "integer", "its level (default 20)"),
             arg("angles", "integer", "views (default 8)"),
+            arg("columns", "integer", "views per row"),
             arg("size", "integer", "pixels per view (default 256)"),
             arg("out", "string", "PNG path"),
         ],
@@ -572,6 +575,11 @@ pub static TOOLS: &[Tool] = &[
             arg("seed", "integer", "genome seed"),
             arg("family", "string", "designed family"),
             arg("boss", "string", "boss key"),
+            arg("body", "string", "genome body"),
+            arg("archetype", "string", "genome archetype"),
+            arg("element", "string", "genome element"),
+            arg("parts", "string", "genome parts, comma separated"),
+            arg("level", "integer", "its level (default 20)"),
             arg("skill", "string", "skill to perform"),
             arg("swing", "integer", "skill=: which swing of its combo (1, 2, 3...)"),
             arg("move", "string", "a move by name (anim/moves.toml)"),
@@ -583,6 +591,7 @@ pub static TOOLS: &[Tool] = &[
             arg("travel", "boolean", "clip= moving the body as it travels"),
             arg("def", "object", "puppet fields over the subject (JSON)"),
             arg("frames", "integer", "frames (default 8)"),
+            arg("columns", "integer", "frames per row"),
             arg("tilt", "number", "camera tilt, degrees (22; the game: 56)"),
             arg("size", "integer", "pixels per frame"),
             arg("out", "string", "PNG path"),
@@ -669,6 +678,8 @@ pub static TOOLS: &[Tool] = &[
             arg("tags", "string", "tags, space separated"),
             arg("desc", "string", "what the body does"),
             arg("tol", "number", "key-pose budget in mm (default 30; survey=library 50)"),
+            arg("fps", "number", "frames a second it is read at (default 30)"),
+            arg("title", "string", "a new set's title"),
             arg("limit", "integer", "results (default 30)"),
             arg("out", "string", "set file (default anim/<set>.json)"),
         ],
@@ -1000,6 +1011,10 @@ fn run(session: &mut Session, name: &str, args: &Args) -> Result<Output> {
         anyhow!("unknown tool \"{name}\" — {fix}")
     })?;
     let generic = KIND_ROUTES.iter().any(|(tool, _, _)| *tool == name);
+    // (The shared asset tools' arguments go by kind and action: they check their own.)
+    if !generic {
+        known(original, args)?;
+    }
     let kind = if generic { crate::preview_tools::opt_text(args, "kind")?.unwrap_or("prop") } else { "prop" };
     let target = if generic {
         let kinds = kinds(name);
@@ -1035,6 +1050,19 @@ fn run(session: &mut Session, name: &str, args: &Args) -> Result<Output> {
     perform(session, name, args, run)
 }
 
+/// A mistyped argument says so: left out in silence, the answer would be to another question.
+fn known(tool: &Tool, args: &Args) -> Result<()> {
+    use pav_core::issue::{Code, Issue, suggestion};
+    let names: Vec<&str> = tool.args.iter().map(|a| a.name).collect();
+    let Some(key) = args.keys().find(|k| !names.contains(&k.as_str())) else { return Ok(()) };
+    let issue = Issue::error(key.as_str(), Code::UnknownKey, "unknown argument");
+    let issue = if names.is_empty() { issue.expected("none") } else { issue.expected(names.join(", ")) };
+    // (One-shot calls set their session up with these.)
+    let setup = ["scene", "seed", "ticks"].contains(&key.as_str());
+    let fix = setup.then(|| "in a session, `load scene=.. seed=..` and `step ticks=..` first".to_string());
+    bail!("{}", issue.maybe_fix(fix.or_else(|| suggestion(key, names.iter().copied()))))
+}
+
 /// The studios' own tools: what a window in a browser can ask for. (Naming `TOOLS` there would put
 /// every tool an agent has into the page, a fifth of it.)
 pub fn call_studio(session: &mut Session, name: &str, args: &Args) -> Result<Output> {
@@ -1057,7 +1085,7 @@ fn perform(session: &mut Session, name: &str, args: &Args, run: fn(&mut Session,
     // Native live calls get a ticket only after successful validation and application.
     // The app acknowledges it after drawing; never wait here on the simulation thread.
     let started = session.feedback.as_ref().filter(|_| crate::live_feedback::changes_studio(name, args)).map(|_| Instant::now());
-    let mut output = run(session, args)?;
+    let mut output = crate::panics::guard(session, |session| run(session, args))?;
     session.sim.touch();
     let value = match &mut output {
         Output::Json(value) => value,
@@ -1806,16 +1834,29 @@ fn t_room_check(_: &mut Session, a: &Args) -> Result<Output> {
     Ok(Output::Json(match pav_core::room::RoomDef::parse(&text) {
         // The file reads; each prop it places must also be in the library.
         Ok(d) => {
-            let unknown: Vec<String> = d
+            let mut wrong: Vec<String> = d
                 .objects
                 .iter()
                 .filter(|o| o.asset.is_some())
                 .filter_map(|o| o.placed().err().map(|error| format!("object '{}': {error}", o.name)))
                 .collect();
+            // A game's level: the game reads its own numbers and markers.
+            let file = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let said = pav_core::games::try_level(file, &text);
+            let game = match &said {
+                Some(Ok(())) => "built",
+                Some(Err(_)) => "refused",
+                None if d.game.is_empty() => "",
+                None => "not checked: no game reads a file of this name as it starts",
+            };
+            wrong.extend(said.and_then(|s| s.err()).map(|e| format!("{e:#}")));
             let mut out =
-                json!({ "ok": unknown.is_empty(), "name": d.name, "size": d.layout.extent(), "objects": d.objects.len() });
-            if !unknown.is_empty() {
-                out["error"] = json!(unknown.join("; "));
+                json!({ "ok": wrong.is_empty(), "name": d.name, "size": d.layout.extent(), "objects": d.objects.len() });
+            if !game.is_empty() {
+                out["game"] = json!(game);
+            }
+            if !wrong.is_empty() {
+                out["error"] = json!(wrong.join("; "));
             }
             out
         }

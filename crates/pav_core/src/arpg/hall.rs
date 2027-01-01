@@ -266,12 +266,7 @@ pub fn switch(g: &mut Game, sim: &mut Sim, key: &str) -> Result<(), String> {
         return Err(crate::t!("error.already_hero", name = super::lines::hero_name(c)));
     }
     let mut next = g.roster.remove(&c.key).unwrap_or_else(|| Hero::new_character(&d, &c.key));
-    // The stash is shared: it comes along, its items numbered for the new hero's bags.
-    let stash = std::mem::take(&mut g.hero.stash);
-    for mut it in stash {
-        it.id = next.new_id();
-        next.stash.push(it);
-    }
+    next.share(std::mem::take(&mut g.hero.stash));
     next.potions = next.potion_max;
     let mut old = std::mem::replace(&mut g.hero, next);
     old.character = playing.clone();

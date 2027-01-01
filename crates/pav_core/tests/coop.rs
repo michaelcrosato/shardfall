@@ -142,6 +142,41 @@ fn a_local_players_hero_looks_after_itself() {
     assert!(g.hero.inventory.iter().any(|i| i.level == 1), "the first player has the rest");
 }
 
+/// What a player gets from another has a number of its own: what they sell is what they buy back.
+#[test]
+fn what_changes_hands_is_numbered_anew() {
+    use pav_core::arpg::{GameCmd, Place, SpotKind, data, items::Item};
+    let mut sim = Sim::new("town", 3).unwrap();
+    assert_eq!(sim.state.game.as_ref().unwrap().place, Place::Town);
+    let d = data::data();
+    let hero = |sim: &Sim| sim.state.game.as_ref().unwrap().hero.clone();
+    let g = sim.state.game.as_mut().unwrap();
+    g.hero.inventory.clear();
+    g.hero.gold = 100_000;
+    // Found by another hero, who had as many things as the smith has for this one.
+    let theirs = Item::plain(g.vendor[0].id, d.base("rusted_sword").unwrap(), 33);
+    let at = g.spots.iter().find(|s| s.kind == SpotKind::Vendor).unwrap().pos;
+    let mut g = sim.state.game.take().unwrap();
+    g.drop_item(&mut sim, theirs.clone(), at, &mut Vec::new());
+    g.drop_item(&mut sim, theirs, at, &mut Vec::new());
+    assert_ne!(g.loot[0].item.id, g.loot[1].item.id, "two on the ground");
+    sim.state.game = Some(g);
+    let id = sim.state.player.unwrap();
+    sim.set_position(id, at + glam::Vec3::Y * 0.02);
+    for _ in 0..240 {
+        sim.step(&InputFrame::default());
+        let near = sim.state.game.as_ref().unwrap().loot.first().map(|l| l.item.id);
+        let Some(near) = near else { break };
+        sim.step(&InputFrame { cmd: Some(GameCmd::Pickup(near)), ..Default::default() });
+    }
+    assert_eq!(hero(&sim).inventory.len(), 2, "both in the bag");
+    let it = hero(&sim).inventory[0].clone();
+    sim.step(&InputFrame { cmd: Some(GameCmd::Sell(it.id)), ..Default::default() });
+    assert_eq!(hero(&sim).inventory.len(), 1);
+    sim.step(&InputFrame { cmd: Some(GameCmd::Buy(it.id)), ..Default::default() });
+    assert!(hero(&sim).inventory.iter().filter(|i| i.level == 33 && i.base == it.base).count() == 2, "the same sword again");
+}
+
 /// What is in a level is there for everyone in it, whichever seat they have.
 mod for_everyone {
     use super::*;
@@ -243,6 +278,36 @@ mod for_everyone {
         let a = &game(&sim).actors[&ids[1]];
         assert!(!a.dead && a.life < a.sheet.life_max, "out again, a little hurt");
         assert!(sim.feet(ids[1]).unwrap().distance(stood) < 1.0, "where they last stood");
+    }
+
+    /// Each against the others stays so on the next level, and who is first stays first.
+    #[test]
+    fn rivals_go_down_as_rivals() {
+        let mut sim = party(1, true);
+        sim.state.players.first = 7;
+        sim.state.game.as_mut().unwrap().travel = Some(pav_core::arpg::Place::Level(2).code());
+        sim.run(3, &InputFrame::default());
+        assert_eq!(game(&sim).place, pav_core::arpg::Place::Level(2));
+        assert!(sim.state.players.versus && sim.state.players.first == 7);
+    }
+
+    /// Poison and fire count for who laid them on, whoever struck last.
+    #[test]
+    fn who_poisoned_it_killed_it() {
+        use pav_core::arpg::combat::{Dot, Rarity};
+        let mut sim = party(1, true);
+        let ids = game(&sim).hero_ids();
+        let at = sim.feet(ids[0]).unwrap() + Vec3::new(4.0, 0.0, 0.0);
+        let foe = sim.spawn_monster("ghoul", 1, Rarity::Normal, at, 7).unwrap();
+        let a = sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap();
+        a.life = 5.0;
+        a.last_hit = Some(ids[0]);
+        let dot = |dps, by: usize| Dot { dps, time: 4.0, source: Some(ids[by]) };
+        a.ailments.ignite = dot(1.0, 0);
+        a.ailments.poison = vec![dot(30.0, 1), dot(30.0, 1)];
+        sim.run(20, &InputFrame::default());
+        let g = game(&sim);
+        assert_eq!((g.hero.kills, g.party[0].hero.kills), (0, 1), "hers, not the one's who struck");
     }
 
     #[test]

@@ -15,7 +15,7 @@ use crate::course::Courses;
 use crate::entity::{Behavior, BodyKind, Bomb, Entities, Entity, EntityId, Spawn};
 use crate::feel::FeelMeter;
 use crate::frame::{PuppetFrame, RenderFrame, RenderObject, SimEvent};
-use crate::history::{Act, History, ParamMap, Replay};
+use crate::history::{Act, Before, History, ParamMap, Replay};
 use crate::input::InputFrame;
 use crate::params::{self, ChoiceParam, ParamVisitor, Tunable, nested};
 use crate::physics::{EventCollector, PhysicsState, entity_tag};
@@ -377,6 +377,9 @@ impl Sim {
         params::apply_map(&mut crate::world::ConfigRoot(&mut fresh.config), &self.state.world.saved_params);
         fresh.state.rng = self.state.rng.clone();
         fresh.state.entities.next = self.state.entities.next + 1;
+        // (Who is first, and whether they play against each other, whatever the place.)
+        let (to, from) = (&mut fresh.state.players, &self.state.players);
+        (to.first, to.versus) = (from.first, from.versus);
         fresh
     }
 
@@ -410,6 +413,43 @@ impl Sim {
         state.rebuild_prop_defs();
         state.overrides = self.overrides();
         state
+    }
+
+    /// The world as it is, for what is tried next may turn out not to be possible.
+    pub fn before(&self) -> Before {
+        let acts = [self.history.acts.len(), self.recording.acts.len()];
+        Before { state: self.state.clone(), config: self.config.clone(), acts }
+    }
+
+    /// What was tried wasn't possible: nothing of it has been. (Unless time has passed, or this is another
+    /// place by now: that did happen.)
+    pub fn undo(&mut self, b: Before) {
+        if b.tick() == self.state.tick && b.same_place(&self.state) {
+            (self.state, self.config) = (b.state, b.config);
+            self.history.acts.truncate(b.acts[0]);
+            self.recording.acts.truncate(b.acts[1]);
+        }
+    }
+
+    /// A tick broke off in the middle (a panic in a game's rules, caught): the world is at the beginning of
+    /// that tick again, as played up to there. False where that isn't remembered.
+    pub fn recover(&mut self) -> bool {
+        (self.inside, self.replaying) = (false, false);
+        let back = self.rewind_to(self.state.tick);
+        if back {
+            self.commit_rewind();
+        }
+        back
+    }
+
+    /// The world is as it was then, whatever has been since.
+    pub fn put_back(&mut self, b: Before) {
+        (self.inside, self.replaying) = (false, false);
+        (self.state, self.config) = (b.state, b.config);
+        self.pipeline = PhysicsPipeline::new();
+        self.commit_rewind();
+        self.history.acts.truncate(b.acts[0]);
+        self.recording.acts.truncate(b.acts[1]);
     }
 
     /// Goes back to a state. The settings stay as they are tuned now, but for what the rooms of
@@ -591,7 +631,7 @@ impl Sim {
         let body = RigidBodyBuilder::kinematic_position_based().translation(center);
         let collider =
             ColliderBuilder::capsule_y(posture.half_height() as Real, RADIUS as Real).friction(0.0).user_data(entity_tag(id.0));
-        self.state.physics.insert(body, collider).0
+        self.state.physics.insert(body, collider.collision_groups(crate::physics::WALKERS)).0
     }
 
     /// Spawns the player at the scene's spawn point and makes the camera follow it.
@@ -1131,7 +1171,7 @@ impl Sim {
     pub fn rewind_to(&mut self, target: u64) -> bool {
         let Some(snap) = self.history.snapshots.iter().rev().find(|s| s.tick <= target).cloned() else { return false };
         let mut acts = self.history.acts.clone();
-        acts.retain(|(t, _)| (snap.tick..target).contains(t));
+        acts.retain(|(t, _)| (snap.tick..=target).contains(t));
         self.restore(snap);
         self.replaying = true;
         while self.state.tick < target {
@@ -1140,6 +1180,10 @@ impl Sim {
                 self.act(&a);
             }
             self.step_inner(&input);
+        }
+        // (And what was done at that tick, before the next: a snapshot of it has that too.)
+        while let Some((_, a)) = acts.pop_front_if(|(t, _)| *t <= self.state.tick) {
+            self.act(&a);
         }
         self.replaying = false;
         true
@@ -1154,10 +1198,10 @@ impl Sim {
         let keep = t.saturating_sub(self.recording_from);
         let mut r = Replay { inputs: Vec::new(), ..self.recording.clone() };
         self.recording.iter().take(keep as usize).for_each(|f| r.push(f));
-        r.acts.retain(|a| a.0 < keep);
+        r.acts.retain(|a| a.0 <= keep);
         // The settings stay as they are tuned now, also where they were changed later than here.
         let now = settings(&self.config);
-        let later = self.recording.acts.iter().filter(|a| a.0 >= keep).filter_map(|a| match &a.1 {
+        let later = self.recording.acts.iter().filter(|a| a.0 > keep).filter_map(|a| match &a.1 {
             Act::Set(s) => Some(s.keys()),
             _ => None,
         });
@@ -1187,6 +1231,7 @@ impl Sim {
             }
         };
         self.restore(saved.state);
+        crate::arpg::mechanics::take_up(self);
         self.retune(&saved.params);
         (self.seen, self.tuned) = (Some(self.config.clone()), saved.tuned);
         self.history.clear();

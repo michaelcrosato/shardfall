@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -55,6 +55,16 @@ impl Default for Rules {
     }
 }
 
+impl Rules {
+    /// Numbers the rules can't be played with: `load` and `room_check` say so.
+    fn check(&self) -> Result<()> {
+        ensure!(self.lives >= 1, "lives = {}: at least 1", self.lives);
+        ensure!((0.0..=3.0).contains(&self.slime_speed), "slime_speed = {}: 0 to 3", self.slime_speed);
+        ensure!(self.pick > 0.0 && self.catch > 0.0, "pick and catch: more than 0");
+        Ok(())
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Starter {
     pub rules: Rules,
@@ -85,6 +95,7 @@ pub struct Starter {
 pub fn build(sim: &mut Sim, _rest: Option<&str>) -> Result<()> {
     let def = RoomDef::parse(&super::level_text(Starter::KEY, LEVEL)).map_err(|e| anyhow!("starter.toml: {e}"))?;
     let rules: Rules = toml::Value::Table(def.game.clone()).try_into().map_err(|e| anyhow!("starter.toml [game]: {e}"))?;
+    rules.check().context("starter.toml [game]")?;
     crate::scenes::build_standalone_room(sim, Starter::KEY, def);
     let mut shards = Vec::new();
     for at in crate::scenes::markers(sim, "shard") {

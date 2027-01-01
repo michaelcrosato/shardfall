@@ -311,6 +311,8 @@ pub struct Input {
     prev_held: u32,
     /// Keys / mouse buttons pressed since the last `buttons()` call (short taps are never lost).
     key_taps: HashSet<KeyCode>,
+    /// Where the move keys went this frame (`walked`).
+    walk: Vec2,
     pub mouse_taps: HashSet<MouseButton>,
     pub bindings: Bindings,
     /// Game mode: the right mouse button is a skill and the gamepad uses the game layout.
@@ -496,6 +498,17 @@ fn deadzone(v: Vec2, dz: f32) -> Vec2 {
     if l < dz { Vec2::ZERO } else { v / l * ((l - dz) / (1.0 - dz)).min(1.0) }
 }
 
+/// Takes Create and Options from a pad that holds both (52in1's: its bar opens); whether it did.
+fn without_the_hubs(pad: &mut PadState, taps: &mut Vec<PadButton>) -> bool {
+    let theirs = |b: &PadButton| matches!(b, PadButton::Options | PadButton::Create);
+    let both = pad.held.iter().filter(|b| theirs(b)).count() == 2;
+    if both {
+        pad.held.retain(|b| !theirs(b));
+        taps.retain(|b| !theirs(b));
+    }
+    both
+}
+
 impl Input {
     pub fn new() -> Self {
         let gilrs = match gilrs::Gilrs::new() {
@@ -524,6 +537,7 @@ impl Input {
             last_device: Device::KeyboardMouse,
             prev_held: 0,
             key_taps: HashSet::new(),
+            walk: Vec2::ZERO,
             mouse_taps: HashSet::new(),
             bindings: Bindings::default(),
             game: false,
@@ -533,9 +547,11 @@ impl Input {
     pub fn key(&mut self, code: KeyCode, state: ElementState) {
         self.last_device = Device::KeyboardMouse;
         match state {
+            // (The keyboard repeats a held key: that is no second press.)
             ElementState::Pressed => {
-                self.keys.insert(code);
-                self.key_taps.insert(code);
+                if self.keys.insert(code) {
+                    self.key_taps.insert(code);
+                }
             }
             ElementState::Released => {
                 self.keys.remove(&code);
@@ -649,11 +665,10 @@ impl Input {
                 self.extra_pads.push(ExtraPad { id: 1000 + *n as usize, state: st.clone(), taps });
             }
         }
-        // Create and Options held together open 52in1's bar: that pair means nothing here.
-        let hub_pair =
-            state.as_ref().is_some_and(|st| st.held.contains(&PadButton::Create) && st.held.contains(&PadButton::Options));
-        if hub_pair {
-            taps.retain(|b| !matches!(b, PadButton::Options | PadButton::Create));
+        // Create and Options held together open 52in1's bar: that pair means nothing here, on any pad.
+        let hub_pair = state.as_mut().is_some_and(|st| without_the_hubs(st, &mut taps));
+        for p in &mut self.extra_pads {
+            without_the_hubs(&mut p.state, &mut p.taps);
         }
         let start = taps.contains(&PadButton::Options);
         let map = taps.iter().any(|b| matches!(b, PadButton::Left | PadButton::Touchpad));
@@ -693,11 +708,15 @@ impl Input {
 
     /// Screen-space movement (x right, y up) from keys and stick, length <= 1.
     pub fn move_axis(&self) -> Vec2 {
-        let k = |codes: &[KeyCode]| codes.iter().any(|c| self.keys.contains(c)) as i32 as f32;
-        let b = &self.bindings;
-        let kb = Vec2::new(k(&b.right) - k(&b.left), k(&b.up) - k(&b.down));
-        let v = if kb != Vec2::ZERO { kb.normalize() } else { self.pad.left };
+        let v = if self.walk != Vec2::ZERO { self.walk.normalize() } else { self.pad.left };
         v.clamp_length_max(1.0)
+    }
+
+    /// The move keys: those down, and those pressed and let go again within the frame (some are long).
+    fn walked(&self) -> Vec2 {
+        let k = |codes: &[KeyCode]| codes.iter().any(|c| self.keys.contains(c) || self.key_taps.contains(c)) as i32 as f32;
+        let b = &self.bindings;
+        Vec2::new(k(&b.right) - k(&b.left), k(&b.up) - k(&b.down))
     }
 
     /// Held game buttons from all devices.
@@ -717,8 +736,9 @@ impl Input {
         b
     }
 
-    /// Returns (held, newly pressed since the last call).
+    /// Returns (held, newly pressed since the last call). Once a frame.
     pub fn buttons(&mut self) -> (u32, u32) {
+        self.walk = self.walked();
         let held = self.held();
         let mut pressed = held & !self.prev_held | std::mem::take(&mut self.pad.tapped);
         for (bit, codes) in &self.bindings.buttons {
@@ -765,6 +785,43 @@ mod pad_script_tests {
         }
         // The tap, then a press that is held (and is one press), then nothing.
         assert_eq!(frames, [(DODGE, DODGE), (DODGE, DODGE), (DODGE, 0), (0, 0), (0, 0)]);
+    }
+
+    /// A keyboard sends a held key again and again: one press all the same.
+    #[test]
+    fn a_held_key_is_pressed_once() {
+        use pav_core::input::buttons::POTION;
+        let mut i = Input { game: true, bindings: Bindings::game(), gilrs: None, ..Input::new() };
+        let mut drunk = 0;
+        for _ in 0..4 {
+            i.key(KeyCode::Digit1, ElementState::Pressed);
+            drunk += (i.buttons().1 & POTION != 0) as u32;
+        }
+        i.key(KeyCode::Digit1, ElementState::Released);
+        i.buttons();
+        assert_eq!(drunk, 1);
+        i.key(KeyCode::Digit1, ElementState::Pressed);
+        assert_ne!(i.buttons().1 & POTION, 0, "and again once it was let go");
+        // A step tapped within one frame is taken.
+        i.key(KeyCode::KeyD, ElementState::Pressed);
+        i.key(KeyCode::KeyD, ElementState::Released);
+        i.buttons();
+        assert_eq!(i.move_axis(), Vec2::X);
+        i.buttons();
+        assert_eq!(i.move_axis(), Vec2::ZERO);
+    }
+
+    #[test]
+    fn create_and_options_together_are_the_hubs_on_every_pad() {
+        let steps = "1 pad=2 hold=Create,Options,Cross tap=Options\n1 pad=2 hold=Options tap=Options\n1 hold=Create,Options tap=Options\n";
+        let mut i = Input { pad_script: PadScript::parse(steps).ok(), gilrs: None, ..Input::new() };
+        let second = |i: &Input| (i.extra_pads[0].state.held.clone(), i.extra_pads[0].taps.clone());
+        i.poll_gamepad(&PadExtra::default());
+        assert_eq!(second(&i), (vec![PadButton::Cross], vec![]), "both: neither counts");
+        i.poll_gamepad(&PadExtra::default());
+        assert_eq!(second(&i), (vec![PadButton::Options], vec![PadButton::Options]), "one alone does");
+        i.poll_gamepad(&PadExtra::default());
+        assert!(!i.pad.start_pressed && !i.pad.back_held);
     }
 
     #[test]

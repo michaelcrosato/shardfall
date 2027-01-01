@@ -478,7 +478,8 @@ hero played ahead stays with the world's), `trials.rs` (the bot clears each, sta
 none, `web/hub.json` names them), and in `pav_app`: `net.rs` (three copies over a poor network stay
 one world and move smoothly), `ghost.rs`, `wire.rs`, `save.rs`. Sound: `pav_audio`'s unit tests
 (every sound and track reads, the notation), `pav_core/tests/ambience.rs`; `bounties.rs`.
-`pav_tools/tests/warnings.rs` (what is only logged reaches the agent).
+`pav_tools/tests/warnings.rs` (what is only logged reaches the agent), `careful.rs` (looking changes
+nothing, and neither does what a tool says no to).
 Games on the hook: `pav_core/tests/games.rs` (the starter's bot wins on ten seeds, standing
 still loses, its menu starts it anew and the best time is kept, snapshot files, rewind and replays
 are exact, every game key names one scene)

@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 use super::Game;
 use super::combat::Rarity;
 use super::data::{Data, data};
+use super::hero::Hero;
 use super::items::{RollSpec, roll_item};
 use super::loot::GoldPile;
+use super::world::{LevelPlan, Mechanic, plan};
 use crate::frame::SimEvent;
 use crate::sim::Sim;
 
@@ -73,8 +75,20 @@ impl Bounty {
     }
 }
 
-fn deal(d: &Data, sim: &mut Sim, level: u32, last: Option<Bounty>) -> Option<Bounty> {
-    let open: Vec<&BountyDef> = d.bounties.iter().filter(|b| b.from <= level && last.is_none_or(|l| l.deed != b.deed)).collect();
+/// Whether there is such a thing where the hero can go: on a level they have reached, or the next.
+fn to_be_had(d: &Data, hero: &Hero, deed: Deed) -> bool {
+    let somewhere = |f: &dyn Fn(&LevelPlan) -> bool| (1..=hero.max_depth + 1).any(|n| f(&plan(d, n)));
+    match deed {
+        Deed::Chest => somewhere(&|p| p.weight(Mechanic::CursedVaults) > 0.0),
+        Deed::Shrine => somewhere(&|p| p.weight(Mechanic::Shrines) > 0.0),
+        Deed::Boss => somewhere(&|p| p.boss.is_some()),
+        Deed::Slay | Deed::Elites | Deed::Level | Deed::Crowd => true,
+    }
+}
+
+fn deal(d: &Data, sim: &mut Sim, hero: &Hero, last: Option<Bounty>) -> Option<Bounty> {
+    let fits = |b: &&BountyDef| b.from <= hero.level && last.is_none_or(|l| l.deed != b.deed) && to_be_had(d, hero, b.deed);
+    let open: Vec<&BountyDef> = d.bounties.iter().filter(fits).collect();
     let b = open.get(sim.state.rng.below(open.len().max(1) as u32) as usize)?;
     let need = b.count[0] + sim.state.rng.below(b.count[1] - b.count[0] + 1);
     Some(Bounty { deed: b.deed, need, done: 0, gold: b.gold, find: b.find, last: 0.0 })
@@ -88,7 +102,7 @@ impl Game {
         }
         let d = data();
         let level = self.hero.level;
-        let Some(mut b) = self.hero.bounty.or_else(|| deal(&d, sim, level, None)) else { return };
+        let Some(mut b) = self.hero.bounty.or_else(|| deal(&d, sim, &self.hero, None)) else { return };
         if b.deed == deed {
             if deed == Deed::Crowd && !(0.0..=CROWD).contains(&(self.time - b.last)) {
                 b.done = 0;
@@ -118,13 +132,21 @@ impl Game {
         events.push(SimEvent::sound("loot.unique", at));
         self.say(crate::t!("bounty.done", what = b.what()), 3.0);
         self.hero.bounties += 1;
-        self.hero.bounty = deal(&d, sim, level, Some(b));
+        self.hero.bounty = deal(&d, sim, &self.hero, Some(b));
     }
 
     /// Deals the first one, when a hero arrives without.
     pub(crate) fn first_bounty(&mut self, sim: &mut Sim) {
         if self.hero.bounty.is_none() && self.keeps_hero() && self.party.is_empty() {
-            self.hero.bounty = deal(&data(), sim, self.hero.level, None);
+            self.hero.bounty = deal(&data(), sim, &self.hero, None);
+        }
+    }
+
+    /// A hero arrives: one they were dealt before it could be had (by an earlier build) goes.
+    pub(crate) fn fit_bounty(&mut self) {
+        let d = data();
+        if self.hero.bounty.is_some_and(|b| b.done == 0 && !to_be_had(&d, &self.hero, b.deed)) {
+            self.hero.bounty = None;
         }
     }
 }

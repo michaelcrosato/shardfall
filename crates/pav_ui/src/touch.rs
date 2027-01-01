@@ -41,6 +41,9 @@ pub enum Control {
     Bag,
     Menu,
     Map,
+    /// A run in the trials is over: another one, or out.
+    Again,
+    Leave,
 }
 
 const SLOT_BITS: [u32; 6] =
@@ -88,6 +91,8 @@ struct Finger {
     layer: Option<egui::LayerId>,
     /// It landed on a slider: moving sideways slides it, never flicks the window away.
     slides: bool,
+    /// On a skill: held long enough to keep casting it (so letting go is no tap).
+    casts: bool,
 }
 
 impl Finger {
@@ -248,7 +253,18 @@ impl Touch {
         };
         self.fingers.insert(
             id,
-            Finger { owner, start: pos, pos, anchor: pos, t0: Instant::now(), frames: 0, travel: 0.0, layer, slides: false },
+            Finger {
+                owner,
+                start: pos,
+                pos,
+                anchor: pos,
+                t0: Instant::now(),
+                frames: 0,
+                travel: 0.0,
+                layer,
+                slides: false,
+                casts: false,
+            },
         );
         if owner == Owner::Egui && self.egui_finger.is_none() {
             self.egui_finger = Some(id);
@@ -303,7 +319,7 @@ impl Touch {
                             self.flicks.push((s, pos - f.start));
                         }
                     }
-                    Control::Skill(_) if f.holding() => {}
+                    Control::Skill(_) if f.casts => {}
                     _ if f.travel < TAP_SLOP * 2.0 => self.taps.push(c),
                     _ => {}
                 }
@@ -370,8 +386,17 @@ impl Touch {
     ) -> Intent {
         self.moved |= self.stick_axis().length() > 0.3;
         self.cast |= self.fingers.values().any(|f| matches!(f.owner, Owner::Control(Control::Skill(_))));
+        // Skills that begin to be held: that is a press too, so a swing under way gives way.
+        let mut begun = Vec::new();
         for f in self.fingers.values_mut() {
             f.frames += 1;
+            if let Owner::Control(Control::Skill(s)) = f.owner
+                && f.holding()
+                && f.travel < DRAG_DEAD
+                && !std::mem::replace(&mut f.casts, true)
+            {
+                begun.push(s);
+            }
         }
         let mut it = Intent {
             move_axis: self.stick_axis(),
@@ -400,8 +425,11 @@ impl Touch {
             }
         }
         for c in &taps {
-            if matches!(c, Control::Bag | Control::Menu | Control::Map) {
-                it.ui.push(*c);
+            match c {
+                Control::Bag | Control::Menu | Control::Map => it.ui.push(*c),
+                Control::Again => press(&mut it, buttons::PRIMARY),
+                Control::Leave => it.ui.push(Control::Menu),
+                _ => {}
             }
         }
         for (c, b) in [(Control::Jump, buttons::JUMP), (Control::Crouch, buttons::CROUCH)] {
@@ -453,7 +481,7 @@ impl Touch {
                     it.aiming = hand_aim(s, drag);
                 } else if sl.channel || f.holding() {
                     it.held |= bit;
-                    if downs.contains(&Control::Skill(s)) {
+                    if if sl.channel { downs.contains(&Control::Skill(s)) } else { begun.contains(&s) } {
                         it.pressed |= bit;
                     }
                     if it.aim.is_none() {
@@ -468,9 +496,9 @@ impl Touch {
                 it.aim = Some(a);
             }
         }
-        // Auto-attack with the first skill (unless another skill was just cast).
+        // Auto-attack with the first skill, but never in the way of one the player asks for.
         let others = SLOT_BITS[1..].iter().fold(0, |a, b| a | b);
-        if auto_attack && it.pressed & others == 0 {
+        if auto_attack && (it.pressed | it.held) & others == 0 {
             if let Some(sl) = slot_of(0) {
                 let stick = to_world(it.move_axis);
                 match pick_target(feet, stick, &foes, sl.reach) {
@@ -564,6 +592,23 @@ impl Touch {
             let c = Pos2::new(screen.right() - m - 40.0 * k, screen.bottom() - m - 40.0 * k);
             let fan = Fan { c, k };
             match v.game {
+                // A run that is over waits for one of two answers.
+                Some(g) if g.trial.as_ref().and_then(|t| t.run).is_some_and(|r| r.over) => {
+                    let (_, buttons) = crate::arpg_ui::run_over_at(screen, k);
+                    let labels = [pav_core::t!("trial.again"), pav_core::t!("trial.leave")];
+                    for ((control, rect), label) in [Control::Again, Control::Leave].into_iter().zip(buttons).zip(labels) {
+                        let first = control == Control::Again;
+                        let shown = if down(control).is_some() { rect.shrink(2.0) } else { rect };
+                        let (fill, ink) = match first {
+                            true => (Color32::from_rgb(214, 150, 58), Color32::BLACK),
+                            false => (Color32::from_black_alpha(170), Color32::from_white_alpha(230)),
+                        };
+                        let edge = Stroke::new(1.5, Color32::from_white_alpha(if first { 150 } else { 90 }));
+                        top.rect(shown, 9.0 * k, fill, edge, egui::StrokeKind::Inside);
+                        top.text(shown.center(), Align2::CENTER_CENTER, label, FontId::proportional(19.0 * k), ink);
+                        placed.push(Placed { control, rect, round: false, top: false });
+                    }
+                }
                 Some(g) => {
                     self.game_fan(&p, g, v, &fan, &mut placed);
                     if v.hints && !self.cast && self.moved {
@@ -654,7 +699,7 @@ impl Touch {
             let icon = if sl.affordable { col } else { Color32::from_rgb(150, 70, 70) };
             crate::arpg_ui::skill_icon(p, rect.shrink(r * 0.15), &sl.key, icon);
             if sl.cooldown > 0.0 && sl.cooldown_max > 0.0 {
-                sweep(p, pos, r, (sl.cooldown / sl.cooldown_max).clamp(0.0, 1.0));
+                crate::arpg_ui::pie(p, pos, r, (sl.cooldown / sl.cooldown_max).clamp(0.0, 1.0), Color32::from_black_alpha(150));
                 let secs = format!("{:.0}", sl.cooldown.ceil());
                 p.text(pos, Align2::CENTER_CENTER, secs, FontId::proportional(14.0 * k), Color32::WHITE);
             }
@@ -742,20 +787,6 @@ fn round_button(p: &egui::Painter, c: Pos2, r: f32, down: bool, alpha: f32) {
         Color32::from_black_alpha((fill * alpha) as u8),
         Stroke::new(1.5, Color32::from_white_alpha((rim * alpha) as u8)),
     );
-}
-
-/// A cooldown: a dark sweep over the button.
-fn sweep(p: &egui::Painter, c: Pos2, r: f32, f: f32) {
-    let n = 28;
-    let pts: Vec<Pos2> = (0..=n)
-        .map(|k| {
-            let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * f * k as f32 / n as f32;
-            c + EVec2::angled(a) * r
-        })
-        .collect();
-    for w in pts.windows(2) {
-        p.add(Shape::convex_polygon(vec![c, w[0], w[1]], Color32::from_black_alpha(150), Stroke::NONE));
-    }
 }
 
 fn dodge_icon(p: &egui::Painter, c: Pos2, r: f32, col: Color32) {
@@ -1060,6 +1091,43 @@ mod tests {
         assert_eq!(pick_target(Vec3::ZERO, Vec2::X, &foes, 2.2), None);
         // Far away: nothing.
         assert_eq!(pick_target(Vec3::ZERO, Vec2::ZERO, &[foe(20.0, 0.0, true)], 2.2), None);
+    }
+
+    /// A finger on a skill: the hero does that, whatever the auto-attack could strike, and a short touch is
+    /// a tap, a long one a press that stays down.
+    #[test]
+    fn a_skill_held_by_hand_comes_before_the_auto_attack() {
+        let mut sim = pav_core::Sim::new("arena", 3).unwrap();
+        let g = sim.state.game.as_mut().unwrap();
+        (g.arena, g.hero.level) = (None, 20);
+        let feet = sim.feet(sim.state.player.unwrap()).unwrap();
+        sim.spawn_monster("ghoul", 1, pav_core::arpg::combat::Rarity::Normal, feet + Vec3::X * 1.5, 7).unwrap();
+        sim.run(3, &Default::default());
+        let frame = sim.frame().game.unwrap();
+        let mut t = Touch::default();
+        let round = |control, x| Placed {
+            control,
+            rect: Rect::from_center_size(Pos2::new(x, 300.0), EVec2::splat(50.0)),
+            round: true,
+            top: false,
+        };
+        t.placed = vec![round(Control::Skill(1), 700.0)];
+        let look = |t: &mut Touch| {
+            let it = t.intent(Some((&frame, feet, 0.0)), |v| v, true);
+            (it.held & buttons::PRIMARY != 0, it.held & buttons::SECONDARY != 0, it.pressed & buttons::SECONDARY != 0)
+        };
+        assert_eq!(look(&mut t), (true, false, false), "nobody touches it: it strikes by itself");
+        t.down(1, Pos2::new(700.0, 300.0), None);
+        look(&mut t);
+        let long = Instant::now().checked_sub(std::time::Duration::from_secs(1)).unwrap();
+        t.fingers.get_mut(&1).unwrap().t0 = long;
+        assert_eq!(look(&mut t), (false, true, true), "held: the skill, and it begins as a press");
+        assert_eq!(look(&mut t), (false, true, false));
+        t.up(1, Pos2::new(700.0, 300.0), false);
+        assert_eq!(look(&mut t), (true, false, false), "let go: no tap on top");
+        t.down(2, Pos2::new(700.0, 300.0), None);
+        t.up(2, Pos2::new(700.0, 300.0), false);
+        assert_eq!(look(&mut t), (false, true, true), "a tap is a press");
     }
 
     #[test]

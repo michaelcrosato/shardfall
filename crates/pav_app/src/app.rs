@@ -242,6 +242,8 @@ pub struct App {
     /// has a pause of its own, which was asked for.
     game_menu: bool,
     kept_at: Instant,
+    /// The player was told that the hero can't be saved.
+    unsaved: bool,
     game_choice: Option<(u8, i8)>,
     game_pause: Option<bool>,
     /// The mouse is to be held for a game's view.
@@ -365,6 +367,7 @@ impl App {
             played: false,
             game_menu: false,
             kept_at: Instant::now(),
+            unsaved: false,
             game_choice: None,
             game_pause: None,
             mouse_wanted: false,
@@ -1621,11 +1624,18 @@ impl App {
             Some(_) => {}
             None => self.keeper = Default::default(),
         }
-        // (What a `games` game keeps is compared, and written when it is another.)
-        if curr.game.is_none() && self.kept_at.elapsed().as_secs_f32() > 1.0 {
+        // (What a `games` game keeps is compared, and written when it is another. What there was no room
+        // for is tried again, whatever is being played.)
+        let behind = crate::save::behind();
+        if (curr.game.is_none() || behind) && self.kept_at.elapsed().as_secs_f32() > 1.0 {
             self.kept_at = Instant::now();
             host.exec(|sim| crate::save::save_from(sim));
         }
+        let unsaved = crate::save::failing();
+        if unsaved && !self.unsaved {
+            self.toast = Some((pav_core::t!("menu.unsaved"), Instant::now()));
+        }
+        self.unsaved = unsaved;
         if let Some(a) = &self.audio {
             if self.bank_of != curr.hud.play {
                 self.bank_of = curr.hud.play;
@@ -2055,7 +2065,9 @@ impl App {
             guide_out.extend(guide.field_guide(&ctx, &hud.entries));
             if menu_open {
                 let difficulty = game_frame.is_some().then_some(&mut root.sim.difficulty);
-                let hero = game_frame.as_ref().and_then(|g| g.hero.as_ref()).map(|h| Some((h.name.clone(), h.level)));
+                // (A trial's hero is the trial's: nobody starts anew there.)
+                let own = game_frame.as_ref().filter(|g| g.trial.is_none());
+                let hero = own.and_then(|g| g.hero.as_ref()).map(|h| Some((h.name.clone(), h.level)));
                 let hero = if crate::save::unreadable() { Some(None) } else { hero };
                 let m = crate::menu::Menu {
                     page: &mut menu_page,
@@ -2670,12 +2682,17 @@ impl App {
                 if let Some(host) = &self.host {
                     let seed = self.settings.seed;
                     host.exec(move |sim| {
-                        crate::save::replace();
-                        if let Ok(mut fresh) = Sim::new("level/1", seed) {
-                            fresh.retune(&sim.tuned());
-                            *sim = fresh;
-                            crate::save::save_from(sim);
+                        let Ok(mut fresh) = Sim::new("level/1", seed) else { return };
+                        fresh.retune(&sim.tuned());
+                        // The character played starts again. The stash and the others in the hall stay, but
+                        // for a save this build can't read: nobody knows who is in it.
+                        if let Some(g) = sim.state.game.as_ref().filter(|g| g.keeps_hero() && !crate::save::unreadable()) {
+                            fresh.load_hero(g.hero.anew(&pav_core::arpg::data::data()));
+                            fresh.load_roster(g.roster.clone());
                         }
+                        crate::save::replace();
+                        *sim = fresh;
+                        crate::save::save_from(sim);
                     });
                 }
                 self.scene_name = "level/1".into();

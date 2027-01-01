@@ -1667,7 +1667,7 @@ impl GameUi {
                     egui::Grid::new("skill_cards").spacing([gap, gap]).show(ui, |ui| {
                         for (i, id) in skills.iter().enumerate() {
                             let s = d.skill(*id);
-                            let locked = s.unlock > inv.level;
+                            let locked = !pav_core::arpg::hero::knows(d, &inv.character, inv.level, s);
                             let here = Some(*id) == current;
                             let elsewhere = inv.bar.iter().position(|k| *k == s.key).filter(|o| *o != slot);
                             let resp = ui.add_enabled(!locked, |ui: &mut egui::Ui| {
@@ -1774,10 +1774,12 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
         let near = g.near == Some(i);
         let c = if near { Color32::from_rgb(255, 225, 150) } else { Color32::from_rgb(200, 190, 170) };
         let name = p.layout_no_wrap(spot_name(&s.name), FontId::proportional(15.0), c);
-        // (A place farther off is named once the level has been, and where its name fits.)
+        // (A place farther off is named once the level has been, and where its name fits; so is the portal
+        // one arrives by, which stands where the level's name is written.)
         let rect = Rect::from_center_size(at, name.size());
         let covered = covered.iter().any(|c| c.intersects(rect));
-        if !near && (intro || covered || !ctx.content_rect().contains_rect(rect)) {
+        let behind = intro && (!near || s.kind == SpotKind::Portal);
+        if behind || !near && (covered || !ctx.content_rect().contains_rect(rect)) {
             continue;
         }
         p.galley_with_override_text_color(rect.min + EVec2::splat(1.0), name.clone(), Color32::from_black_alpha(200));

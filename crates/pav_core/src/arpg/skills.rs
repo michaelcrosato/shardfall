@@ -190,6 +190,34 @@ pub fn cost_of(a: &Actor, def: &SkillDef) -> f32 {
     def.cost * a.sheet.mana_cost * if def.behavior == Behavior::Channel { def.interval.max(0.05) } else { 1.0 }
 }
 
+/// Whether an actor could begin `skill` now, were it not busy: it is off cooldown, and there is the mana
+/// for it (a hero is told when there isn't).
+pub fn ready(g: &mut Game, sim: &Sim, id: EntityId, skill: u16) -> bool {
+    let Some(a) = g.actors.get(&id).filter(|a| !a.dead && a.cooldown(skill) <= 0.0) else { return false };
+    let can = a.can_pay(cost_of(a, &skill_of(a, skill)));
+    if !can && let Some((feet, _)) = feet_of(sim, id) {
+        no_means(g, id, feet);
+    }
+    can
+}
+
+/// Tells a hero that there is no mana for a skill (with Blood Magic, no life).
+fn no_means(g: &mut Game, id: EntityId, feet: Vec3) {
+    if let Some(a) = g.actors.get(&id).filter(|_| Some(id) == g.hero_id) {
+        let blood = a.has_power(super::powers::PowerKind::BloodMagic);
+        g.float_text(feet + Vec3::Y * 2.2, if blood { crate::t!("float.no_life") } else { crate::t!("float.no_mana") });
+    }
+}
+
+/// Whether the skill under way ends now for the one that waits: a channel at once, and the main attack
+/// (whatever is on the first button, which mostly repeats by itself) as soon as it has struck.
+fn gives_way(a: &Actor) -> bool {
+    let (Some(c), Some((next, ..))) = (&a.cast, &a.queued) else { return false };
+    let behavior = data().skill(c.skill).behavior;
+    let moves = matches!(behavior, Behavior::Dash | Behavior::Charge | Behavior::Leap);
+    *next != c.skill && c.fired && !moves && (c.button == crate::input::buttons::PRIMARY || behavior == Behavior::Channel)
+}
+
 /// Starts `skill` toward `target` if the actor can (alive, off cooldown, enough mana).
 pub fn try_cast(g: &mut Game, sim: &mut Sim, id: EntityId, skill: u16, target: Vec3) -> bool {
     let Some(def) = g.actors.get(&id).map(|a| skill_of(a, skill)) else { return false };
@@ -204,10 +232,7 @@ pub fn try_cast(g: &mut Game, sim: &mut Sim, id: EntityId, skill: u16, target: V
         return false;
     }
     if !a.pay(cost_of(a, def)) {
-        if is_hero {
-            let blood = a.has_power(super::powers::PowerKind::BloodMagic);
-            g.float_text(feet + Vec3::Y * 2.2, if blood { crate::t!("float.no_life") } else { crate::t!("float.no_mana") });
-        }
+        no_means(g, id, feet);
         return false;
     }
     if def.cooldown > 0.0 {
@@ -297,6 +322,11 @@ pub fn advance_cast(g: &mut Game, sim: &mut Sim, id: EntityId, dt: f32, events: 
     }
     let Some(skill) = a.cast.as_ref().map(|c| c.skill) else { return };
     let def = skill_of(a, skill);
+    if gives_way(a) {
+        a.cast = None;
+        cast_queued(g, sim, id);
+        return;
+    }
     let Some(c) = &mut a.cast else { return };
     c.t += dt;
     if def.behavior == Behavior::Channel {
@@ -326,25 +356,59 @@ pub fn advance_cast(g: &mut Game, sim: &mut Sim, id: EntityId, dt: f32, events: 
     let Some(a) = g.actors.get_mut(&id) else { return };
     if t >= dur {
         a.cast = None;
-        if let Some((skill, target)) = a.queued.take() {
-            try_cast(g, sim, id, skill, target);
-        }
+        cast_queued(g, sim, id);
     }
 }
 
-/// Advances a cast that nobody feels: its clock and its queue, but no hit lands and nothing is
-/// thrown (a hero played ahead of the world: `ahead`).
-pub(crate) fn advance_unfelt(g: &mut Game, sim: &mut Sim, id: EntityId, dt: f32) {
+/// Starts the skill that waited for this one to end, if any. (With its button: a channel lasts while that
+/// is held.)
+pub(crate) fn cast_queued(g: &mut Game, sim: &mut Sim, id: EntityId) {
+    let Some((skill, target, button)) = g.actors.get_mut(&id).and_then(|a| a.queued.take()) else { return };
+    if try_cast(g, sim, id, skill, target)
+        && let Some(c) = g.actors.get_mut(&id).and_then(|a| a.cast.as_mut())
+    {
+        c.button = button;
+    }
+}
+
+/// Advances a cast that nobody feels: its clock, its queue and its swing through the air, but no hit lands
+/// and nothing is thrown (a hero played ahead of the world: `ahead`).
+pub(crate) fn advance_unfelt(g: &mut Game, sim: &mut Sim, id: EntityId, dt: f32, events: &mut Vec<SimEvent>) {
     let Some(a) = g.actors.get_mut(&id).filter(|a| !a.dead && !a.frozen()) else { return };
+    let over = gives_way(a);
+    let Some(skill) = a.cast.as_ref().map(|c| c.skill) else { return };
+    let def = skill_of(a, skill);
     let Some(c) = &mut a.cast else { return };
     c.t += dt;
-    c.fired |= c.t >= c.hit_at;
-    if c.t >= c.dur {
-        a.cast = None;
-        if let Some((skill, target)) = a.queued.take() {
-            try_cast(g, sim, id, skill, target);
+    let (strikes, done) = (!c.fired && c.t >= c.hit_at, c.t >= c.dur);
+    let feet = feet_of(sim, id).map_or(Vec3::ZERO, |f| f.0);
+    if def.behavior == Behavior::Channel {
+        if pulses(g, id, &def) {
+            events.push(SimEvent::Swing { pos: feet, heavy: false });
         }
+    } else if strikes {
+        c.fired = true;
+        events.extend(swing(&def, c.combo, feet));
     }
+    if over || done {
+        g.actors.get_mut(&id).unwrap().cast = None;
+        cast_queued(g, sim, id);
+    }
+}
+
+/// What a skill sounds like going through the air, as it strikes.
+fn swing(def: &SkillDef, combo: u32, feet: Vec3) -> Option<SimEvent> {
+    let heavy = match def.behavior {
+        Behavior::Melee => def.knockback >= 2.5 || last_swing(def, combo),
+        Behavior::Dash | Behavior::Charge => def.behavior == Behavior::Charge,
+        _ => return None,
+    };
+    Some(SimEvent::Swing { pos: feet, heavy })
+}
+
+/// The last swing of a combo reaches wider and hits harder.
+fn last_swing(def: &SkillDef, combo: u32) -> bool {
+    def.combo > 1 && combo + 1 == def.combo
 }
 
 /// Rolls a hit's damage for an attacker using a skill (`mult`: combo and other bonuses).
@@ -436,7 +500,7 @@ pub fn roll_damage(g: &Game, sim: &mut Sim, id: EntityId, def: &SkillDef, mult: 
 fn targets(g: &Game, sim: &Sim, team: Team, pred: impl Fn(Vec3, f32) -> bool) -> Vec<(EntityId, Vec3)> {
     g.actors
         .iter()
-        .filter(|(_, a)| !a.dead && a.tricks.under.is_none() && team.hostile(a.team))
+        .filter(|(_, a)| a.within_reach() && team.hostile(a.team))
         .filter_map(|(id, a)| {
             let (feet, _) = feet_of(sim, *id)?;
             pred(feet, a.radius).then_some((*id, feet))
@@ -491,7 +555,7 @@ pub(crate) fn fire_cast(
     let area = sheet.area.max(0.1);
     let color = def.rgb();
     let el_color = def.element.color();
-    let last = def.combo > 1 && c.combo + 1 == def.combo;
+    let last = last_swing(def, c.combo);
     let mult = if last { 1.5 } else { 1.0 } * extra;
     let mut center = feet;
     match def.behavior {
@@ -530,7 +594,7 @@ pub(crate) fn fire_cast(
                 dir,
                 angle: def.angle * if last { 1.2 } else { 1.0 },
             });
-            events.push(SimEvent::Swing { pos: feet, heavy: def.knockback >= 2.5 || last });
+            events.extend(swing(def, c.combo, feet));
         }
         Behavior::Slam | Behavior::Leap => {
             center = if def.behavior == Behavior::Slam { feet + c.dir * def.range * 0.8 } else { feet };
@@ -612,7 +676,7 @@ pub(crate) fn fire_cast(
             center = c.target;
         }
         Behavior::Dash | Behavior::Charge => {
-            events.push(SimEvent::Swing { pos: feet, heavy: def.behavior == Behavior::Charge });
+            events.extend(swing(def, c.combo, feet));
         }
         // Channels pulse in `channel`.
         Behavior::Channel => {}
@@ -789,37 +853,40 @@ pub(crate) fn fire_cast(
 }
 
 /// A channelled skill: pulses around the user every `interval` while held, paying as it goes.
-fn channel(g: &mut Game, sim: &mut Sim, id: EntityId, def: &SkillDef, events: &mut Vec<SimEvent>) {
-    let Some((feet, height)) = feet_of(sim, id) else { return };
-    let Some(a) = g.actors.get(&id) else { return };
-    let Some(c) = a.cast.clone() else { return };
-    let speed = if def.is_attack() {
-        a.sheet.attack_speed * if Some(id) == g.hero_id { g.hero.weapon.aps / 1.4 } else { 1.0 }
-    } else {
-        a.sheet.cast_speed
-    };
+/// A channel under way: whether a pulse is due now, and paid for (the first was up front). It ends with its
+/// time, or the mana for it.
+fn pulses(g: &mut Game, id: EntityId, def: &SkillDef) -> bool {
+    let aps = if Some(id) == g.hero_id { g.hero.weapon.aps / 1.4 } else { 1.0 };
+    let Some(a) = g.actors.get_mut(&id) else { return false };
+    let Some(c) = a.cast.clone() else { return false };
+    let speed = if def.is_attack() { a.sheet.attack_speed * aps } else { a.sheet.cast_speed };
     let interval = def.interval.max(0.05) / speed.max(0.2);
     let due = if c.t < c.hit_at { 0 } else { 1 + ((c.t - c.hit_at) / interval) as u32 };
     if c.t >= c.dur {
-        if let Some(a) = g.actors.get_mut(&id) {
-            a.cast = None;
-        }
-        return;
+        a.cast = None;
+        return false;
     }
     if due <= c.pulses {
-        return;
+        return false;
     }
-    // Pay for the pulse (the first was paid up front).
     let cost = cost_of(a, def);
-    let a = g.actors.get_mut(&id).unwrap();
     if c.pulses > 0 && !a.pay(cost) {
         a.cast = None;
-        return;
+        return false;
     }
     if let Some(c) = a.cast.as_mut() {
-        c.pulses = due;
-        c.fired = true;
+        (c.pulses, c.fired) = (due, true);
     }
+    true
+}
+
+fn channel(g: &mut Game, sim: &mut Sim, id: EntityId, def: &SkillDef, events: &mut Vec<SimEvent>) {
+    let Some((feet, height)) = feet_of(sim, id) else { return };
+    if !pulses(g, id, def) {
+        return;
+    }
+    let Some(a) = g.actors.get(&id) else { return };
+    let Some(c) = a.cast.clone() else { return };
     let team = a.team;
     let area = a.sheet.area.max(0.1).sqrt();
     let r = def.radius * area;

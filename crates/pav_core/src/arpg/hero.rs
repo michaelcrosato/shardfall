@@ -161,6 +161,21 @@ impl Hero {
         h
     }
 
+    /// The same character from the start, with nothing but what is in the stash, which the heroes share.
+    pub fn anew(&self, d: &Data) -> Hero {
+        let mut h = Hero::new_character(d, self.character_key(d));
+        h.share(self.stash.clone());
+        h
+    }
+
+    /// The stash the heroes share is this one's now, its items numbered for their bags.
+    pub(crate) fn share(&mut self, stash: Vec<Item>) {
+        for mut it in stash {
+            it.id = self.new_id();
+            self.stash.push(it);
+        }
+    }
+
     /// Dressed for their level: in every slot the best base found by then, plain, of that level;
     /// the weapon of the kind they begin with, and a shield where a hand is free. The same every
     /// time.
@@ -278,6 +293,12 @@ pub struct Gear {
     pub powers: Vec<Power>,
 }
 
+/// Whether a hero of that character and level can have a skill on the bar: one they have reached, or began
+/// with (taken off, it can be put back).
+pub fn knows(d: &Data, character: &str, level: u32, skill: &super::data::SkillDef) -> bool {
+    skill.unlock <= level || d.character(character).is_some_and(|c| c.bar.contains(&skill.key))
+}
+
 /// Experience needed to go from `level` to the next.
 pub fn xp_to_next(level: u32) -> f64 {
     let l = level as f64;
@@ -373,6 +394,11 @@ impl Hero {
         let id = self.next_item.max(1);
         self.next_item = id + 1;
         id
+    }
+
+    /// Whether they can have a skill on the bar.
+    pub fn knows(&self, d: &Data, skill: &super::data::SkillDef) -> bool {
+        knows(d, self.character_key(d), self.level, skill)
     }
 
     pub fn bag_full(&self) -> bool {

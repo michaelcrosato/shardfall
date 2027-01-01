@@ -289,7 +289,9 @@ pub fn letters() -> BTreeSet<char> {
             Line::Text(t) => vec![t.as_str()],
             Line::Plural(f) => f.values().map(|t| t.as_str()).collect(),
         });
-        lines.flat_map(str::chars).chain(names.chars()).collect()
+        // (A test language has no lines of its own: they are made as they are asked for.)
+        let made = if s.lang == "zh-XC" { HAN.chars().chain("，。！？：；".chars()).collect() } else { Vec::new() };
+        lines.flat_map(str::chars).chain(names.chars()).chain(made).collect()
     })
 }
 
@@ -707,11 +709,13 @@ fn is_combining(c: char) -> bool {
     matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
 
+/// What the Chinese test language is written in.
+const HAN: &str = "的一是不了人我在有他这中大来上国个到说们为子和你地出道也时年得就那要下以生会自着去之过家学对";
+
 /// A test language made from a line before its blanks are filled: accented and longer
 /// (`en-XA`), Chinese characters without spaces (`zh-XC`), right-to-left letters (`ar-XB`).
 /// The same as the page's example `fake()`.
 pub fn fake_line(lang: &str, line: &str, max: Option<u32>) -> String {
-    const HAN: &str = "的一是不了人我在有他这中大来上国个到说们为子和你地出道也时年得就那要下以生会自着去之过家学对";
     const ARABIC: &str = "ابتثجحخدذرزسشصضطظعغفقكلمنهوي";
     let han: Vec<char> = HAN.chars().collect();
     let arabic: Vec<char> = ARABIC.chars().collect();

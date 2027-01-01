@@ -379,7 +379,7 @@ impl Game {
                 let near: Vec<EntityId> = self
                     .actors
                     .iter()
-                    .filter(|(_, o)| !o.dead && team.hostile(o.team))
+                    .filter(|(_, o)| o.within_reach() && team.hostile(o.team))
                     .filter_map(|(oid, o)| feet_of(sim, *oid).map(|f| (*oid, flat(f.0 - feet).length() - o.radius)))
                     .filter(|x| x.1 <= p.a)
                     .map(|x| x.0)

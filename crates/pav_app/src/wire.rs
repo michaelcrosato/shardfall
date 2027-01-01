@@ -74,6 +74,10 @@ impl Reader {
         }
         Reader { data, at: 0, ok }
     }
+    /// Whether there is anything left.
+    pub fn more(&self) -> bool {
+        self.at < self.data.len()
+    }
     fn take<const N: usize>(&mut self) -> [u8; N] {
         let mut out = [0; N];
         match self.data.get(self.at..self.at + N) {

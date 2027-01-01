@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::items::{AffixDef, BaseDef, Slot, UniqueDef};
 use super::stats::Stat;
+use crate::issue;
 use crate::moves::MoveId;
 use crate::puppet::{BodyPlan, PuppetDef};
 
@@ -457,6 +458,19 @@ impl Data {
     pub fn base(&self, key: &str) -> Option<&BaseDef> {
         self.bases.iter().find(|b| b.key == key)
     }
+    /// What to say of a name that isn't there: the nearest that is.
+    pub fn no_skill(&self, key: &str) -> String {
+        issue::unknown("skill", key, self.skills.iter().map(|s| s.key.as_str()))
+    }
+    pub fn no_family(&self, key: &str) -> String {
+        issue::unknown("family", key, self.families.iter().map(|f| f.key.as_str()))
+    }
+    pub fn no_base(&self, key: &str) -> String {
+        issue::unknown("base", key, self.bases.iter().map(|b| b.key.as_str()))
+    }
+    pub fn no_boss(&self, key: &str) -> String {
+        issue::unknown("boss", key, self.bosses.iter().map(|b| b.key.as_str()))
+    }
     pub fn affix(&self, key: &str) -> Option<&AffixDef> {
         self.affixes.iter().find(|a| a.key == key)
     }
@@ -530,7 +544,7 @@ fn load_files() -> Result<Data, String> {
         f.puppet = puppet_with(f.body, &f.look, f.scale).map_err(|e| format!("monster '{k}': {e}"))?;
         clips_known(&format!("monster '{k}'"), &f.puppet)?;
         for s in &f.skills {
-            f.skill_ids.push(d.skill_id(s).ok_or_else(|| format!("monster '{k}': unknown skill '{s}'"))?);
+            f.skill_ids.push(d.skill_id(s).ok_or_else(|| format!("monster '{k}': {}", d.no_skill(s)))?);
         }
         if f.skill_ids.is_empty() && !matches!(f.archetype, Archetype::Bomber | Archetype::Runner) {
             return Err(format!("monster '{k}' has no skills"));
@@ -568,7 +582,7 @@ fn load_files() -> Result<Data, String> {
     for (k, mut u) in table::<UniqueDef>("uniques")? {
         u.key = k.clone();
         if d.base(&u.base).is_none() {
-            return Err(format!("unique '{k}': unknown base '{}'", u.base));
+            return Err(format!("unique '{k}': {}", d.no_base(&u.base)));
         }
         for (s, r) in &u.mods {
             u.stats.push((stat(&format!("unique '{k}'"), s)?, *r));
@@ -596,7 +610,7 @@ fn load_files() -> Result<Data, String> {
             }
         }
         for skill in g.attack_clips.keys() {
-            d.skill_id(skill).ok_or_else(|| format!("{owner}: attack_clips for unknown skill '{skill}'"))?;
+            d.skill_id(skill).ok_or_else(|| format!("{owner}: attack_clips: {}", d.no_skill(skill)))?;
         }
     }
     for (k, mut a) in table::<super::genome::MonsterAffix>("monster_affixes")? {
@@ -605,7 +619,7 @@ fn load_files() -> Result<Data, String> {
             a.stats.push((Stat::read(s).map_err(|e| format!("monster affix '{k}': {e}"))?, *v));
         }
         for s in &a.skills {
-            d.skill_id(s).ok_or_else(|| format!("monster affix '{k}': unknown skill '{s}'"))?;
+            d.skill_id(s).ok_or_else(|| format!("monster affix '{k}': {}", d.no_skill(s)))?;
         }
         d.monster_affixes.push(a);
     }
@@ -617,7 +631,7 @@ fn load_files() -> Result<Data, String> {
             }
             if let Some(sm) = &p.summon {
                 if sm.family != "brood" && d.family(&sm.family).is_none() {
-                    return Err(format!("boss '{k}': unknown family '{}'", sm.family));
+                    return Err(format!("boss '{k}': {}", d.no_family(&sm.family)));
                 }
             }
         }
@@ -631,7 +645,7 @@ fn load_files() -> Result<Data, String> {
         t.key = k.clone();
         for f in &t.families {
             if d.family(f).is_none() {
-                return Err(format!("theme '{k}': unknown family '{f}'"));
+                return Err(format!("theme '{k}': {}", d.no_family(f)));
             }
         }
         for c in [&t.floor[0], &t.floor[1], &t.wall, &t.pillar, &t.accent, &t.light, &t.sky] {
@@ -654,11 +668,16 @@ fn load_files() -> Result<Data, String> {
     let file: super::world::LevelsFile = toml::from_str(&text).map_err(|e| format!("game/levels.toml: {e}"))?;
     for (i, l) in file.level.iter().enumerate() {
         if !d.themes.contains_key(&l.theme) {
-            return Err(format!("level {} '{}': unknown theme '{}'", i + 1, l.name, l.theme));
+            return Err(format!(
+                "level {} '{}': {}",
+                i + 1,
+                l.name,
+                issue::unknown("theme", &l.theme, d.themes.keys().map(String::as_str))
+            ));
         }
         if let Some(b) = &l.boss {
             if !b.starts_with("gen:") && !d.bosses.iter().any(|x| &x.key == b) {
-                return Err(format!("level {} '{}': unknown boss '{b}'", i + 1, l.name));
+                return Err(format!("level {} '{}': {}", i + 1, l.name, d.no_boss(b)));
             }
         }
         if l.rooms < 3 {
@@ -706,17 +725,17 @@ fn load_files() -> Result<Data, String> {
         for s in &c.bar {
             d.skill_id(s)
                 .filter(|i| !d.skill(*i).monster && !d.skill(*i).power)
-                .ok_or_else(|| format!("{owner}: unknown hero skill '{s}'"))?;
+                .ok_or_else(|| format!("{owner}: {}", d.no_skill(s)))?;
         }
         for skill in c.puppet.attack_clips.keys().chain(c.puppet.attack_moves.keys()) {
-            d.skill_id(skill).ok_or_else(|| format!("{owner}: a clip or move for unknown skill '{skill}'"))?;
+            d.skill_id(skill).ok_or_else(|| format!("{owner}: a clip or move: {}", d.no_skill(skill)))?;
         }
-        let weapon = d.base(&c.weapon).ok_or_else(|| format!("{owner}: unknown weapon '{}'", c.weapon))?;
+        let weapon = d.base(&c.weapon).ok_or_else(|| format!("{owner}: weapon: {}", d.no_base(&c.weapon)))?;
         if weapon.slot != Slot::Weapon {
             return Err(format!("{owner}: '{}' is not a weapon", c.weapon));
         }
         for g in &c.gear {
-            let b = d.base(g).ok_or_else(|| format!("{owner}: unknown item '{g}'"))?;
+            let b = d.base(g).ok_or_else(|| format!("{owner}: {}", d.no_base(g)))?;
             if matches!(b.slot, Slot::Weapon | Slot::Ring) {
                 return Err(format!("{owner}: gear '{g}' must be worn in a slot of its own (not a weapon or ring)"));
             }

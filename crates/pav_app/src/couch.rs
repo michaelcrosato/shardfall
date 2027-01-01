@@ -114,12 +114,11 @@ impl Couch {
                 continue;
             }
             let feet = place(now, p.seat);
-            let input = match allowed {
-                true => local_input(st, &pad.taps, rig, feet, &mut p.aim, game.is_some()),
-                false => InputFrame::default(),
-            };
             let seat = p.seat;
-            host.exec(move |sim| sim.steer(seat, input));
+            match allowed {
+                true => host.shared.steer(seat, local_input(st, &pad.taps, rig, feet, &mut p.aim, game.is_some())),
+                false => host.shared.rest(seat),
+            }
             // A straggler (or one left behind by the hero's travel) comes back beside the hero.
             // (In Shardfall: where a player may be is another game's own business.)
             let id = game.and_then(|g| hero_id(g, seat));
@@ -141,6 +140,7 @@ impl Couch {
 
     fn remove(&mut self, seat: u32, host: &SimHost) {
         self.players.retain(|p| p.seat != seat);
+        host.shared.rest(seat);
         host.exec(move |sim| sim.leave(seat));
     }
 
@@ -313,7 +313,11 @@ mod tests {
         let from = place(&now(&host), 1).unwrap();
         for _ in 0..30 {
             couch.frame(&walk, &now(&host), &host, &rig, 1.0 / 60.0, true);
-            host.exec(|sim| sim.step(&InputFrame::default()));
+            let others = host.shared.others();
+            host.exec(move |sim| {
+                others.iter().for_each(|(seat, i)| sim.steer(*seat, *i));
+                sim.step(&InputFrame::default());
+            });
         }
         let f = now(&host);
         assert!(place(&f, 1).unwrap().distance(from) > 1.0, "the first of them walks");
