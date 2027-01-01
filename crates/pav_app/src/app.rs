@@ -1485,6 +1485,9 @@ impl App {
         let offers = own.filter(|s| game_input && !self.menu_open && !(s.menu.is_some() && alone));
         let (mut taken, mut over) = (0, 0);
         let points = offers.is_some_and(|s| s.points);
+        if own.is_none() && self.pointing.any() {
+            self.pointing = Default::default();
+        }
         if let Some(s) = offers {
             use pav_core::input::buttons as b;
             use pav_ui::pointing::Hit;

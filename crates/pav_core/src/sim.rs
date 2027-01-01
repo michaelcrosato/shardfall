@@ -426,7 +426,8 @@ impl Sim {
     /// The world as it is, for what is tried next may turn out not to be possible.
     pub fn before(&self) -> Before {
         let acts = [self.history.acts.len(), self.recording.acts.len()];
-        Before { state: self.state.clone(), config: self.config.clone(), acts }
+        let (seen, tuned) = (self.seen.clone(), self.tuned.clone());
+        Before { state: self.state.clone(), config: self.config.clone(), seen, tuned, acts }
     }
 
     /// What was tried wasn't possible: nothing of it has been. (Unless time has passed, or this is another
@@ -434,6 +435,7 @@ impl Sim {
     pub fn undo(&mut self, b: Before) {
         if b.tick() == self.state.tick && b.same_place(&self.state) {
             (self.state, self.config) = (b.state, b.config);
+            (self.seen, self.tuned) = (b.seen, b.tuned);
             self.history.acts.truncate(b.acts[0]);
             self.recording.acts.truncate(b.acts[1]);
         }
@@ -456,6 +458,7 @@ impl Sim {
         (self.state, self.config) = (b.state, b.config);
         self.pipeline = PhysicsPipeline::new();
         self.commit_rewind();
+        (self.seen, self.tuned) = (b.seen, b.tuned);
         self.history.acts.truncate(b.acts[0]);
         self.recording.acts.truncate(b.acts[1]);
     }

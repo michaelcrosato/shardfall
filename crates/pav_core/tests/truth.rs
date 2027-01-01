@@ -178,6 +178,13 @@ fn what_was_not_possible_has_not_been() {
     assert_eq!((sim.state_hash(), sim.config.movement.speed), (hash, speed));
     walk(&mut sim, 20);
     assert_eq!(replay(&sim).state_hash(), sim.state_hash());
+    // A setting changed before that is still to be recorded, though what failed had noticed it.
+    set(&mut sim, "movement.speed", 2.5);
+    let before = sim.before();
+    sim.tuned();
+    sim.undo(before);
+    walk(&mut sim, 20);
+    assert_eq!(replay(&sim).state_hash(), sim.state_hash());
 }
 
 #[test]

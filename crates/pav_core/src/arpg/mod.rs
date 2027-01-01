@@ -1211,27 +1211,20 @@ impl Game {
         if ail.shock.1 <= 0.0 {
             ail.shock.0 = 0.0;
         }
+        // What eats at it most is what fells it, and whoever laid that on gets the kill (also in the tick it
+        // burns out).
         let mut dot = 0.0;
-        for x in [&mut ail.bleed, &mut ail.ignite] {
-            if x.time > 0.0 {
-                dot += x.dps * dt;
-                x.time -= dt;
-            }
-        }
-        for p in &mut ail.poison {
-            dot += p.dps * dt;
-            p.time -= dt;
-        }
-        ail.poison.retain(|p| p.time > 0.0);
-        // What eats at it most is what fells it, and whoever laid that on gets the kill.
         let mut eats: Vec<(EntityId, f32)> = Vec::new();
-        for x in [&ail.ignite, &ail.bleed].into_iter().chain(&ail.poison).filter(|x| x.time > 0.0) {
+        for x in [&mut ail.ignite, &mut ail.bleed].into_iter().chain(&mut ail.poison).filter(|x| x.time > 0.0) {
+            dot += x.dps * dt;
+            x.time -= dt;
             let Some(by) = x.source else { continue };
             match eats.iter_mut().find(|e| e.0 == by) {
                 Some(e) => e.1 += x.dps,
                 None => eats.push((by, x.dps)),
             }
         }
+        ail.poison.retain(|p| p.time > 0.0);
         let killer = eats.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a }).map(|e| e.0);
         a.life -= dot * a.sheet.taken;
         a.life = (a.life + a.sheet.life_regen * dt).min(a.sheet.life_max);

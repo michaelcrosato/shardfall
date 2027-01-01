@@ -113,6 +113,9 @@ impl History {
 pub struct Before {
     pub(crate) state: SimState,
     pub(crate) config: crate::sim::SimConfig,
+    /// What was noticed of the settings by then (`Sim::noticed`).
+    pub(crate) seen: Option<crate::sim::SimConfig>,
+    pub(crate) tuned: ParamMap,
     /// How many acts were remembered, and recorded.
     pub(crate) acts: [usize; 2],
 }
