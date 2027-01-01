@@ -35,6 +35,8 @@ pub const HZ: f64 = 60.0;
 pub const SEATS: usize = 4;
 /// The host hashes its world every this many ticks.
 const HASH_EVERY: u32 = 120;
+/// Ticks without a word from a player after which their hero does nothing (half a second).
+const SILENT: u32 = 30;
 /// A guest this many ticks behind is sent what it lacks reliably.
 const FAR_BEHIND: u32 = 50;
 /// The newest ticks go out at once whatever else there is to send: each in three packets running.
@@ -112,6 +114,8 @@ struct Remote {
     have: u32,
     /// When they were last sent a reliable catch-up.
     caught_up: f64,
+    /// Ticks in a row that nothing of theirs has come for.
+    silent: u32,
 }
 
 /// The host's side.
@@ -191,9 +195,12 @@ impl Host {
             if m.here && m.next > 0 {
                 m.cushion = (m.cushion + 0.5).min(9.0);
             }
-            m.last = carried(&m.last);
+            // (What they held goes on over a late packet, not over a break: they may have let go long ago.)
+            m.silent += 1;
+            m.last = if m.silent <= SILENT { carried(&m.last) } else { InputFrame::default() };
             return (m.last, 0);
         }
+        m.silent = 0;
         m.cushion = (m.cushion - 0.004).max(2.0);
         let mut i = m.waiting.remove(&m.next).unwrap();
         m.next += 1;

@@ -148,11 +148,30 @@ pub enum Saved {
 }
 
 fn parse(text: &str) -> Result<(Hero, BTreeMap<String, Hero>), String> {
-    let version = serde_json::from_str::<serde_json::Value>(text).ok().and_then(|v| v["version"].as_u64());
-    if version.is_some_and(|v| v > VERSION as u64) {
-        return Err(format!("version {} (this build reads up to {VERSION})", version.unwrap()));
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if let Some(n) = v["version"].as_u64().filter(|n| *n > VERSION as u64) {
+        return Err(format!("version {n} (this build reads up to {VERSION})"));
     }
-    serde_json::from_str::<SaveFile>(text).map(|f| (f.hero, f.roster)).map_err(|e| e.to_string())
+    whole(&v["hero"])?;
+    let others = v["roster"].as_object().into_iter().flatten();
+    others.map(|(who, h)| whole(h).map_err(|e| format!("{who}: {e}"))).collect::<Result<(), _>>()?;
+    serde_json::from_value::<SaveFile>(v).map(|f| (f.hero, f.roster)).map_err(|e| e.to_string())
+}
+
+/// Whether this is a hero, and not what is left of one: a field that isn't there is filled in (an older build had fewer),
+/// so a hero of whom nothing is left would come out as one who begins. These every build has written.
+fn whole(h: &serde_json::Value) -> Result<(), String> {
+    let number = |k: &str| h[k].as_f64().filter(|v| v.is_finite() && *v >= 0.0);
+    if !number("level").is_some_and(|l| (1.0..100_000.0).contains(&l)) {
+        return Err("a hero without a level".into());
+    }
+    match ["xp", "gold"].into_iter().find(|k| number(k).is_none()) {
+        Some(k) => Err(format!("a hero without {k}")),
+        None => match ["bar", "equipment", "inventory"].into_iter().find(|k| !h[*k].is_array()) {
+            Some(k) => Err(format!("a hero without {k}")),
+            None => Ok(()),
+        },
+    }
 }
 
 /// The saved hero and the others waiting in the hall.
@@ -579,6 +598,18 @@ mod tests {
         v["version"] = serde_json::json!(VERSION + 1);
         assert!(parse(&v.to_string()).is_err());
         assert!(parse("x").is_err());
+        // What is left of one is no hero who begins: nothing is written over it.
+        v["version"] = serde_json::json!(VERSION);
+        for (k, left) in
+            [("level", serde_json::json!(0)), ("level", serde_json::Value::Null), ("inventory", serde_json::Value::Null)]
+        {
+            let mut broken = v.clone();
+            broken["hero"][k] = left;
+            assert!(parse(&broken.to_string()).is_err(), "{k}");
+        }
+        assert!(parse(r#"{"version":1,"hero":{}}"#).is_err() && parse(r#"{"version":1}"#).is_err());
+        v["roster"] = serde_json::json!({ "kestrel": { "level": 0 } });
+        assert!(parse(&v.to_string()).is_err(), "nor another of theirs");
     }
 
     #[test]

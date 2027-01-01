@@ -1541,7 +1541,11 @@ fn buttons_arg(a: &Args, k: &str) -> Result<u32> {
 
 pub fn player_json(s: &Session) -> Value {
     let Some(p) = s.sim.player() else { return json!(null) };
-    let ch = p.character.as_ref().unwrap();
+    let Some(ch) = p.character.as_ref() else {
+        // A game where nobody walks: the player points.
+        let note = "nobody walks here: the player points (`play take=..`, `ui click=[x,y]`; `play` tells how it stands)";
+        return json!({ "id": p.id.0, "points": true, "note": note, "tick": s.sim.state.tick });
+    };
     let feet = p.pos - glam::Vec3::Y * ch.height() * 0.5;
     // The vehicle being driven: its name, speed and heading (0 = +Z/south, 90 = +X/east), and a
     // car's gear (-1 reverse, 1-5) with how far through the gear's band of speeds it is (0-1).
@@ -2083,7 +2087,8 @@ fn t_audio_capture(s: &mut Session, a: &Args) -> Result<Output> {
                 last = Some(air);
             }
             // (Heard from where the camera looks, as in the game.)
-            let ears = pav_audio::Listener { pos: s.camera.target, right: s.camera.ground_axes().1 };
+            // (Of whom it follows now: the camera's own place is as of the last picture.)
+            let ears = pav_audio::Listener { pos: s.sim.state.focus, right: s.camera.ground_axes().1 };
             for e in s.sim.drain_events() {
                 let kind = serde_json::to_value(&e).ok().and_then(|v| v["type"].as_str().map(String::from)).unwrap_or_default();
                 *kinds.entry(kind).or_default() += 1;

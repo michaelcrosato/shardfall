@@ -213,6 +213,9 @@ impl Game {
                 let it = self.hero.inventory.remove(i);
                 let at = self.hero_id.and_then(|h| feet_of(sim, h)).map(|f| f.0).unwrap_or(self.spawn);
                 self.drop_item(sim, it, at, events);
+                if let Some(g) = self.loot.last_mut() {
+                    g.left_by = self.hero_id;
+                }
             }
             GameCmd::Sell(id) => {
                 if !self.near_kind(sim, SpotKind::Vendor) {

@@ -196,6 +196,7 @@ impl Sim {
 
     /// What a player other than the first does from the next tick on.
     pub fn steer(&mut self, seat: u32, input: InputFrame) {
+        let input = input.plain();
         let was = match &self.state.game {
             Some(g) => g.party.iter().find(|m| m.seat == seat).map(|m| m.input),
             None => self.state.players.others.iter().find(|p| p.seat == seat).map(|p| p.input),

@@ -631,6 +631,10 @@ pub(crate) fn update(g: &mut Game, sim: &mut Sim, dt: f32) {
         _ => None,
     };
     st.over = st.outcome.is_some() || time_up;
+    if st.outcome == Some(false) {
+        // (All ten slain by the blast that slew the hero too: nine, for it is lost.)
+        st.score = st.score.min(st.target.saturating_sub(1));
+    }
     if st.outcome == Some(true) {
         st.score = st.target;
     }

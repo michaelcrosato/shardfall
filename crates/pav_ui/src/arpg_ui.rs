@@ -556,11 +556,11 @@ pub fn hud(
         false => Rect::NOTHING,
     };
     // The names nearest the hero first: one that would run into another isn't written.
-    let me = g.actors.iter().find(|a| a.team == Team::Hero).map_or(Vec3::ZERO, |a| a.feet);
+    let me = g.my_hero().map_or(Vec3::ZERO, |a| a.feet);
     let mut named: Vec<Rect> = Vec::new();
     // (In a crowd the bars of the nearest, not one over the other; the hero shows through.)
     let mut bars: Vec<Rect> = Vec::new();
-    let hero = g.actors.iter().find(|a| a.team == Team::Hero).and_then(|a| {
+    let hero = g.my_hero().and_then(|a| {
         let (feet, head) = (proj.to_screen(a.feet)?, proj.to_screen(a.feet + Vec3::Y * a.height)?);
         Some(Rect::from_two_pos(feet, head).expand2(EVec2::new(14.0, 0.0)))
     });
@@ -1097,7 +1097,7 @@ fn level_hud(
         }
     }
     // The map: turned like the camera (world axes projected around the hero).
-    let Some(hero) = g.actors.iter().find(|a| a.team == Team::Hero) else { return };
+    let Some(hero) = g.my_hero() else { return };
     let (Some(o), Some(ex), Some(ez)) =
         (proj.to_screen(hero.feet), proj.to_screen(hero.feet + Vec3::X), proj.to_screen(hero.feet + Vec3::Z))
     else {

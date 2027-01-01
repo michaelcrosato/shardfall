@@ -251,7 +251,7 @@
   (() => {
     const hub = window.AIHub;
     const bridge = { active: !!(hub && hub.active), info: null, waiting: false, events: [], score: 0, standing: null,
-                     reported: false, settingsChanged: false, roars: 0 };
+                     reported: false, settingsChanged: false, roars: 0, left: new Set() };
     const tag = (n) => (document.querySelector(`meta[name="${n}"]`) || {}).content;
     if (bridge.active) {
       const seats = (tag('hub:session-players') || '1-4').split('-').map(Number);
@@ -268,7 +268,10 @@
         if (!info) bridge.active = false;
       });
       for (const type of ['start', 'message', 'leave', 'time-up', 'end']) {
-        hub.on(type, (...args) => { bridge.events.push(JSON.stringify({ type, args })); });
+        hub.on(type, (...args) => {
+          if (type === 'leave') bridge.left.add(Number(args[0]?.id ?? args[0]));
+          bridge.events.push(JSON.stringify({ type, args }));
+        });
       }
       // A safety net for a slow frame: if the game hasn't reported soon after time is up, the
       // page reports its last known standing (the hub gives graceMs).
@@ -279,7 +282,12 @@
         } else if (bridge.info.mode === 'moments') {
           bridge.result(JSON.stringify({ ...(bridge.standing || { won: false, score: 0, target: 1 }), time: Math.max(0, Math.round(hub.time())) }));
         } else if (bridge.info.isHost) {
-          bridge.finish(JSON.stringify(bridge.standing || { standings: [bridge.info.players.map((p) => p.id)], won: false }));
+          // (Who has left since it was said isn't in it.)
+          const now = bridge.standing || { standings: [bridge.info.players.map((p) => p.id)], won: false };
+          const here = (id) => !bridge.left.has(Number(id));
+          const standings = now.standings.map((place) => place.filter(here)).filter((place) => place.length);
+          const scores = now.scores && Object.fromEntries(Object.entries(now.scores).filter(([id]) => here(id)));
+          bridge.finish(JSON.stringify({ ...now, standings, ...(scores ? { scores } : {}) }));
         }
       }, Math.min(2500, (graceMs || 5000) / 2)));
     }
@@ -294,8 +302,9 @@
       sendText: (key, text, to, reliable) => hub.send({ [key]: text }, { to: to >= 0 ? to : undefined, reliable }),
       drawn: (id, x, y, z) => { if (hub.drawn) hub.drawn(id, x, y, z); },
       progress: (score, label) => { bridge.score = score; hub.progress({ score, label }); },
-      result: (json) => { bridge.reported = true; hub.result(JSON.parse(json)); },
-      finish: (json) => { bridge.reported = true; hub.finish(JSON.parse(json)); },
+      // (Once: the page's own, above, may have been first.)
+      result: (json) => { if (!bridge.reported) { bridge.reported = true; hub.result(JSON.parse(json)); } },
+      finish: (json) => { if (!bridge.reported) { bridge.reported = true; hub.finish(JSON.parse(json)); } },
       fail: (message) => { if (hub && hub.active) hub.fail(message); },
       // The player has control (AI Hub Catalogue v1, "Reporting the start of play").
       playing: () => dispatchEvent(new Event('52in1:playing')),

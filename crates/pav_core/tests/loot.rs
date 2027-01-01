@@ -286,3 +286,47 @@ fn bits_of_monsters_stay_in_the_room() {
     }
     assert!(seen > 100, "there were some");
 }
+
+fn plain_item(id: u32, base: &str, level: u32, rarity: Rarity) -> pav_core::arpg::items::Item {
+    let (base, name) = (base.to_string(), String::new());
+    pav_core::arpg::items::Item { id, base, level, rarity, name, mods: Vec::new(), unique: String::new() }
+}
+
+/// What a hero puts down stays down while they stand there, and is theirs to walk over again once they have gone.
+#[test]
+fn what_is_put_down_stays_down() {
+    let mut sim = Sim::new("town", 3).unwrap();
+    let d = data();
+    let ring = d.bases.iter().find(|b| b.slot == pav_core::arpg::items::Slot::Ring).unwrap().key.clone();
+    let g = sim.state.game.as_mut().unwrap();
+    let id = g.hero.new_id();
+    g.hero.inventory.push(plain_item(id, &ring, 5, Rarity::Rare));
+    sim.step(&InputFrame { cmd: Some(GameCmd::Drop(id)), ..Default::default() });
+    let held = |sim: &Sim| sim.state.game.as_ref().unwrap().hero.inventory.iter().any(|i| i.id == id);
+    (0..180).for_each(|_| sim.step(&InputFrame::default()));
+    assert!(!held(&sim), "three seconds beside it");
+    let walk = |x: f32| InputFrame { move_dir: glam::Vec2::new(x, 0.0), ..Default::default() };
+    (0..50).for_each(|_| sim.step(&walk(1.0)));
+    (0..90).for_each(|_| sim.step(&walk(-0.6)));
+    assert!(held(&sim), "walked over anew");
+}
+
+/// The ring one is compared with is the ring that goes: the lesser of two.
+#[test]
+fn a_ring_takes_the_place_of_the_lesser() {
+    use pav_core::arpg::hero::{Hero, slot_among};
+    use pav_core::arpg::items::{EquipSlot, Item, Slot};
+    let d = data();
+    let base = d.bases.iter().find(|b| b.slot == Slot::Ring).unwrap().key.clone();
+    let ring = |id, level, rarity| -> Item { plain_item(id, &base, level, rarity) };
+    let (good, poor, new) = (ring(101, 12, Rarity::Rare), ring(102, 1, Rarity::Normal), ring(103, 4, Rarity::Magic));
+    for (left, right, goes) in [(&good, &poor, EquipSlot::Ring2), (&poor, &good, EquipSlot::Ring1)] {
+        let mut h = Hero::default();
+        h.equipment[EquipSlot::Ring1.index()] = Some(left.clone());
+        h.equipment[EquipSlot::Ring2.index()] = Some(right.clone());
+        h.inventory = vec![new.clone()];
+        assert_eq!(slot_among(&h.equipment, &d, &new), goes);
+        h.equip(&d, 103, None).unwrap();
+        assert!(h.inventory.iter().any(|i| i.id == 102) && h.equipment.iter().flatten().any(|i| i.id == 101));
+    }
+}

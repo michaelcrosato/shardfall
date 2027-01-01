@@ -418,18 +418,9 @@ fn line(ui: &mut egui::Ui, v: f32, text: &str) {
     ui.label(RichText::new(text).color(c));
 }
 
-/// The worn item an item would replace.
+/// The worn item an item would replace, by the rule it is worn by (`hero::slot_among`).
 fn worn_for<'a>(inv: &'a InvView, d: &Data, it: &Item) -> Option<&'a Item> {
-    let slot = it.slot(d);
-    let candidates: Vec<&Item> = inv
-        .equipment
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| EquipSlot::from_index(*i).is_some_and(|e| e.slot() == slot))
-        .filter_map(|(_, e)| e.as_ref())
-        .collect();
-    // Rings: compare with the weaker (lower value) one.
-    candidates.into_iter().min_by_key(|i| i.value())
+    inv.equipment.get(pav_core::arpg::hero::slot_among(&inv.equipment, d, it).index())?.as_ref()
 }
 
 /// Paper doll positions (column, row) of the worn slots.

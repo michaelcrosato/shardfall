@@ -1026,7 +1026,6 @@ impl Game {
     // ------------------------------------------------------------------ after physics
     fn post(&mut self, sim: &mut Sim, dt: f32, raw_dt: f32, events: &mut Vec<SimEvent>) {
         self.time += dt;
-        self.first_bounty(sim);
         // Arriving counts once: for the bounty the hero came with, not for the one that follows it too. (And there, not
         // in the tick they leave: what it pays would stay behind.)
         if matches!(self.place, Place::Level(_)) && self.travel.is_none() {
@@ -1037,6 +1036,7 @@ impl Game {
                 self.did(sim, deed, at, events);
             }
         }
+        self.first_bounty(sim);
         // Casts: land hits, finish, start the buffered one.
         let ids: Vec<EntityId> = self.actors.keys().copied().collect();
         for id in &ids {
@@ -1584,7 +1584,7 @@ impl Game {
         if self.actors.get(&hid).is_some_and(|a| a.dead) {
             self.respawn -= dt;
             if self.respawn <= 0.0 {
-                let spawn = self.spawn;
+                let spawn = self.level.as_ref().and_then(|l| l.threshold).unwrap_or(self.spawn);
                 sim.set_position(hid, spawn);
                 let a = self.actors.get_mut(&hid).unwrap();
                 a.dead = false;
@@ -1959,6 +1959,8 @@ pub struct GameFrame {
     pub place: Place,
     /// Shared-world co-op: each player's seat and their hero's entity.
     pub heroes: Vec<(u32, EntityId)>,
+    /// The hero whose screen this is.
+    pub me: Option<EntityId>,
     /// The level in progress: card, map, marks, mood.
     pub level: Option<mechanics::LevelView>,
     pub boss: Option<BossView>,
@@ -1980,6 +1982,13 @@ pub struct GameFrame {
     pub monsters: usize,
     /// A trial: its goal, clock, score and outcome.
     pub trial: Option<trials::TrialView>,
+}
+
+impl GameFrame {
+    /// The hero whose screen this is, as drawn.
+    pub fn my_hero(&self) -> Option<&ActorView> {
+        self.actors.iter().find(|a| Some(a.id) == self.me)
+    }
 }
 
 impl Game {
@@ -2178,6 +2187,7 @@ impl Game {
         }
         GameFrame {
             heroes: self.hero_seats(),
+            me: self.hero_id,
             place: self.place,
             level: self.level.as_ref().map(|l| l.view(self)),
             boss,

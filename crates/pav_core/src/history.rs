@@ -16,10 +16,12 @@ pub type ParamMap = BTreeMap<String, ParamValue>;
 
 pub struct History {
     pub snapshots: VecDeque<SimState>,
+    /// The settings at each of them, and what was changed of those, before the step from that tick.
+    pub configs: VecDeque<(u64, crate::sim::SimConfig)>,
+    pub sets: VecDeque<(u64, ParamMap)>,
     /// (tick, input used to advance from `tick` to `tick + 1`)
     pub inputs: VecDeque<(u64, InputFrame)>,
-    /// What was done besides, before the step from that tick (but for `Act::Set`: going back,
-    /// the settings stay as they are tuned now).
+    /// What was done besides, before the step from that tick (but for `Act::Set`: that is in `sets`).
     pub acts: VecDeque<(u64, Act)>,
     /// Ticks between snapshots.
     pub interval: u64,
@@ -35,6 +37,8 @@ impl Default for History {
     fn default() -> Self {
         Self {
             snapshots: VecDeque::new(),
+            configs: VecDeque::new(),
+            sets: VecDeque::new(),
             inputs: VecDeque::new(),
             acts: VecDeque::new(),
             interval: 20,
@@ -48,6 +52,8 @@ impl Default for History {
 impl History {
     pub fn clear(&mut self) {
         self.snapshots.clear();
+        self.configs.clear();
+        self.sets.clear();
         self.inputs.clear();
         self.acts.clear();
     }
@@ -59,9 +65,12 @@ impl History {
 
     /// Keeps a snapshot: `state` as it is now, with what was done to it since its last tick.
     /// `overrides` are what rooms changed of the settings (`SimState::overrides`).
-    pub fn keep(&mut self, state: &SimState, overrides: ParamMap) {
+    pub fn keep(&mut self, state: &SimState, config: &crate::sim::SimConfig, overrides: ParamMap) {
         self.stale = false;
         self.snapshots.retain(|s| s.tick < state.tick);
+        self.configs.retain(|c| c.0 < state.tick);
+        self.configs.push_back((state.tick, config.clone()));
+        self.sets.retain(|s| s.0 < state.tick);
         self.acts.retain(|a| a.0 < state.tick);
         let mut s = state.clone();
         s.overrides = overrides;
@@ -76,6 +85,8 @@ impl History {
         while self.acts.front().is_some_and(|(t, _)| *t < oldest) {
             self.acts.pop_front();
         }
+        self.configs.retain(|c| c.0 >= oldest);
+        self.sets.retain(|s| s.0 >= oldest);
     }
 
     pub fn oldest_tick(&self) -> Option<u64> {
@@ -96,6 +107,8 @@ impl History {
     /// done at it: the world there is as it was after that.
     pub fn truncate_after(&mut self, tick: u64) {
         self.snapshots.retain(|s| s.tick <= tick);
+        self.configs.retain(|c| c.0 <= tick);
+        self.sets.retain(|s| s.0 < tick);
         while self.inputs.back().is_some_and(|(t, _)| *t >= tick) {
             self.inputs.pop_back();
         }

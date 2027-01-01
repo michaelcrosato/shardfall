@@ -776,8 +776,13 @@ impl Touch {
             p.text(rect.center(), Align2::CENTER_CENTER, what, FontId::proportional(15.0 * k), Color32::from_rgb(30, 22, 12));
             placed.push(Placed { control: Control::Use, rect, round: false, top: false });
             if let Some((name, color)) = v.find.as_ref().filter(|_| g.near.is_none()) {
-                let at = rect.right_top() - EVec2::new(0.0, 6.0 * k);
-                crate::arpg_ui::text(p, at, Align2::RIGHT_BOTTOM, name, FontId::proportional(14.0 * k), *color);
+                // (Over its button, as far left as it has to go to be read whole, smaller if there isn't the room.)
+                let wide = p.layout_no_wrap(name.clone(), FontId::proportional(14.0 * k), *color).size().x;
+                let left = p.clip_rect().left() + 8.0;
+                let fit = ((p.clip_rect().right() - 8.0 - left) / wide.max(1.0)).min(1.0);
+                let right = rect.right().max(left + wide * fit);
+                let at = Pos2::new(right, rect.top() - 6.0 * k);
+                crate::arpg_ui::text(p, at, Align2::RIGHT_BOTTOM, name, FontId::proportional(14.0 * k * fit), *color);
             }
         }
     }
@@ -872,9 +877,11 @@ pub struct Foe {
 }
 
 fn foes(g: &GameFrame) -> Vec<Foe> {
+    // (Where the goal is to break things, those are what one strikes at.)
+    let breaking = g.trial.as_ref().is_some_and(|t| t.goal == pav_core::arpg::trials::Goal::Break);
     g.actors
         .iter()
-        .filter(|a| a.team == Team::Monster && !a.dead)
+        .filter(|a| !a.dead && (a.team == Team::Monster || breaking && a.team == Team::Neutral))
         .map(|a| Foe { pos: a.feet, radius: a.radius, aggro: a.aggro })
         .collect()
 }

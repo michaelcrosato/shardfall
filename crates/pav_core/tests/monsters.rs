@@ -294,3 +294,37 @@ fn generated_bipeds_move_in_captured_motion() {
     let p = spider.spec(&d).puppet;
     assert!(p.walk_clip.is_empty() && p.attack_clips.is_empty(), "only bipeds wear human motion");
 }
+
+/// Who falls to a guardian gets up before its door, not at the start of a level that is empty by then.
+#[test]
+fn who_falls_to_a_guardian_gets_up_at_its_door() {
+    let mut sim = Sim::new("level/4", 6).unwrap();
+    let hero = sim.state.player.unwrap();
+    let start = sim.feet(hero).unwrap();
+    let fall = |sim: &mut Sim| {
+        sim.state.game.as_mut().unwrap().actors.get_mut(&hero).unwrap().iframes = 0.0;
+        let mut g = sim.state.game.take().unwrap();
+        let dmg = pav_core::arpg::combat::Damage { amount: [1.0e6, 0.0, 0.0, 0.0, 0.0], ..Default::default() };
+        pav_core::arpg::debug_hit(sim, &mut g, hero, &dmg, &mut Vec::new());
+        sim.state.game = Some(g);
+        for _ in 0..600 {
+            sim.step(&Default::default());
+            if !sim.state.game.as_ref().unwrap().actors[&hero].dead {
+                break;
+            }
+        }
+        sim.feet(hero).unwrap()
+    };
+    assert!(fall(&mut sim).distance(start) < 3.0, "on the way there: at the start");
+    let lv = sim.state.game.as_ref().unwrap().level.as_ref().unwrap();
+    let room = lv.layout.rooms[lv.layout.exit].rect;
+    let inside = glam::Vec3::new(room.center().x, 1.0, room.max.y - 2.5);
+    sim.set_position(hero, inside);
+    sim.step(&Default::default());
+    let up = fall(&mut sim);
+    let off = |p: glam::Vec3| {
+        let c = glam::Vec2::new(p.x, p.z);
+        c.distance(c.clamp(room.min, room.max))
+    };
+    assert!(off(up) > 0.5 && off(up) < 12.0, "{up}: before the room, not in it ({:?})", (room.min, room.max));
+}

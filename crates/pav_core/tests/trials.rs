@@ -77,6 +77,20 @@ fn every_moment_can_be_done_in_its_time() {
 }
 
 /// Doing nothing never reaches a moment's goal: there is something to do in every one.
+/// All ten slain by the blast that slays the hero is lost, and says so: nine.
+#[test]
+fn a_trial_that_is_lost_never_shows_full_marks() {
+    for seed in 1..=6 {
+        let mut sim = Sim::new("trial/powder-nap", seed).unwrap();
+        let hold = pav_core::input::buttons::PRIMARY;
+        for _ in 0..400 {
+            sim.step(&pav_core::InputFrame { move_dir: glam::Vec2::new(0.0, -1.0), held: hold, ..Default::default() });
+            let t = trial(&sim);
+            assert!(t.outcome != Some(false) || t.score < t.target, "seed {seed}: {t:?}");
+        }
+    }
+}
+
 /// Who wakes one of those that lie under the mounds has lost, however fast they run on.
 #[test]
 fn the_mounds_must_be_crossed_in_quiet() {
