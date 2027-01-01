@@ -326,6 +326,7 @@ pub static TOOLS: &[Tool] = &[
         help: "Hear it: run N ticks, or one sound= or piece of music=, to a .wav, its loudness and tone in numbers, and a spectrogram (picture=).",
         args: &[
             arg("sound", "string", "a sound of sound/sounds.toml (list: all names)"),
+            arg("say", "string", "with sound=voice.man (or another voice): a line it says"),
             arg("music", "string", "a track of sound/music.toml"),
             arg("intensity", "number", "0 calm .. 1 a fight (music's parts)"),
             arg("seconds", "number", "how long, for sound= and music="),
@@ -386,6 +387,11 @@ pub static TOOLS: &[Tool] = &[
             arg("bot", "boolean", "its bot plays until won or lost"),
             arg("ticks", "integer", "the bot's cap (3600); without bot, so many with nothing pressed"),
             arg("seeds", "integer", "bot runs on seeds 1..N"),
+            arg(
+                "vary",
+                "string",
+                "with seeds: other numbers of the level's [game] table, no file changed: bow.cost=40,50,60; lives=3,5",
+            ),
             arg("choose", "integer", "take this row of its menu"),
             arg("take", "string", "take its buttons or spots, by id or label, in turn: 12,Build"),
             arg("players", "integer", "so many in one world, each by the bot"),
@@ -1861,6 +1867,9 @@ fn t_room_check(_: &mut Session, a: &Args) -> Result<Output> {
                 None => "not checked: no game reads a file of this name as it starts",
             };
             wrong.extend(said.and_then(|s| s.err()).map(|e| format!("{e:#}")));
+            if let Some(g) = pav_core::games::of_file(file) {
+                wrong.extend(pav_core::games::check_models(g.key));
+            }
             let mut out =
                 json!({ "ok": wrong.is_empty(), "name": d.name, "size": d.layout.extent(), "objects": d.objects.len() });
             if !game.is_empty() {
@@ -2013,7 +2022,10 @@ fn t_audio_capture(s: &mut Session, a: &Args) -> Result<Output> {
     let fixed = a.contains_key("intensity").then(|| get_f32(a, "intensity", 0.0)).transpose()?;
     if let Some(name) = sound {
         // Three times, as they come: no two alike.
-        score.extend((0..3).map(|k| (k as f32 * seconds / 3.0, Cue::Play(name.into(), Default::default()))));
+        match get_str(a, "say") {
+            Some(text) => score.push((0.0, Cue::Speak(name.into(), text.into(), Default::default()))),
+            None => score.extend((0..3).map(|k| (k as f32 * seconds / 3.0, Cue::Play(name.into(), Default::default())))),
+        }
     } else if let Some(name) = music {
         let intensity = fixed.unwrap_or(0.0);
         score.extend([(0.0, Cue::Intensity(intensity)), (0.0, Cue::Music(Some(name.into())))]);

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2 as EVec2};
 use glam::{Vec2, Vec3};
-use pav_core::games::screen::{Button, Place, Screen};
+use pav_core::games::screen::{Anchor, Button, Place, Screen};
 use pav_core::input::buttons;
 
 use crate::Device;
@@ -138,16 +138,21 @@ impl Pointing {
         true
     }
 
-    /// The button a press of the pad or a key goes to by its own action, and the bits that were meant for it.
-    pub fn by_key(&self, s: &Screen, pressed: u32) -> Option<(Hit, u32)> {
-        s.buttons.iter().find_map(|b| {
-            let bit = bit(&b.key);
-            (bit & pressed != 0).then_some((if b.shut { Hit::Shut } else { Hit::Take(b.id) }, bit))
+    /// The button a press of the pad or a key goes to by its own action or key, and the bits that were meant for
+    /// it. `typed`: whether a key of that name went down, and the actions bound to it.
+    pub fn by_key(&self, s: &Screen, pressed: u32, typed: impl Fn(&str) -> Option<u32>) -> Option<(Hit, u32)> {
+        s.buttons.iter().filter(|b| !b.key.is_empty()).find_map(|b| {
+            let bits = match bit(&b.key) {
+                0 => typed(&b.key)?,
+                bit => (bit & pressed != 0).then_some(bit)?,
+            };
+            Some((if b.shut { Hit::Shut } else { Hit::Take(b.id) }, bits))
         })
     }
 
-    /// Draws them over the game's HUD, a point of it `k` of ours. `mouse`: where that is, if it is used.
-    pub fn draw(&mut self, p: &Painter, s: &Screen, proj: &Projector, k: f32, mouse: Option<Pos2>) {
+    /// Draws them over the game's HUD, a point of it `k` of ours. `mouse`: where that is, if it is used. `pause`:
+    /// how much of the top right corner a touch screen's pause button has.
+    pub fn draw(&mut self, p: &Painter, s: &Screen, proj: &Projector, k: f32, mouse: Option<Pos2>, pause: f32) {
         let screen = p.clip_rect();
         self.placed.clear();
         for b in &s.buttons {
@@ -160,6 +165,8 @@ impl Pointing {
                     }
                 }
                 _ => {
+                    let corner = matches!(b.place, Place::Screen(Anchor::TopRight, ..));
+                    let at = at - EVec2::X * if corner { pause } else { 0.0 };
                     let mut rect = Rect::from_center_size(at + EVec2::new(b.off.0, b.off.1) * k, EVec2::new(b.w, b.h) * k);
                     // (Whole on the screen, whatever it stands beside.)
                     let inner = screen.shrink(6.0 * k);
@@ -172,7 +179,7 @@ impl Pointing {
                 }
             }
         }
-        self.settle(s);
+        self.settle(s, screen.center());
         let (device, style) = crate::controls::current();
         if mouse != self.mouse {
             (self.mouse, self.keys) = (mouse, false);
@@ -200,15 +207,15 @@ impl Pointing {
     }
 
     /// The pad goes to one that asks for it as it appears, and to the nearest when its own is gone.
-    fn settle(&mut self, s: &Screen) {
+    fn settle(&mut self, s: &Screen, middle: Pos2) {
         let new = s.buttons.iter().find(|b| b.first && !self.seen.contains(&b.id));
         if let Some(q) = new.and_then(|b| self.placed.iter().find(|q| q.id == b.id)) {
             self.on = q.id;
         }
         self.seen = s.buttons.iter().map(|b| b.id).collect();
         let here = self.placed.iter().find(|q| q.id == self.on);
-        let middle = self.at == Pos2::ZERO;
-        let near = |q: &&Placed| if middle { 0.0 } else { q.at.distance(self.at) };
+        let from = if self.at == Pos2::ZERO { middle } else { self.at };
+        let near = |q: &&Placed| q.at.distance(from);
         match here.or_else(|| self.placed.iter().min_by(|a, b| near(a).total_cmp(&near(b)))) {
             Some(q) => (self.on, self.at) = (q.id, q.at),
             None => self.on = 0,
@@ -293,7 +300,6 @@ fn boxed(p: &Painter, b: &Button, r: Rect, k: f32, lit: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pav_core::games::screen::Anchor;
 
     /// Looking straight down from 10 m on a screen of 1000 by 500, 20 by 10 m of ground.
     fn above() -> Projector {
@@ -303,6 +309,10 @@ mod tests {
     }
 
     fn drawn(q: &mut Pointing, s: &Screen) {
+        drawn_beside(q, s, 0.0);
+    }
+
+    fn drawn_beside(q: &mut Pointing, s: &Screen, pause: f32) {
         let ctx = egui::Context::default();
         crate::fonts::install_embedded(&ctx, "en", &[]);
         let raw = egui::RawInput {
@@ -311,7 +321,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(raw, |ui| {
             let p = ui.ctx().layer_painter(egui::LayerId::background());
-            q.draw(&p, s, &above(), 1.0, None);
+            q.draw(&p, s, &above(), 1.0, None, pause);
         });
         out.textures_delta.clear();
     }
@@ -330,13 +340,15 @@ mod tests {
         assert_eq!(q.press(Pos2::new(200.0, 310.0), false), None, "beside it");
         assert_eq!(q.press(Pos2::new(500.0, 430.0), false), Some(Hit::Take(1)), "the box, though a spot is there");
         assert_eq!(q.ground(12), Some(Vec3::new(6.0, 0.0, 0.5)));
-        // By pad: from the first to its right, and once more; down to the spot below, then the box.
-        assert_eq!(q.on(), 10);
+        // By pad it begins nearest the middle. To the left; to the right, and once more; down to the spot below,
+        // then the box.
+        assert_eq!(q.on(), 11);
         let push = |q: &mut Pointing, x: f32, y: f32| {
             q.steer(Vec2::ZERO, 0.1);
             q.steer(Vec2::new(x, y), 0.016);
             q.on()
         };
+        assert_eq!(push(&mut q, -1.0, 0.0), 10);
         assert_eq!([push(&mut q, 1.0, 0.0), push(&mut q, 1.0, 0.0), push(&mut q, 1.0, 0.0)], [11, 12, 12]);
         assert_eq!([push(&mut q, -1.0, 0.0), push(&mut q, 0.0, -1.0), push(&mut q, 0.0, -1.0)], [11, 13, 1]);
         // Held, it goes on after a moment, not at once.
@@ -345,6 +357,29 @@ mod tests {
         assert_eq!((q.on(), q.steer(Vec2::Y, 0.1)), (13, false));
         assert!(q.steer(Vec2::Y, 0.3));
         assert_eq!(q.on(), 11);
+    }
+
+    /// A button's own key takes it: an action's, or one of the keyboard; and in the top right corner it stands
+    /// clear of a touch screen's pause button.
+    #[test]
+    fn a_key_takes_its_button_and_the_pause_button_has_its_corner() {
+        let mut s = Screen::default();
+        s.button(1, Anchor::TopRight, -60.0, 30.0, 100.0, 40.0, "Faster").key("jump");
+        s.button(2, Anchor::BottomCenter, 0.0, -60.0, 100.0, 40.0, "Bow").key("q");
+        s.button(3, Anchor::BottomCenter, 120.0, -60.0, 100.0, 40.0, "Mortar").key("2").shut(true);
+        let mut q = Pointing::default();
+        drawn(&mut q, &s);
+        let typed = |want: &'static str| move |name: &str| (name == want).then_some(buttons::USE);
+        assert_eq!(q.by_key(&s, buttons::JUMP, typed("")), Some((Hit::Take(1), buttons::JUMP)));
+        assert_eq!(q.by_key(&s, 0, typed("q")), Some((Hit::Take(2), buttons::USE)), "and not what Q does besides");
+        assert_eq!(q.by_key(&s, 0, typed("2")).map(|h| h.0), Some(Hit::Shut));
+        assert_eq!(q.by_key(&s, buttons::CROUCH, typed("w")), None);
+        assert_eq!(crate::controls::glyphs("q", Device::KeyboardMouse).len(), 1);
+        assert!(crate::controls::glyphs("q", Device::Gamepad).is_empty());
+        let corner = Pos2::new(980.0, 30.0);
+        assert_eq!(q.press(corner, false), Some(Hit::Take(1)));
+        drawn_beside(&mut q, &s, 60.0);
+        assert_eq!((q.press(corner, false), q.press(Pos2::new(900.0, 30.0), false)), (None, Some(Hit::Take(1))));
     }
 
     #[test]

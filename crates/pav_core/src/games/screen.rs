@@ -201,12 +201,11 @@ pub struct Button {
     pub about: String,
     /// Of its edge.
     pub color: Cow<'static, str>,
-    /// An action that takes it as well ("jump", "interact"...: `pav_ui::controls`), shown on it as the
-    /// player's device has it ("" for none).
+    /// What takes it as well (`Button::key`), "" for none.
     pub key: Cow<'static, str>,
     /// Shown, but can't be taken now.
     pub shut: bool,
-    /// The pad goes to it when it appears.
+    /// The pad goes to it when it appears (it begins at the one nearest the middle).
     pub first: bool,
 }
 
@@ -221,7 +220,9 @@ impl Button {
         self.color = hex.into();
         self
     }
-    /// An action that takes it too, drawn on it as the player's device has it: "jump", "bomb", "interact"...
+    /// What takes it too, drawn on it as the player's device has it: an action ("jump" is Space and Cross, "bomb"
+    /// F and Square, "crouch" C and Circle, "crawl" Z and Triangle, "interact" E and the D-pad's right), or a key
+    /// of the keyboard ("1", "q"; the pad goes to the button by its stick).
     pub fn key(&mut self, action: impl Into<Cow<'static, str>>) -> &mut Self {
         self.key = action.into();
         self
@@ -318,7 +319,7 @@ impl Camera {
 
     /// Through somebody's eyes, 75 degrees high: `yaw` (radians) from north (-z) to the right, `pitch` up. Keep
     /// both in your state and turn them in `pre` by the mouse or the right stick (`Screen::mouse_look`):
-    /// `self.yaw += input.raw.look.x; self.pitch = (self.pitch - input.raw.look.y).clamp(-1.4, 1.4);`
+    /// `self.yaw += input.raw.look.x; self.pitch = (self.pitch + input.raw.look.y).clamp(-1.4, 1.4);`
     pub fn look(eye: Vec3, yaw: f32, pitch: f32) -> Self {
         let ahead = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos());
         Self { fov: 75.0, ..Self::new(eye, eye + ahead) }

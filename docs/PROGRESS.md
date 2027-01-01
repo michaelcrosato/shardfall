@@ -13,11 +13,13 @@ The current state, kept to one page because every session reads it (Claude Code 
   and sound as text, a game's own screen on the hook, netcode that never waits, saves; then what
   outside auditors found: exact replays with a party, levels that work for everyone in it, fair
   rounds, a smoother campaign, skills that come when asked for (2027-01-01); a rule's edit playable
-  in 6 seconds, and a session that survives a game's panic.
+  in 6 seconds, and a session that survives a game's panic; crowds that flow at a tenth of the cost,
+  voices made of text, first person.
 - **Games on the engine** (`docs/MAKE_A_GAME.md`; two templates, `starter` and `pairs`): HUD, buttons,
   menus, camera, models, sounds, saves and 52in1 rounds are data a game returns (`pav_core::games`);
-  29 built so far, their feedback in `docs/FEEDBACK.md`. What an agent waits for is measured: a rule's
-  edit 6 s, a page 9 s, a browser check 7 s, twenty bot games 1 s (2027-01-01).
+  30 built so far, their feedback in `docs/FEEDBACK.md`. What an agent waits for is measured: a rule's
+  edit 6 s, a page 9 s, a browser check 7 s, twenty bot games 1 s, six settings of a number on ten
+  seeds 1 s (2027-01-01).
 - **Data and tools:** moves and clips from open libraries with the Animation, Object and Creature
   Studios (`docs/*_STUDIO.md`); the asset store (`docs/AGENT_ASSET_STORE.md`: 72 core props, 18
   materials, 437 clips); looks, water, volumetric light; three playable characters.

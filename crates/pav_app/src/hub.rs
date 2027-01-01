@@ -186,6 +186,10 @@ mod js {
         pub fn asked() -> bool;
         #[wasm_bindgen(js_namespace = shardfallHub)]
         pub fn tell(json: &str);
+        #[wasm_bindgen(js_namespace = shardfallHub)]
+        pub fn wanted() -> f32;
+        #[wasm_bindgen(js_namespace = shardfallHub)]
+        pub fn played(json: &str);
     }
 }
 
@@ -195,6 +199,22 @@ pub fn asked() -> bool {
     return js::asked();
     #[cfg(not(target_arch = "wasm32"))]
     false
+}
+
+/// For how many seconds a check wants the game's bot to play on, said once (`shardfallHub.play(seconds)`).
+pub fn wanted() -> f32 {
+    #[cfg(target_arch = "wasm32")]
+    return js::wanted();
+    #[cfg(not(target_arch = "wasm32"))]
+    0.0
+}
+
+/// How the game stands after that.
+pub fn played(how: &serde_json::Value) {
+    #[cfg(target_arch = "wasm32")]
+    js::played(&how.to_string());
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = how;
 }
 
 /// The answer.

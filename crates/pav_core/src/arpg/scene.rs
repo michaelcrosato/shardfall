@@ -754,7 +754,7 @@ pub fn update_npcs(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEve
                 if n.role == NpcRole::Captain && i == 0 && deepest > 0 {
                     line = super::lines::piece("npc.captain.deepest", &[("depth", deepest.into())]);
                 }
-                greet.push((feet, n.name.clone(), line));
+                greet.push((feet, n.name.clone(), line, n.role));
             }
             if !walker {
                 continue;
@@ -821,7 +821,15 @@ pub fn update_npcs(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEve
             }
         }
     }
-    for (at, name, line) in greet {
+    for (at, name, line, role) in greet {
+        // (What is between asterisks is done, not said.)
+        if !line.starts_with('*') {
+            let voice = match role {
+                NpcRole::Dog => "voice.dog".to_owned(),
+                _ => format!("voice.{}", super::lines::key_id(&name)),
+            };
+            events.push(SimEvent::Speak { voice: voice.into(), text: line.clone(), pos: Some(at + Vec3::Y * 1.5) });
+        }
         g.float_text(
             at + Vec3::Y * 2.3,
             crate::t!(

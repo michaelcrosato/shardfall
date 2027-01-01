@@ -96,6 +96,8 @@ fn keys(action: &str) -> Vec<Glyph> {
         "rooms" => k("F2"),
         "tabs" => k("Tab"),
         "scroll" => vec![Glyph::Mouse(MouseButton::Wheel)],
+        // (A key a game names itself.)
+        key if key.len() == 1 => k(&key.to_uppercase()),
         _ => Vec::new(),
     }
 }

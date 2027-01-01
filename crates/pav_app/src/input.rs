@@ -313,6 +313,8 @@ pub struct Input {
     prev_held: u32,
     /// Keys / mouse buttons pressed since the last `buttons()` call (short taps are never lost).
     key_taps: HashSet<KeyCode>,
+    /// Those of the frame before.
+    went_down: HashSet<KeyCode>,
     /// Where the move keys went this frame (`walked`).
     walk: Vec2,
     pub mouse_taps: HashSet<MouseButton>,
@@ -539,6 +541,7 @@ impl Input {
             last_device: Device::KeyboardMouse,
             prev_held: 0,
             key_taps: HashSet::new(),
+            went_down: HashSet::new(),
             walk: Vec2::ZERO,
             mouse_taps: HashSet::new(),
             bindings: Bindings::default(),
@@ -559,6 +562,18 @@ impl Input {
                 self.keys.remove(&code);
             }
         }
+    }
+
+    /// Whether the key a game names ("1", "q", "Enter") went down just now (as `buttons` last looked): the actions
+    /// it is bound to besides.
+    pub fn typed(&self, name: &str) -> Option<u32> {
+        let long = match name.as_bytes() {
+            [c] if c.is_ascii_digit() => format!("Digit{}", *c as char),
+            [c] if c.is_ascii_alphabetic() => format!("Key{}", c.to_ascii_uppercase() as char),
+            _ => name.to_owned(),
+        };
+        let code = key_from_name(&long).filter(|c| self.went_down.contains(c))?;
+        Some(self.bindings.buttons.iter().filter(|(_, keys)| keys.contains(&code)).fold(0, |all, (bit, _)| all | bit))
     }
 
     pub fn mouse_button(&mut self, b: MouseButton, state: ElementState) {
@@ -756,7 +771,7 @@ impl Input {
         if self.game && self.mouse_taps.contains(&MouseButton::Right) {
             pressed |= buttons::SECONDARY;
         }
-        self.key_taps.clear();
+        self.went_down = std::mem::take(&mut self.key_taps);
         self.mouse_taps.clear();
         self.prev_held = held;
         // A tap shorter than a frame still counts as held for that frame.

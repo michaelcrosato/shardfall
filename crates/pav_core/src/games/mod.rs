@@ -254,11 +254,31 @@ fn tried(key: &str) -> Option<String> {
 /// is built with it, its rules' numbers and all, and no file changes. None when no game reads such a file
 /// as it starts.
 pub fn try_level(file: &str, text: &str) -> Option<Result<()>> {
+    let game = of_file(file)?;
+    with_level(file, text, || Sim::new(game.key, 1).map(drop))
+}
+
+/// The game whose level a file of this name is.
+pub fn of_file(file: &str) -> Option<&'static Entry> {
     let of = |key: &str| file.strip_prefix(key).is_some_and(|more| more.is_empty() || more.starts_with('_'));
-    let game = GAMES.iter().filter(|g| of(g.key)).max_by_key(|g| g.key.len())?;
+    GAMES.iter().filter(|g| of(g.key)).max_by_key(|g| g.key.len())
+}
+
+/// Does `f` with `text` for what `<file>.toml` says, in this thread and a `sweep`'s. None when nobody read it.
+pub fn with_level<T>(file: &str, text: &str, f: impl FnOnce() -> T) -> Option<T> {
     TRIED.set(Some((file.into(), text.into(), false)));
-    let built = Sim::new(game.key, 1).map(drop);
-    TRIED.take().is_some_and(|t| t.2).then_some(built)
+    let out = f();
+    TRIED.take().is_some_and(|t| t.2).then_some(out)
+}
+
+/// What is wrong with a game's own models, each by its name.
+pub fn check_models(key: &str) -> Vec<String> {
+    let Some(read) = models_read(key) else { return Vec::new() };
+    let names = match read {
+        Ok(all) => all.into_iter().map(|(name, _)| format!("GAME/{key}/{name}")),
+        Err(e) => return vec![e],
+    };
+    names.filter_map(|name| crate::props::resolve_parts(&name, 0).err().map(|e| format!("{name}: {e}"))).collect()
 }
 
 /// A file of the repository as it is on disk now, when the program runs in it (from the root or
@@ -299,7 +319,11 @@ pub fn sweep(
     use std::sync::atomic::{AtomicUsize, Ordering};
     let seeds: Vec<u64> = seeds.into_iter().collect();
     let (next, runs) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    // (A level on trial is on trial in every thread.)
+    let trial = TRIED.with_borrow(Clone::clone);
+    let read = std::sync::atomic::AtomicBool::new(false);
     let play = || {
+        TRIED.set(trial.clone());
         while let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) {
             let run = Sim::new(scene, seed).and_then(|mut sim| {
                 begin(&mut sim)?;
@@ -308,6 +332,7 @@ pub fn sweep(
             });
             runs.lock().unwrap().push((seed, run));
         }
+        read.fetch_or(TRIED.with_borrow(|t| t.as_ref().is_some_and(|t| t.2)), Ordering::Relaxed);
     };
     #[cfg(target_arch = "wasm32")]
     play();
@@ -316,6 +341,7 @@ pub fn sweep(
         let hands = std::thread::available_parallelism().map_or(1, |n| n.get()).min(seeds.len().max(1));
         std::thread::scope(|s| (0..hands).for_each(|_| drop(s.spawn(play))));
     }
+    TRIED.with_borrow_mut(|t| t.iter_mut().for_each(|t| t.2 |= read.load(Ordering::Relaxed)));
     let mut runs = runs.into_inner().unwrap();
     runs.sort_by_key(|r| r.0);
     runs.into_iter().map(|r| r.1).collect()

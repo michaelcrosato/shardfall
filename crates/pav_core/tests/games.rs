@@ -416,3 +416,48 @@ fn a_camera_over_the_shoulder_stays_out_of_walls() {
     assert!((0.0..1.0).contains(&at.z), "{at}");
     assert!(sim.raycast(c.eye, Vec3::NEG_Z, 0.1, None).is_none(), "not inside it");
 }
+
+/// A shot that doesn't throw back leaves who it hits walking, and the next one counts as well; and what is made
+/// to last a moment is gone after it.
+#[test]
+fn light_shots_all_count_and_short_lived_things_go() {
+    use pav_core::projectile::{Projectile, Team};
+    let hits = |knockback: f32| {
+        let mut sim = Sim::new("starter", 1).unwrap();
+        let at = Vec3::new(3.0, 0.0, 3.0);
+        let id = sim.spawn_npc("raider", at, 0.0, Default::default(), None, None);
+        let mut n = 0;
+        for _ in 0..10 {
+            let feet = sim.feet(id).unwrap();
+            sim.state.projectiles.spawn(Projectile {
+                pos: feet + Vec3::new(-1.0, 1.0, 0.0),
+                vel: Vec3::X * 20.0,
+                radius: 0.1,
+                life: 1.0,
+                color: pav_core::Color::WHITE,
+                knockback,
+                gravity: 0.0,
+                owner: None,
+                team: Team::Enemy,
+                damage: 1.0,
+            });
+            for _ in 0..6 {
+                sim.step(&InputFrame::default());
+                let struck = |e: &&pav_core::SimEvent| matches!(e, pav_core::SimEvent::Hit { target: Some(t), .. } if *t == id);
+                n += sim.drain_events().iter().filter(struck).count();
+            }
+        }
+        (n, sim.feet(id).unwrap().distance(at))
+    };
+    let (light, moved) = hits(0.0);
+    assert!(light == 10 && moved < 0.3, "{light} of 10 counted, {moved} m off");
+    let (hard, _) = hits(5.0);
+    assert!(hard < 4, "{hard}: thrown back, and safe for a moment");
+
+    let mut sim = Sim::new("starter", 1).unwrap();
+    let puff = sim.spawn(pav_core::Spawn::new("puff", Vec3::Y).lasting(0.5));
+    sim.run(28, &InputFrame::default());
+    assert!(sim.state.entities.get(puff).is_some());
+    sim.run(4, &InputFrame::default());
+    assert!(sim.state.entities.get(puff).is_none());
+}

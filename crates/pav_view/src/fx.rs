@@ -356,6 +356,16 @@ pub fn event_bursts(e: &pav_core::frame::SimEvent, out: &mut Vec<ParticleBurst>)
                 }));
             }
         }
+        E::Burst { pos, color, size } => {
+            let (s, c) = (size.clamp(0.1, 12.0), crate::build::v3(*color));
+            out.push(with("sparks", *pos, (8.0 + 14.0 * s).min(90.0) as u32, &|b| {
+                b.vel = Vec3::Y * (0.8 + s);
+                b.spread = 2.2 * s.sqrt() + 1.5 * s;
+                b.life = (0.15, 0.3 + 0.2 * s.min(2.0));
+                b.color0 = c.extend(1.0) * 1.5;
+                b.color1 = c.extend(0.0);
+            }));
+        }
         E::Slain { pos, size } => {
             let s = size.max(0.3);
             // A low puff that never hides the fight, and what they were made of flying off it.

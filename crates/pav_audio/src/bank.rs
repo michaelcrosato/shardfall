@@ -24,13 +24,15 @@ pub struct Sound {
     pub wet: f32,
     /// At most this many at once: one more ends the oldest.
     pub most: usize,
+    /// A voice: how many syllables a second it speaks (`SimEvent::speak`).
+    pub pace: f32,
     #[serde(rename = "layer")]
     pub layers: Vec<Layer>,
 }
 
 impl Default for Sound {
     fn default() -> Self {
-        Self { volume: 1.0, vary: 0.6, takes: 3, wet: 0.15, most: 6, layers: Vec::new() }
+        Self { volume: 1.0, vary: 0.6, takes: 3, wet: 0.15, most: 6, pace: 6.0, layers: Vec::new() }
     }
 }
 

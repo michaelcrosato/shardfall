@@ -38,3 +38,22 @@ fn play_reports_and_drives_a_game() {
     assert_eq!(r["outcome"], "playing", "its menu starts it anew: {r}");
     assert!(call(&mut s, "play", json!({"seeds": 2})).is_err(), "seeds= needs bot=true");
 }
+
+/// Other numbers for a level's rules, each on every seed, in one answer and with no file changed.
+#[test]
+fn a_games_numbers_are_tried_side_by_side() {
+    let mut s = Session::new("starter", 1).unwrap();
+    let r = call(&mut s, "play", json!({"bot": true, "seeds": 6, "vary": "slime_speed=0.0,2.5; lives=1"})).unwrap();
+    let rows = r["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{r}");
+    assert_eq!(rows[0][0], "slime_speed=0.0 lives=1");
+    let wins = |i: usize| rows[i][1].as_str().unwrap().split_once('/').unwrap().0.parse::<u32>().unwrap();
+    assert!(wins(0) > wins(1), "{r}");
+    assert_eq!(rows[0][2].as_array().unwrap().len(), 3, "{r}");
+    // As the file has it again after that, and a number nobody knows is named.
+    let plain = call(&mut s, "play", json!({"bot": true, "seeds": 2})).unwrap();
+    assert_eq!(plain["wins"], "2/2");
+    assert_eq!(plain["runs"][0][3], "5 shards");
+    let e = call(&mut s, "play", json!({"bot": true, "seeds": 2, "vary": "slime_sped=1"})).unwrap_err().to_string();
+    assert!(e.contains("slime_sped") && e.contains("slime_speed"), "{e}");
+}

@@ -6,7 +6,7 @@
 #   volume   vary = semitones each playing differs by (0.6)   takes = different noises (3)
 #   wet = share sent through the reverb (0.15)   most = at once (6)
 #   layer = [ {..}, {..} ]   played together:
-#     wave      sine triangle saw square noise fm pluck
+#     wave      sine triangle saw square noise fm pluck voice
 #     freq      Hz, or [from, to]; left out in an instrument: the note's own pitch, times `ratio`
 #     glide     seconds from the first to the second freq (0: the whole sound)
 #     duty      square: share of the cycle that is high
@@ -15,6 +15,10 @@
 #     voices detune   copies side by side, cents apart      vibrato = [times a second, cents]
 #     delay attack decay sustain hold release      seconds, sustain 0..1
 #     volume    filter = low band high    cutoff = Hz or [from, to]    ring = 0..1    pan = -1..1
+#     say       voice: what it makes in turn, "ua" "hem": a e i o u, h s f m n l r w y, and b d k that pop
+#     size      voice: the throat, 0.7 a child's, 0.85 a woman's, 1 a man's, 1.5 an ogre's
+#     breath growl   voice: 0 clear .. 1 a whisper; 0 smooth .. 1 a beast's
+#   pace = syllables a second, for a voice that says lines (`SimEvent::speak`, `say=` in the tool)
 # A name with a dot falls back to the one before the dot: `step.wood` plays `step`.
 
 # --- moving
@@ -588,3 +592,262 @@ layer = [{ wave = "noise", filter = "high", decay = 1.5, volume = 0.22, cutoff =
 vary = 0
 takes = 1
 layer = [{ wave = "sine", freq = [2300, 1900], decay = 0.02, volume = 0.13 }]
+
+# --- voices: who says a line (SimEvent::speak). Hear one: pav audio_capture sound=voice.man say="Who goes there?"
+[sound.voice]
+vary = 0
+takes = 1
+wet = 0.12
+pace = 6
+layer = [{ wave = "voice", freq = 118, volume = 0.3, cutoff = 6500 }]
+[sound.voice.man]
+vary = 0
+takes = 1
+wet = 0.12
+pace = 6
+layer = [{ wave = "voice", freq = 118, volume = 0.3, cutoff = 6500 }]
+[sound.voice.woman]
+vary = 0
+takes = 1
+wet = 0.12
+pace = 6.4
+layer = [{ wave = "voice", freq = 208, size = 0.86, breath = 0.18, volume = 0.28, cutoff = 7500 }]
+[sound.voice.child]
+vary = 0
+takes = 1
+wet = 0.12
+pace = 6.8
+layer = [{ wave = "voice", freq = 295, size = 0.72, breath = 0.15, volume = 0.25, cutoff = 8000 }]
+[sound.voice.old]
+vary = 0
+takes = 1
+wet = 0.12
+pace = 4.8
+layer = [{ wave = "voice", freq = 138, size = 1.03, breath = 0.4, growl = 0.12, vibrato = [5.5, 30], volume = 0.3, cutoff = 5200 }]
+[sound.voice.ogre]
+vary = 0
+takes = 1
+wet = 0.2
+pace = 4.2
+layer = [{ wave = "voice", freq = 64, size = 1.45, breath = 0.2, growl = 0.5, volume = 0.42, cutoff = 4200 }]
+[sound.voice.imp]
+vary = 0
+takes = 1
+wet = 0.12
+pace = 8
+layer = [{ wave = "voice", freq = 340, size = 0.62, breath = 0.15, growl = 0.3, volume = 0.22, cutoff = 8500 }]
+
+# --- Emberwatch's people, by name (they speak the lines of game/lines.toml, `npc.`)
+[sound.voice.hilda]
+vary = 0
+takes = 1
+pace = 5.6
+layer = [{ wave = "voice", freq = 172, size = 0.92, breath = 0.15, growl = 0.14, volume = 0.3, cutoff = 6500 }]
+[sound.voice.odo]
+vary = 0
+takes = 1
+pace = 6.6
+layer = [{ wave = "voice", freq = 132, size = 0.97, breath = 0.1, vibrato = [4, 25], volume = 0.3, cutoff = 7000 }]
+[sound.voice.mother_wren]
+vary = 0
+takes = 1
+pace = 5
+layer = [{ wave = "voice", freq = 214, size = 0.9, breath = 0.38, growl = 0.08, vibrato = [5.5, 35], volume = 0.3, cutoff = 6000 }]
+[sound.voice.captain_brannoc]
+vary = 0
+takes = 1
+pace = 5.2
+layer = [{ wave = "voice", freq = 88, size = 1.14, breath = 0.1, growl = 0.16, volume = 0.34, cutoff = 5200 }]
+[sound.voice.tomas]
+vary = 0
+takes = 1
+pace = 6.2
+layer = [{ wave = "voice", freq = 124, size = 1.0, breath = 0.14, volume = 0.3, cutoff = 6500 }]
+[sound.voice.elsie]
+vary = 0
+takes = 1
+pace = 6.6
+layer = [{ wave = "voice", freq = 232, size = 0.84, breath = 0.16, volume = 0.27, cutoff = 7500 }]
+[sound.voice.dog]
+vary = 1
+takes = 1
+pace = 5
+layer = [{ wave = "voice", freq = 260, size = 0.8, breath = 0.3, growl = 0.7, volume = 0.3, cutoff = 4500 }]
+
+# --- cries: what a foe is heard by as it notices you and as it falls (`cry.BODY.FAMILY`, or the
+# nearest there is; the larger the deeper), and a boss as it comes (`cry.boss.KEY`)
+[sound.cry]
+vary = 1.5
+takes = 2
+wet = 0.22
+most = 2
+layer = [{ wave = "voice", say = "rau", freq = [128, 78], size = 1.2, growl = 0.8, breath = 0.35, attack = 0.03, decay = 0.6, volume = 0.3, cutoff = 3600 }]
+[sound.cry.biped.ghoul]
+vary = 1.5
+takes = 3
+wet = 0.25
+most = 2
+layer = [{ wave = "voice", say = "uaaou", freq = [122, 74], size = 1.12, growl = 0.6, breath = 0.6, attack = 0.08, decay = 0.25, sustain = 0.6, hold = 0.3, release = 0.35, volume = 0.25, cutoff = 3200 }]
+[sound.cry.biped.bonecrusher]
+vary = 1
+takes = 2
+wet = 0.25
+most = 2
+layer = [
+  { wave = "voice", say = "roaah", freq = [78, 46], size = 1.55, growl = 0.9, breath = 0.3, attack = 0.04, decay = 0.2, sustain = 0.6, hold = 0.35, release = 0.4, volume = 0.34, cutoff = 2800 },
+  { wave = "sine", freq = [60, 38], attack = 0.05, decay = 0.7, volume = 0.13 },
+]
+[sound.cry.biped.ember_priest]
+vary = 1
+takes = 2
+wet = 0.35
+most = 2
+layer = [{ wave = "voice", say = "iahaa", freq = [215, 130], size = 1.0, growl = 0.35, breath = 0.5, attack = 0.04, decay = 0.2, sustain = 0.6, hold = 0.3, release = 0.35, volume = 0.18, cutoff = 4800 }]
+[sound.cry.biped.rimeguard]
+vary = 1
+takes = 2
+wet = 0.3
+most = 2
+layer = [{ wave = "voice", say = "houm", freq = [96, 70], size = 1.25, growl = 0.3, breath = 0.3, attack = 0.03, decay = 0.2, sustain = 0.5, hold = 0.15, release = 0.25, volume = 0.42, cutoff = 1300, ring = 0.3 }]
+[sound.cry.biped.bog_witch]
+vary = 1.5
+takes = 2
+wet = 0.3
+most = 2
+layer = [{ wave = "voice", say = "ieahaha", freq = [430, 240], size = 0.9, growl = 0.45, breath = 0.3, attack = 0.02, decay = 0.25, sustain = 0.6, hold = 0.3, release = 0.25, volume = 0.24, cutoff = 5200 }]
+[sound.cry.biped.gravecaller]
+vary = 0.8
+takes = 2
+wet = 0.5
+most = 2
+layer = [
+  { wave = "voice", say = "ouaou", freq = [104, 92], size = 1.2, growl = 0.2, breath = 0.85, attack = 0.15, decay = 0.3, sustain = 0.7, hold = 0.5, release = 0.5, volume = 0.3, cutoff = 2600 },
+  { wave = "voice", say = "ouaou", freq = [156, 139], size = 1.0, breath = 0.7, attack = 0.2, decay = 0.3, sustain = 0.7, hold = 0.45, release = 0.5, volume = 0.12, cutoff = 2600 },
+]
+[sound.cry.spider]
+vary = 2.5
+takes = 3
+wet = 0.15
+most = 2
+layer = [{ wave = "voice", say = "kikiki", freq = [610, 420], size = 0.42, growl = 0.55, breath = 0.5, attack = 0.005, decay = 0.38, volume = 0.36, cutoff = 7000 }]
+[sound.cry.spider.spitter]
+vary = 2
+takes = 3
+wet = 0.15
+most = 2
+layer = [
+  { wave = "noise", filter = "band", attack = 0.02, decay = 0.4, volume = 0.3, cutoff = [5200, 2400], ring = 0.3 },
+  { wave = "voice", say = "gaga", freq = [240, 150], size = 0.7, growl = 0.9, breath = 0.6, decay = 0.32, volume = 0.42, cutoff = 3400 },
+]
+[sound.cry.beetle]
+vary = 2
+takes = 3
+wet = 0.15
+most = 2
+layer = [
+  { wave = "saw", freq = [150, 95], voices = 2, detune = 30, attack = 0.02, decay = 0.4, volume = 0.28, filter = "band", cutoff = [1900, 900], ring = 0.5 },
+  { wave = "voice", say = "krkrk", freq = [300, 180], size = 0.55, growl = 1.0, breath = 0.3, decay = 0.35, volume = 0.8, cutoff = 5000 },
+]
+[sound.cry.lizard]
+vary = 1.5
+takes = 2
+wet = 0.22
+most = 2
+layer = [
+  { wave = "voice", say = "hraah", freq = [165, 88], size = 1.15, growl = 1.0, breath = 0.7, attack = 0.03, decay = 0.2, sustain = 0.6, hold = 0.2, release = 0.3, volume = 0.34, cutoff = 4200 },
+  { wave = "noise", filter = "band", attack = 0.08, decay = 0.6, volume = 0.10, cutoff = [2600, 900], ring = 0.2 },
+]
+[sound.cry.quadruped]
+vary = 1.5
+takes = 2
+wet = 0.2
+most = 2
+layer = [
+  { wave = "voice", say = "rauf", freq = [210, 120], size = 0.95, growl = 0.85, breath = 0.3, attack = 0.008, decay = 0.3, volume = 0.46, cutoff = 4200 },
+  { wave = "voice", say = "rau", freq = [190, 105], size = 0.95, growl = 0.9, breath = 0.3, delay = 0.24, attack = 0.008, decay = 0.34, volume = 0.38, cutoff = 4000 },
+]
+[sound.cry.blob]
+vary = 2.5
+takes = 3
+wet = 0.18
+most = 2
+layer = [
+  { wave = "sine", freq = [180, 420], glide = 0.16, decay = 0.2, volume = 0.14 },
+  { wave = "sine", freq = [140, 320], glide = 0.14, delay = 0.13, decay = 0.2, volume = 0.13 },
+  { wave = "voice", say = "buobuo", freq = [92, 60], size = 1.5, growl = 0.5, breath = 0.2, decay = 0.5, volume = 0.3, cutoff = 1100 },
+]
+[sound.cry.boss]
+volume = 0.85
+vary = 0.4
+takes = 1
+wet = 0.5
+most = 1
+layer = [
+  { wave = "voice", say = "roaaouh", freq = [92, 44], size = 1.8, growl = 1.0, breath = 0.5, attack = 0.1, decay = 0.4, sustain = 0.7, hold = 0.8, release = 0.9, volume = 0.6, cutoff = [4200, 1500] },
+  { wave = "voice", say = "aaaoo", freq = [64, 33], size = 2.2, growl = 0.7, breath = 0.3, attack = 0.14, decay = 0.4, sustain = 0.7, hold = 0.8, release = 0.9, volume = 0.4, cutoff = 2000 },
+  { wave = "noise", attack = 0.1, decay = 1.8, volume = 0.12, cutoff = [1600, 200] },
+]
+[sound.cry.boss.mother_of_swarms]
+volume = 0.8
+vary = 0.4
+takes = 1
+wet = 0.45
+most = 1
+layer = [
+  { wave = "voice", say = "iaiaiaiaia", freq = [520, 250], size = 0.6, growl = 0.9, breath = 0.5, attack = 0.05, decay = 0.3, sustain = 0.7, hold = 0.8, release = 0.7, volume = 0.34, cutoff = [6500, 2600] },
+  { wave = "voice", say = "raoo", freq = [74, 42], size = 1.9, growl = 1.0, breath = 0.3, attack = 0.1, decay = 0.4, sustain = 0.7, hold = 0.8, release = 0.8, volume = 0.5, cutoff = 1800 },
+]
+[sound.cry.boss.frostbound_colossus]
+volume = 0.62
+vary = 0.4
+takes = 1
+wet = 0.55
+most = 1
+layer = [
+  { wave = "voice", say = "ooaoom", freq = [52, 30], size = 2.4, growl = 0.8, breath = 0.2, attack = 0.18, decay = 0.5, sustain = 0.7, hold = 1.0, release = 1.1, volume = 0.75, cutoff = 1400 },
+  { wave = "fm", freq = [880, 640], fm = [1.41, 2.0, 1.2], attack = 0.05, decay = 1.8, volume = 0.05 },
+  { wave = "noise", attack = 0.2, decay = 2.0, volume = 0.14, cutoff = [700, 120] },
+]
+[sound.cry.boss.the_bloom]
+volume = 0.65
+vary = 0.4
+takes = 1
+wet = 0.7
+most = 1
+layer = [
+  { wave = "voice", say = "ouaouaou", freq = [196, 147], voices = 1, size = 1.1, breath = 0.45, vibrato = [4.5, 60], attack = 0.35, decay = 0.4, sustain = 0.75, hold = 1.0, release = 1.0, volume = 0.3, cutoff = 3200, pan = -0.4 },
+  { wave = "voice", say = "aouaouao", freq = [277, 208], size = 0.95, breath = 0.5, vibrato = [5.2, 70], attack = 0.45, decay = 0.4, sustain = 0.75, hold = 0.9, release = 1.0, volume = 0.24, cutoff = 3200, pan = 0.4 },
+  { wave = "voice", say = "roo", freq = [66, 41], size = 2.1, growl = 0.9, breath = 0.3, attack = 0.2, decay = 0.4, sustain = 0.6, hold = 0.8, release = 1.0, volume = 0.5, cutoff = 1300 },
+]
+
+# --- the heroes: a blow that hurts, and the last one
+[sound.hurt]
+vary = 1.5
+takes = 3
+wet = 0.12
+most = 1
+layer = [{ wave = "voice", say = "hau", freq = [205, 132], size = 1.0, growl = 0.25, breath = 0.3, attack = 0.006, decay = 0.26, volume = 0.95, cutoff = 5200 }]
+[sound.hurt.kestrel]
+vary = 1.5
+takes = 3
+wet = 0.12
+most = 1
+layer = [{ wave = "voice", say = "heu", freq = [180, 118], size = 1.05, growl = 0.4, breath = 0.25, attack = 0.006, decay = 0.24, volume = 1.0, cutoff = 4800 }]
+[sound.hurt.ysolde]
+vary = 1.5
+takes = 3
+wet = 0.12
+most = 1
+layer = [{ wave = "voice", say = "hae", freq = [350, 236], size = 0.86, growl = 0.15, breath = 0.3, attack = 0.006, decay = 0.26, volume = 0.95, cutoff = 6000 }]
+[sound.death]
+vary = 0.8
+takes = 2
+wet = 0.25
+most = 1
+layer = [{ wave = "voice", say = "aaaouh", freq = [190, 84], size = 1.0, growl = 0.3, breath = 0.45, attack = 0.01, decay = 0.2, sustain = 0.6, hold = 0.25, release = 0.45, volume = 0.46, cutoff = 4800 }]
+[sound.death.ysolde]
+vary = 0.8
+takes = 2
+wet = 0.25
+most = 1
+layer = [{ wave = "voice", say = "aaaeuh", freq = [330, 168], size = 0.86, growl = 0.2, breath = 0.45, attack = 0.01, decay = 0.2, sustain = 0.6, hold = 0.25, release = 0.45, volume = 0.46, cutoff = 5600 }]

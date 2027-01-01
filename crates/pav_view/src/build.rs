@@ -643,7 +643,7 @@ pub fn transition_loop(time: f32, secs: f32) -> f32 {
     }
 }
 
-fn v3(c: Color) -> Vec3 {
+pub(crate) fn v3(c: Color) -> Vec3 {
     Vec3::from(c.0)
 }
 
@@ -672,6 +672,11 @@ enum EffectKind {
         radius: f32,
     },
     Dust,
+    /// A flash in a colour, this wide (`SimEvent::burst`; its sparks are particles).
+    Flash {
+        color: Vec3,
+        size: f32,
+    },
     /// A burst of small spheres in a colour (hits, splashes, respawns).
     Burst {
         color: [f32; 3],
@@ -871,6 +876,11 @@ impl ViewBuilder {
                 SimEvent::Explosion { pos, radius } => {
                     self.effects.push(Effect { kind: EffectKind::Explosion { radius: *radius }, pos: *pos, start: self.now })
                 }
+                SimEvent::Burst { pos, color, size } => self.effects.push(Effect {
+                    kind: EffectKind::Flash { color: v3(*color), size: *size },
+                    pos: *pos,
+                    start: self.now,
+                }),
                 SimEvent::Land { pos, speed } if *speed > 6.0 => {
                     self.effects.push(Effect { kind: EffectKind::Dust, pos: *pos, start: self.now })
                 }
@@ -950,6 +960,25 @@ impl ViewBuilder {
                             s.group = 0xfff1;
                             scene.sdfs.push(s);
                         }
+                    }
+                }
+                EffectKind::Flash { color, size } => {
+                    let long = 0.12 + 0.08 * size.min(2.0);
+                    if t < long {
+                        let fade = 1.0 - t / long;
+                        let mut s = SdfInstance::sphere(e.pos, size * 0.32 * (0.5 + 0.5 * fade) * fade.sqrt(), color);
+                        s.style = Style::Unlit;
+                        s.emissive = 1.2 * fade;
+                        s.flags = rs::flags::NO_SHADOW | rs::flags::NO_CUT;
+                        s.group = 0xfff2;
+                        scene.sdfs.push(s);
+                        scene.point_lights.push(rs::PointLight {
+                            position: e.pos + Vec3::Y * 0.3,
+                            color: color * 2.2 * fade,
+                            radius: 1.2 + size * 2.2,
+                            shadows: false,
+                            halo: false,
+                        });
                     }
                 }
                 EffectKind::Burst { color, up } => {

@@ -349,6 +349,9 @@ pub struct Character {
     pub stun: f32,
     #[serde(default)]
     pub invuln: f32,
+    /// Where it wants to go (1 at full speed), also while somebody holds it up; nothing when it stands.
+    #[serde(default, skip_serializing_if = "stands")]
+    pub going: Vec2,
     /// Axis-lock coordinate (captured when the lock turns on).
     #[serde(default)]
     pub lock: Option<f32>,
@@ -413,10 +416,32 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+fn stands(going: &Vec2) -> bool {
+    *going == Vec2::ZERO
+}
+
 /// How fast two overlapping characters slide apart (m/s).
 const SEPARATE_SPEED: f32 = 2.5;
 /// How near characters come to one another, side to side.
 const ELBOW: f32 = 0.02;
+/// How far two who walk, and whom nobody plays, press into each other: so much that they push each other
+/// along (`SEPARATE_SPEED`), or a pack at a bend would stand for good, each in another's way.
+const GIVE: f32 = 0.07;
+/// And how far those whose ways are against each other squeeze past.
+const SQUEEZE: f32 = 0.2;
+
+/// Another character within a step.
+struct Near {
+    id: EntityId,
+    /// Across the ground, from here.
+    to: Vec2,
+    /// As near as the two may come.
+    keep: f32,
+    /// Both walk, and nobody plays either: they give way.
+    gives: bool,
+    /// And the one's way is against the other's: they slip past.
+    against: bool,
+}
 
 /// A step across the ground among others, each a circle one may not come into (from here, and how near):
 /// up to the first in the way, on along it, and no further between two. One already too near is in the way
@@ -643,7 +668,8 @@ pub fn tick(
     // --- hazards, crushing, kinematic floors. Riding and being pushed by moving (kinematic)
     // objects is done by rapier's character controller, which moves the character with the
     // velocity of kinematic bodies it touches.
-    let mut others: Vec<(EntityId, Vec2, f32)> = Vec::new();
+    let mut others: Vec<Near> = Vec::new();
+    ch.going = Vec2::new(wish.x, wish.z);
     let mut separate = Vec3::ZERO;
     let mut moving_near = false;
     let mut lifted = false;
@@ -685,6 +711,7 @@ pub fn tick(
         let (wide, tall) = (reach - RADIUS, half + RADIUS + 0.1);
         let around = Aabb::new(center - Vec3::new(wide, tall, wide), center + Vec3::new(wide, tall, wide));
         let people = st.physics.query_filtered(filter.groups(crate::physics::WALKERS));
+        let free = ch.going.length_squared() > 0.01 && !st.played(id);
         for (_, c) in people.intersect_aabb_conservative(around) {
             let Some((who, e)) = entity_from_tag(c.user_data).and_then(|i| Some((EntityId(i), st.entities.get(EntityId(i))?)))
             else {
@@ -698,17 +725,20 @@ pub fn tick(
                 hazard.get_or_insert((e.pos, hz.knockback, hz.respawn));
             }
             if keep(RADIUS * 2.0 + ELBOW) > 0.0 && to.length() < reach {
-                others.push((who, to, keep(RADIUS * 2.0 + ELBOW)));
+                let gives = free && other.going.length_squared() > 0.01 && !st.played(who);
+                let against = gives && ch.going.dot(other.going) < -0.5 * ch.going.length() * other.going.length();
+                others.push(Near { id: who, to, keep: keep(RADIUS * 2.0 + ELBOW), gives, against });
             }
         }
-        others.sort_by_key(|o| o.0);
-        for &(_, to, keep) in &others {
-            let gap = to.length();
-            let least = keep - ELBOW;
+        others.sort_by_key(|o| o.id);
+        for o in &others {
+            let gap = o.to.length();
+            let least = o.keep - ELBOW;
             if gap < least - 0.01 {
                 // (Exactly on top of each other: each goes its own way.)
-                let way = if gap > 1e-3 { Vec3::new(-to.x, 0.0, -to.y) / gap } else { dir_of(id.0 as f32 * 2.399) };
-                separate += way * ((least - gap) / dt.max(1e-4) * 0.5).min(SEPARATE_SPEED);
+                let way = if gap > 1e-3 { Vec3::new(-o.to.x, 0.0, -o.to.y) / gap } else { dir_of(id.0 as f32 * 2.399) };
+                let push = ((least - gap) / dt.max(1e-4) * 0.5).min(SEPARATE_SPEED);
+                separate += way * if o.against { push * 0.3 } else { push };
             }
         }
         if let Some((from, kb, respawn)) = hazard {
@@ -1139,8 +1169,15 @@ pub fn tick(
     // Round the others: a dodge slips through them, and those who play together are nobody's wall.
     if !(climbing || hanging || dashing && ch.dash_roll) && !others.is_empty() {
         let friends = if mp.players_pass { st.fellows(id) } else { Vec::new() };
-        let round: Vec<(Vec2, f32)> = others.iter().filter(|o| !friends.contains(&o.0)).map(|o| (o.1, o.2)).collect();
-        let across = weave(Vec2::new(desired.x, desired.z), &round);
+        let firm = others.iter().filter(|o| !friends.contains(&o.id));
+        let give = |o: &Near| if o.against { SQUEEZE } else { GIVE };
+        let round: Vec<(Vec2, f32)> = firm.map(|o| (o.to, if o.gives { o.keep - give(o) } else { o.keep })).collect();
+        let mut step = Vec2::new(desired.x, desired.z);
+        // (Whoever comes the other way: to the right.)
+        if others.iter().any(|o| o.against && o.to.dot(ch.going) > 0.0 && o.to.length() < o.keep + 0.3) {
+            step += Vec2::new(-step.y, step.x) * 0.5;
+        }
+        let across = weave(step, &round);
         (desired.x, desired.z) = (across.x, across.y);
     }
     desired += separate.clamp_length_max(SEPARATE_SPEED) * dt;

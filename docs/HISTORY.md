@@ -5,6 +5,44 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## Crowds that flow, voices, one's own eyes, and a second newcomer — 2027-01-01
+What 24 agents said of this engine in their exit interviews (52in1's run matrix, November: in the page of
+`my-game-matrix` on the hub), taken claim by claim against today's engine; and the tower defence again, by another
+fresh agent (`docs/FEEDBACK.md`).
+- **Crowds** (`character::weave`, `Near`). Characters were shapes to each other in rapier's controller: 60 pressing in
+  on a hero took 9 to 14 ms a tick, more than a frame on many machines, and they pushed each other by their speed
+  (raiders flew off a road at 24 m/s). They are upright and round, so they are circles now, worked out exactly:
+  0.5 to 0.8 ms. Who walks gives way: two press 7 cm into each other and so push each other along, and those whose
+  ways are against each other squeeze past to the right; without that a pack at a bend locks up like marbles.
+  Standing characters and players stay firm: to block the way is part of the game. Hordes surround a hero now instead
+  of queueing (18 of 20 within 2.5 m, where 10 were); their blows are an eighth lighter for it, and the `campaign` bot
+  falls as often as before (10 times a game on 12 seeds, in 25 to 40 minutes).
+- **Voices** (`pav_audio/src/voice.rs`): `wave = "voice"` is a throat, buzz and breath through four resonances, `say`
+  spells what it makes, `size`, `breath` and `growl` whose it is. `SimEvent::speak(voice, line, pos)` says a line of
+  any language as a murmur: syllables from its letters, a melody that falls at a full stop and rises to a question.
+  Emberwatch's people speak their lines; each family of foes cries out as a pack notices a hero and as it falls
+  (`cry.BODY.FAMILY`, or what is nearest in `sound/sounds.toml`), each boss as it comes; heroes groan at a blow that
+  hurts. Checked by spectrum and level (the vowels ring where a mouth has them), not by ear.
+- **One's own eyes, and over the shoulder** (`Camera::look`, `Screen::hold`, `Sim::over_shoulder`): who the camera is
+  inside of isn't drawn, only their shadow (`flags::ONLY_SHADOW`); walls aren't cut away from eye level; shadows and
+  fog centre on what a game's camera looks at; what is in hand is drawn near and small, so it goes into no wall.
+- **A clip by name**: `sim.play_clip(id, "CMU/Wave_Hello", Motion::Gesture)`, `stop_clip`.
+- **Packs that sleep** (`Brain::asleep`): they lie there until somebody is beside them, strikes one, or a mate is up.
+  The challenge with the kegs is now what it says, and one pack in six of the descent is found asleep.
+- **A brood is called in sight of a hero only.** Summoners rooms away sent theirs without end (1,209 kills in 18
+  minutes of one level); jammed corridors had hidden it.
+- **The bot** goes round what hides the last foe of a challenge (the scarab: 18 to 40 wins of 40).
+- **For those who build:** `play vary="slime_speed=0.4,0.9; lives=1,3"` (60 games in 0.7 s, no build);
+  `page.py .. bot=300 shot`; a run's score in a sweep; `play ticks=` without the bot lets time pass;
+  `room_check` reads a game's models; a mistake in a level quotes the template's line for that field; a level needs no
+  `entrance`; buttons take a key's name ("1", "q"), stay clear of the touch pause button, and the pad starts nearest
+  the middle; `SimEvent::burst`, `Spawn::lasting`; a shot with no knockback counts every time.
+- **A machine without our set-up:** the browser's target comes with the toolchain, `build-web.sh` installs the
+  wasm-bindgen it needs before it compiles, `page.py` finds its Playwright or says how to get it, and
+  `START_HERE.md` no longer has everyone build with four jobs.
+- Codex on #117 and #118: a fire that burns out as it fells its target gets the kill; a call that failed leaves a changed
+  setting to be recorded; no buttons of the last game.
+
 ## Where an agent's hour went — 2027-01-01
 Two agents of one model had one brief, a tower defence in one page: with the engine it took 61 minutes and 345k
 tokens, without it 11 and 191k (`docs/FEEDBACK.md`). The timeline of the 61: 9 thinking and writing, 51

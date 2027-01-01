@@ -527,6 +527,10 @@ pub(crate) fn spawn_pack(
             out.push(id);
         }
     }
+    // Now and then a pack is found asleep: the hero's first move, or a way round.
+    if !aggro && rarity == Rarity::Normal && info.depth >= 2 && out.len() > 1 && rng.f32() < 0.16 {
+        out.iter().for_each(|id| g.lull(sim, *id));
+    }
     out
 }
 

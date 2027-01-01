@@ -9,6 +9,12 @@ use crate::rng::Rng;
 
 /// How far monsters notice the hero, and how close packmates must be to join in.
 pub const AGGRO_RANGE: f32 = 12.0;
+/// How far off a hero still sees what a monster does.
+pub const SIGHT: f32 = 15.0;
+/// One asleep wakes of somebody this near, of a blow, or of a mate this near who is awake.
+pub const WAKE_RANGE: f32 = 3.6;
+/// How one sleeps who has two legs to lie down on.
+pub const SLEEPING: &str = "MESH2MOTION/Sleeping";
 pub const PACK_RANGE: f32 = 9.0;
 /// Monsters that haven't noticed anyone sleep beyond this (well past every camera's edge, the
 /// widest screens and a couch's drawn-back camera included): no thinking, moving or animating.
@@ -18,6 +24,9 @@ pub const SLEEP_RANGE: f32 = 34.0;
 pub struct Brain {
     pub arch: Archetype,
     pub aggro: bool,
+    /// Asleep where it lies (`WAKE_RANGE`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asleep: bool,
     pub home: Vec3,
     /// Ranged: strafing direction (±1) and seconds until it flips.
     pub strafe: f32,
@@ -31,7 +40,7 @@ pub struct Brain {
 
 impl Brain {
     pub fn new(arch: Archetype, home: Vec3) -> Self {
-        Self { arch, aggro: false, home, strafe: 1.0, strafe_t: 0.0, think: 0.3, wander: None, wait: 1.0 }
+        Self { arch, aggro: false, asleep: false, home, strafe: 1.0, strafe_t: 0.0, think: 0.3, wander: None, wait: 1.0 }
     }
 }
 
@@ -66,6 +75,9 @@ impl Brain {
         dt: f32,
     ) -> Decision {
         self.think = (self.think - dt).max(0.0);
+        if self.asleep {
+            return Decision { move_dir: Vec2::ZERO, cast: None, detonate: false };
+        }
         let Some(t) = target.filter(|_| self.aggro) else {
             return self.idle(me, rng, dt);
         };

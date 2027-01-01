@@ -210,6 +210,7 @@ impl Game {
                 if let Some((feet, _)) = feet_of(sim, id) {
                     self.hitstop = self.hitstop.max(0.35);
                     self.shake = (self.shake + 0.9 * sim.config.difficulty.shake).min(1.5);
+                    events.extend(self.cry(sim, id, 1.5, 1.0));
                     // (A trial's goal and the boss's bar have said who it is.)
                     if self.trial.is_none() {
                         let title = super::lines::boss_title(&def);
@@ -384,10 +385,15 @@ impl Game {
             .filter(|(_, a)| !a.dead && a.team == Team::Monster && !a.powers.is_empty())
             .map(|(id, _)| *id)
             .collect();
+        // (A brood is called in sight of a hero: from rooms away they came without end.)
+        let fighters = self.hero_id.into_iter().chain(self.party.iter().filter_map(|m| m.id));
+        let heroes: Vec<Vec3> = fighters.filter_map(|id| feet_of(sim, id)).map(|f| f.0).collect();
         for id in ids {
+            let near = |at: Vec3| heroes.iter().any(|h| Vec3::new(h.x - at.x, 0.0, h.z - at.z).length() < super::brain::SIGHT);
+            let near = feet_of(sim, id).is_some_and(|(feet, _)| near(feet));
             let a = self.actors.get_mut(&id).unwrap();
             let aggro = a.brain.as_ref().is_some_and(|b| b.aggro);
-            if let Some(p) = a.power(PowerKind::Summon).filter(|_| aggro) {
+            if let Some(p) = a.power(PowerKind::Summon).filter(|_| aggro && near) {
                 a.power_t += dt;
                 if a.power_t >= p.b.max(1.0) {
                     a.power_t = 0.0;

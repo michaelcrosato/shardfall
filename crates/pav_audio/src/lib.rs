@@ -16,6 +16,7 @@ pub mod listen;
 pub mod mixer;
 pub mod music;
 pub mod synth;
+pub mod voice;
 
 pub use bank::Bank;
 pub use events::Listener;
@@ -25,6 +26,8 @@ pub use mixer::{Mixer, Play, Space, Volumes};
 #[derive(Clone, Debug)]
 pub enum Cue {
     Play(String, Play),
+    /// A line said in a voice.
+    Speak(String, String, Play),
     Volumes(Volumes),
     Space(Space),
     Music(Option<String>),
@@ -42,12 +45,16 @@ impl Cue {
 
     /// What is heard of an event from `l`.
     pub fn event(ev: &SimEvent, l: &Listener) -> impl Iterator<Item = Cue> {
-        events::plays(ev, l).into_iter().map(|(name, p)| Cue::Play(name, p))
+        events::plays(ev, l).into_iter().map(move |(name, p)| match ev {
+            SimEvent::Speak { text, .. } => Cue::Speak(name, text.clone(), p),
+            _ => Cue::Play(name, p),
+        })
     }
 
     fn tell(self, m: &mut Mixer) {
         match self {
             Cue::Play(name, p) => m.play(&name, p),
+            Cue::Speak(voice, text, p) => m.speak(&voice, &text, p),
             Cue::Volumes(v) => m.volumes = v,
             Cue::Space(s) => m.space = s,
             Cue::Music(name) => m.music(name.as_deref()),
@@ -65,7 +72,8 @@ pub fn render(bank: Arc<Bank>, score: Score, seconds: f32, rate: f32) -> Vec<f32
     let mut m = Mixer::new(bank, rate);
     let mut out = vec![0.0f32; (seconds * rate) as usize * 2];
     // The place first. (The first bar of its music gets ready before the clock runs.)
-    let (place, score): (Score, Score) = score.into_iter().partition(|(t, c)| *t <= 0.0 && !matches!(c, Cue::Play(..)));
+    let (place, score): (Score, Score) =
+        score.into_iter().partition(|(t, c)| *t <= 0.0 && !matches!(c, Cue::Play(..) | Cue::Speak(..)));
     let music = place.iter().any(|(_, c)| matches!(c, Cue::Music(Some(_))));
     place.into_iter().for_each(|(_, c)| c.tell(&mut m));
     let mut quiet = vec![0.0; 1024];

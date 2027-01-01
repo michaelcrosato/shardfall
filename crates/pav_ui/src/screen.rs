@@ -114,7 +114,7 @@ pub fn draw(
     }
     // (Under a menu nothing else can be taken.)
     let mouse = mouse.filter(|_| of.is_none());
-    pointing.draw(&p, s, proj, k, mouse);
+    pointing.draw(&p, s, proj, k, mouse, pause);
     of.and_then(|m| menu(ctx, m, screen))
 }
 

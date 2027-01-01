@@ -426,9 +426,10 @@ pub fn monster_life(level: u32) -> f32 {
     14.0 + 5.0 * l + 0.55 * l * l
 }
 
+/// (A little less than it was while packs stood in each other's way: now they get round a hero.)
 pub fn monster_damage(level: u32) -> f32 {
     let l = level as f32;
-    3.0 + 1.4 * l + 0.04 * l * l
+    2.65 + 1.23 * l + 0.035 * l * l
 }
 
 /// Experience for killing a normal monster of this level.

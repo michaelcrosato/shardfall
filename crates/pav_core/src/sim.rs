@@ -556,7 +556,7 @@ impl Sim {
                 behavior: s.behavior,
                 character: None,
                 bomb: None,
-                lifetime: None,
+                lifetime: s.lasting.map(|secs| (secs * self.config.tick_rate.hz() as f32).ceil().max(1.0) as u32),
                 region: s.region.or(self.home_region()),
                 material: crate::entity::Material {
                     density: s.density,

@@ -264,3 +264,47 @@ fn a_lit_bomb_stays_where_it_was() {
     assert_eq!(g.place, pav_core::arpg::Place::Town);
     assert!(g.charges.is_empty() && g.fallen.is_empty());
 }
+
+/// Who sleeps lies there, whoever walks by at a distance; a step beside them, a blow or a mate who is up wakes them.
+#[test]
+fn a_sleeping_pack_lies_there_until_it_is_woken() {
+    let mut sim = Sim::new("trial/powder-nap", 3).unwrap();
+    let pack: Vec<EntityId> = game(&sim).actors.iter().filter(|(_, a)| a.team == Team::Monster).map(|(id, _)| *id).collect();
+    let asleep = |sim: &Sim| {
+        let of = |id: &&EntityId| game(sim).actors[*id].brain.as_ref().is_some_and(|b| b.asleep);
+        pack.iter().filter(of).count()
+    };
+    let at: Vec<Vec3> = pack.iter().map(|id| sim.feet(*id).unwrap()).collect();
+    sim.run(120, &InputFrame::default());
+    assert_eq!(asleep(&sim), pack.len());
+    assert!(pack.iter().zip(&at).all(|(id, at)| near(sim.feet(*id).unwrap(), *at) < 0.3), "none has stirred");
+    // Nine metres off it sleeps on, where one awake would have come.
+    stand(&mut sim, at[0] + Vec3::Z * 9.0);
+    sim.run(60, &InputFrame::default());
+    assert_eq!(asleep(&sim), pack.len());
+    // One is struck: up it gets, and those beside it, and so on.
+    blow(&mut sim, pack[0], 1.0);
+    sim.run(90, &InputFrame::default());
+    assert_eq!(asleep(&sim), 0);
+}
+
+/// A brood is called where a hero can see it, not from rooms away without end.
+#[test]
+fn a_brood_is_called_in_sight_of_a_hero() {
+    let mut sim = arena();
+    let caller = spawn(&mut sim, "ghoul", Vec3::new(0.0, 0.1, -9.0));
+    let a = sim.state.game.as_mut().unwrap().actors.get_mut(&caller).unwrap();
+    a.powers.push(pav_core::arpg::powers::Power { kind: pav_core::arpg::powers::PowerKind::Summon, a: 3.0, b: 1.0 });
+    a.brain.as_mut().unwrap().aggro = true;
+    let brood = |sim: &Sim| game(sim).actors.values().filter(|a| a.master == Some(caller)).count();
+    let hero = hero(&sim);
+    sim.set_position(hero, Vec3::new(0.0, 0.1, 9.0));
+    for _ in 0..180 {
+        sim.set_position(caller, Vec3::new(0.0, 0.1, -9.0));
+        sim.run(1, &InputFrame::default());
+    }
+    assert_eq!(brood(&sim), 0, "18 m off");
+    sim.set_position(hero, Vec3::new(0.0, 0.1, 2.0));
+    sim.run(90, &InputFrame::default());
+    assert!(brood(&sim) >= 3);
+}
