@@ -545,9 +545,10 @@ impl ArpgView {
     }
 }
 
-/// The light and air of a Shardfall place (a level's comes from its theme). The app applies it
-/// when the place changes; agent captures apply it every time.
-pub fn place_look(g: &GameFrame, v: &mut crate::build::ViewSettings) {
+/// The light and air of a Shardfall place (a level's comes from its theme): a layer of
+/// `crate::place`.
+pub(crate) fn place_look(place: pav_core::arpg::Place, mood: Option<&pav_core::arpg::world::Mood>, v: &mut crate::ViewSettings) {
+    v.bloom_threshold = 1.0;
     // (Another place's light colours don't linger.)
     v.light.sun_color.clear();
     v.light.sky_color.clear();
@@ -562,10 +563,10 @@ pub fn place_look(g: &GameFrame, v: &mut crate::build::ViewSettings) {
     v.shafts_forward = 0.5;
     v.halos = 0.0;
     v.wind = 0.4;
-    match g.place {
+    match place {
         pav_core::arpg::Place::Level(_) | pav_core::arpg::Place::Trials => {
             // The level's own mood (its theme; darkness levels nearly black).
-            let Some(m) = g.level.as_ref().map(|l| &l.mood) else { return };
+            let Some(m) = mood else { return };
             v.sky = m.sky.clone();
             v.light.sun_elevation = 55.0;
             v.light.sun_azimuth = m.sun_angle;
@@ -586,10 +587,9 @@ pub fn place_look(g: &GameFrame, v: &mut crate::build::ViewSettings) {
             v.haze_height = 3.0;
             v.halos = m.halos;
         }
-        // The town's file says (rooms/_emberwatch.toml): dusk, lamps glowing in a little haze.
-        pav_core::arpg::Place::Town => {
-            v.apply(&pav_core::room::builtin("_emberwatch").0.view);
-        }
+        // The town's file says (rooms/_emberwatch.toml, its scenery): dusk, lamps glowing in a
+        // little haze.
+        pav_core::arpg::Place::Town => {}
         pav_core::arpg::Place::Lab => {
             v.sky = "#0e0d14".into();
             v.light.sun_elevation = 70.0;

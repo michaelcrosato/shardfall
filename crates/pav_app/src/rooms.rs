@@ -8,10 +8,10 @@ use std::time::Duration;
 use web_time::Instant;
 
 use egui::RichText;
-use pav_core::frame::{RenderFrame, RoomInfo};
+use pav_core::frame::RoomInfo;
 use pav_core::params;
 use pav_core::room::Device as RoomDevice;
-use pav_view::{CameraParams, CameraRig, ViewSettings};
+use pav_view::ViewSettings;
 
 use crate::input::Device;
 
@@ -32,76 +32,27 @@ pub enum TeleportTarget {
     Wilderness,
 }
 
-/// The camera and the look of where the player is (`RenderFrame::scenery`): a room's own while
-/// inside it, the plaza's in the open. Pads change the look on top.
+/// The light on the way from one place's to the next's, as the player walks there.
 #[derive(Default)]
-pub struct Scenery {
-    /// Whose settings are on: the scenery's id, and the pads' serial.
-    key: Option<(Option<u16>, u64)>,
-    /// The player's own settings underneath, while a scenery changes them.
-    camera: Option<CameraParams>,
-    view: Option<ViewSettings>,
-    /// The look being left, and the seconds since: the light changes over `Self::FADE`.
+pub struct Dusk {
+    /// The look being left, and the seconds since.
     leaving: Option<(ViewSettings, f32)>,
 }
 
-impl Scenery {
-    /// Seconds for the light to change from one place's to the next's.
-    const FADE: f32 = 0.9;
+impl Dusk {
+    /// Seconds for the light to change.
+    const SECONDS: f32 = 0.9;
 
-    /// Puts the settings of the place in `frame` on the rig and the view, when it is another.
-    pub fn update(&mut self, frame: &RenderFrame, rig: &mut CameraRig, view: &mut ViewSettings) {
-        let place = frame.scenery.as_ref();
-        let key = (place.map(|r| r.id), frame.hud.view_serial);
-        if self.key == Some(key) {
-            return;
-        }
-        let q = place.map(|r| r.quarters).unwrap_or(0);
-        let shown = self.shown(view);
-        if let Some(old) = self.key
-            && old.0 != key.0
-        {
-            self.leaving = Some((shown, 0.0));
-        }
-        if self.key.map(|k| k.0) != Some(key.0) {
-            let glide = self.key.is_some();
-            if let Some(own) = self.camera.take() {
-                if glide {
-                    rig.blend_from_current(0.6);
-                }
-                rig.params = own;
-            }
-            if let Some(r) = place.filter(|r| !r.def.camera.is_empty()) {
-                self.camera = Some(rig.params.clone());
-                if glide {
-                    rig.blend_from_current(0.6);
-                }
-                // Room cameras are authored for the room's own orientation: turn with it.
-                let mut cam = r.def.camera.clone();
-                let yaw = cam.get("yaw").and_then(|v| v.as_f64()).unwrap_or(0.0) + q as f64 * 90.0;
-                cam.insert("yaw".into(), params::ParamValue::Float((yaw + 540.0).rem_euclid(360.0) - 180.0));
-                params::apply_map(&mut rig.params, &cam);
-            }
-        }
-        self.key = Some(key);
-        if let Some(own) = self.view.take() {
-            *view = own;
-        }
-        let room = place.map(|r| pav_view::build::room_view_map(&r.def.view, q)).unwrap_or_default();
-        let pads = pav_view::build::room_view_map(&frame.hud.view, q);
-        if !room.is_empty() || !pads.is_empty() {
-            self.view = Some(view.clone());
-            for u in view.apply(&room).into_iter().chain(view.apply(&pads)) {
-                log::warn!("view setting '{u}' is unknown, or cannot take its value");
-            }
-        }
+    /// The place's look is about to change from what is shown now.
+    pub fn leave(&mut self, shown: ViewSettings) {
+        self.leaving = Some((shown, 0.0));
     }
 
     /// The look on screen: `view`, or on the way to it from the place just left.
     pub fn shown(&self, view: &ViewSettings) -> ViewSettings {
         match &self.leaving {
             Some((from, t)) => {
-                let t = (t / Self::FADE).clamp(0.0, 1.0);
+                let t = (t / Self::SECONDS).clamp(0.0, 1.0);
                 from.blend(view, t * t * (3.0 - 2.0 * t))
             }
             None => view.clone(),
@@ -111,7 +62,7 @@ impl Scenery {
     pub fn tick(&mut self, dt: f32) {
         if let Some((_, t)) = &mut self.leaving {
             *t += dt;
-            if *t >= Self::FADE {
+            if *t >= Self::SECONDS {
                 self.leaving = None;
             }
         }

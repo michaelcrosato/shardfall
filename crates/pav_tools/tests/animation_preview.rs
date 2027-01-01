@@ -46,7 +46,7 @@ fn animation_stage_builds_through_the_normal_view_without_a_gpu() {
     let mut builder = pav_view::ViewBuilder::new();
     // This is the CPU scene-building path used by both the window and headless captures.
     // It must handle the subject and scenery IDs without overflowing outline-group IDs.
-    let scene = builder.build(&frame, &frame, 1.0, &s.camera, 16.0 / 9.0, &s.view_for(&frame), frame.focus);
+    let scene = builder.build(&frame, &frame, 1.0, &s.camera, 16.0 / 9.0, &s.view_for(), frame.focus);
     let groups: std::collections::HashSet<u32> = scene
         .meshes
         .iter()

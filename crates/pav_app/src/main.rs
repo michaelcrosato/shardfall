@@ -52,9 +52,12 @@ fn main() {
     platform::attach_console();
     let d = boot::init();
     boot::install_panic_hook();
-    // Run in the repository, the game uses its files as they are now.
-    pav_core::arpg::data::live();
-    pav_core::anim::live();
+    // Run in the repository, the game uses its files as they are now. (A browser has none.)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        pav_core::arpg::data::live();
+        pav_core::anim::live();
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(

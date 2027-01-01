@@ -50,7 +50,7 @@ fn paused_props_render_parts_through_the_cpu_adapter_and_ticket_skips_old_transf
     let subject = frame.objects.iter().find(|o| o.prop.is_some()).unwrap();
     let expected = subject.prop.as_ref().unwrap().definition.compiled.parts.len();
     let mut builder = pav_view::ViewBuilder::new();
-    let scene = builder.build(&frame, &frame, 1.0, &s.camera, 16.0 / 9.0, &s.view_for(&frame), frame.focus);
+    let scene = builder.build(&frame, &frame, 1.0, &s.camera, 16.0 / 9.0, &s.view_for(), frame.focus);
     let parts = scene.meshes.iter().filter(|p| p.group == subject.id.0 + 2).count()
         + scene.sdfs.iter().filter(|p| p.group == subject.id.0 + 2).count();
     assert_eq!(parts, expected);
@@ -59,7 +59,7 @@ fn paused_props_render_parts_through_the_cpu_adapter_and_ticket_skips_old_transf
     revised.live_edit_ticket += 1;
     revised.objects.iter_mut().find(|o| o.prop.is_some()).unwrap().pos += Vec3::X;
     let shown = |builder: &mut pav_view::ViewBuilder, curr| {
-        let scene = builder.build(&frame, curr, 0.0, &s.camera, 16.0 / 9.0, &s.view_for(curr), curr.focus);
+        let scene = builder.build(&frame, curr, 0.0, &s.camera, 16.0 / 9.0, &s.view_for(), curr.focus);
         scene.meshes.iter().find(|p| p.group == subject.id.0 + 2).unwrap().transform.w_axis.x
     };
     let before = shown(&mut builder, &frame);

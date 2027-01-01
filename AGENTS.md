@@ -178,7 +178,8 @@ printf 'input move=[1,0] ticks=30\ninput press=jump move=[0,1] ticks=40\nplayer\
   buttons (jump, crouch, crawl, use, focus, interact, primary), `aim=[x,y,z]`, `ticks=N`.
 - Hear what you made: `audio_capture sound=NAME` or `music=NAME intensity=0..1 picture=x.png`
   (loudness and tone in numbers, a spectrogram; `sound=list` names them all).
-- `camera eye=[x,y,z] at=[x,y,z]` captures from anywhere. An answer's `warnings` are what the
+- Captures look through the player's own camera and light of the place (`pav_view::place`);
+  `camera eye=[x,y,z] at=[x,y,z]` looks from anywhere, until `camera preset=default`. An answer's `warnings` are what the
   engine only logged: a missing asset, a mistake in a data file. Read them.
 - Look at captures with your image-reading tool; prefer small sizes (e.g. `width=640 height=360`).
   `filmstrip` tiles N frames into one PNG: the cheapest way to check motion and animation.

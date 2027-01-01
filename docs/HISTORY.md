@@ -7,7 +7,15 @@ Shardfall's (G1–G6) at the end.
 
 ## The audit, round two: what an outside auditor found — 2026-12-31
 gpt-6.3-astra read and ran the merged round one and reported 20 findings, each with a script that
-shows it. Every one was run again here before anything was changed, and all 20 held.
+shows it. Every one was run again here before anything was changed, and all 20 held. Codex reviews
+pull requests again: nine more, all true (three of them astra's too).
+- **What an agent sees is what a player sees** (`pav_view::place`). The window and the tools each put a
+  place's camera and light on in their own way, and had drifted apart: Shardfall was seen from 15.5 m at
+  56 degrees in the game and 18 m at 54 in captures; the trials' own camera (23 m, to show where to go)
+  never applied in the game at all, so a player could not see the goal; a run's later stages kept the
+  first one's light. One module does it for both now: Shardfall's camera (18 m, 54 degrees), its light,
+  the place's file, what pads change, each coming off as the player leaves. A camera or a look setting a
+  tool sets stays until `camera preset=default`.
 - **Time travel an agent can trust** (`history.rs`, `sim.rs`, `tests/truth.rs`). A state file carries
   the settings, and a recording begins where one is loaded. What is done to a world besides the
   player's input is recorded with it (`history::Act`: settings, teleports, a loaded hero, other
@@ -20,7 +28,7 @@ shows it. Every one was run again here before anything was changed, and all 20 h
   a guest sees their own bag; a press between two ticks counts; whoever leaves a shared world, the
   rest play on; a tie on the clock shows the real standings; nobody rewinds or pauses a round.
 - **Saves.** One that fails is tried again and the menu says so; a run's best is written as the page
-  goes.
+  goes. (The saved hero was also read and parsed on every frame outside the plaza; now once a visit.)
 - **Balance.** The bosses' life, at one level, went 7,250, 2,540, 1,360, 6,100 down the campaign: the
   first was the hardest. It now goes 2,270, 2,200, 1,650, 2,710, and the Cinder Wyrm strikes a third
   less hard. On seeds 1-3 the bot's level 4 went from 6-10 game minutes to 3-5, level 12 from 11-40 to

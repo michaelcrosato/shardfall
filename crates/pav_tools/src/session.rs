@@ -60,8 +60,13 @@ pub struct Session {
     pub input: InputFrame,
     pub gpu: Option<Gpu>,
     pub prev_frame: RenderFrame,
-    /// Room whose camera defaults were applied last, and the camera before entering it.
-    room_cam: Option<(u16, CameraParams)>,
+    /// The camera and the look of the place the player is in, as the window puts them on.
+    place: pav_view::place::Place,
+    /// The camera the player has here. `camera.params` is the same, until a tool sets another:
+    /// then that one stays, wherever the player goes, until `camera preset=default`.
+    played: CameraParams,
+    /// What `set path=view.*` has changed of the look: it stays as well.
+    pub(crate) view_set: pav_core::history::ParamMap,
     cue_serial: u64,
     cue_base: Option<CameraParams>,
     /// The last moments' events, each with its tick: they become particles and shockwaves in a
@@ -69,10 +74,6 @@ pub struct Session {
     pub(crate) events: Vec<(u64, pav_core::frame::SimEvent)>,
     /// The tick `keep_events` last ran at.
     kept_at: u64,
-    /// View settings before the current room's `[view]` table / pad overrides.
-    view_base: Option<ViewSettings>,
-    view_room: Option<u16>,
-    view_serial: u64,
     /// Running inside the game (live bridge): the game applies room cameras and views itself.
     pub(crate) live: bool,
     /// The look layer (`look` tool, the game's Look & Filters menu): its sections that are on
@@ -130,14 +131,13 @@ impl Session {
             input: InputFrame::default(),
             gpu: None,
             prev_frame,
-            room_cam: None,
+            place: Default::default(),
+            played: CameraParams::default(),
+            view_set: Default::default(),
             cue_serial: 0,
             cue_base: None,
             events: Vec::new(),
             kept_at: 0,
-            view_base: None,
-            view_room: None,
-            view_serial: 0,
             live: false,
             look: Default::default(),
             feedback: None,
@@ -156,18 +156,21 @@ impl Session {
         next.creature_owner = self.creature_owner;
         next.sim.live_edit_ticket = self.sim.live_edit_ticket;
         (next.ui.device, next.ui.size) = (self.ui.device, self.ui.size);
-        // (Minus any room's own view table.)
         self.title(false);
-        let (camera, view) = (self.camera_base_or_current(), self.view_base_or_current());
+        if self.camera.params != self.played {
+            next.camera.params = self.camera.params.clone();
+        }
+        next.view_set = std::mem::take(&mut self.view_set);
         next.look = std::mem::take(&mut self.look);
         if self.live {
-            // Inside the game: keep its tuning, and leave room cameras and views to it.
+            // Inside the game: keep its tuning, and leave the places' cameras and looks to it.
             next.sim.retune(&self.sim.tuned());
+            (next.camera.params, next.view) = (self.camera.params.clone(), self.view.clone());
             next.live = true;
         }
         *self = next;
-        self.reset_view(view);
-        self.reset_camera(camera);
+        self.sync_camera();
+        self.view.apply(&self.view_set);
         // The last scene's particles must not drift into this one's captures.
         self.clear_view_effects();
         Ok(())
@@ -220,14 +223,13 @@ impl Session {
             input: InputFrame::default(),
             gpu,
             prev_frame,
-            room_cam: None,
+            place: Default::default(),
+            played: CameraParams::default(),
+            view_set: Default::default(),
             cue_serial: 0,
             cue_base: None,
             events: Vec::new(),
             kept_at: 0,
-            view_base: None,
-            view_room: None,
-            view_serial: 0,
             live: true,
             look: Default::default(),
             feedback: None,
@@ -314,17 +316,15 @@ impl Session {
         }
     }
 
-    /// Applies a room's camera defaults when the player enters/leaves it, and level camera
-    /// cues, the way the game does (without blending). Called after every step.
+    /// The camera and the look of where the player is now, and level camera cues, the way the
+    /// game puts them on (without blending). Called after every step.
     pub fn sync_camera(&mut self) {
         self.camera.own = self.free_camera.or_else(|| self.sim.play().and_then(|g| g.screen(&self.sim).camera));
         use pav_core::params::{ParamValue, apply_map};
         if self.live || self.sim.studio_active() {
             return;
         }
-        let w = &self.sim.state.world;
-        let now = w.scenery();
-        let rot = |yaw: f64, q: u8| ParamValue::Float((yaw + q as f64 * 90.0 + 540.0).rem_euclid(360.0) - 180.0);
+        let set_by_a_tool = self.camera.params != self.played;
         let c = &self.sim.state.courses;
         if c.cue_serial != self.cue_serial {
             self.cue_serial = c.cue_serial;
@@ -332,100 +332,46 @@ impl Session {
             // sweeps start at their `from` value (captures are single moments).
             match c.cue() {
                 Some(cue) => {
-                    let q = now.as_ref().map(|r| r.quarters).unwrap_or(0);
-                    let base = self.cue_base.get_or_insert_with(|| self.camera.params.clone()).clone();
+                    let q = self.sim.state.world.scenery().map(|r| r.quarters).unwrap_or(0);
+                    let base = self.cue_base.get_or_insert_with(|| self.played.clone()).clone();
                     let mut set = cue.set.clone();
                     for sw in &cue.sweep {
                         set.insert(sw.param.clone(), ParamValue::Float(sw.from as f64));
                     }
                     if let Some(y) = set.get("yaw").and_then(|v| v.as_f64()) {
-                        set.insert("yaw".into(), rot(y, q));
+                        let turned = (y + q as f64 * 90.0 + 540.0).rem_euclid(360.0) - 180.0;
+                        set.insert("yaw".into(), ParamValue::Float(turned));
                     }
-                    self.camera.params = base;
-                    apply_map(&mut self.camera.params, &set);
+                    self.played = base;
+                    apply_map(&mut self.played, &set);
                 }
                 None => {
                     if let Some(b) = self.cue_base.take() {
-                        self.camera.params = b;
+                        self.played = b;
                     }
                 }
             }
         }
-        // Room changes after cues (leaving a room clears its cue first, then restores the camera).
-        if now.as_ref().map(|r| r.id) != self.room_cam.as_ref().map(|r| r.0) {
-            if let Some((_, saved)) = self.room_cam.take() {
-                self.camera.params = saved;
-            }
-            if let Some(r) = now.filter(|r| !r.def.camera.is_empty()) {
-                let saved = self.camera.params.clone();
-                let mut cam = r.def.camera.clone();
-                let yaw = cam.get("yaw").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                cam.insert("yaw".into(), rot(yaw, r.quarters));
-                apply_map(&mut self.camera.params, &cam);
-                self.room_cam = Some((r.id, saved));
-            }
+        // (After the cues: leaving a room clears its cue first, then its camera comes off.)
+        let here = pav_view::place::Here::in_sim(&self.sim);
+        if self.place.update(&here, &mut self.played, &mut self.view).any {
+            self.view.apply(&self.view_set);
         }
-        self.sync_view();
+        if !set_by_a_tool {
+            self.camera.params = self.played.clone();
+        }
     }
 
-    /// Takes `params` as the base camera and applies the current room's `[camera]` on top.
-    pub fn reset_camera(&mut self, params: CameraParams) {
-        self.camera.params = params;
-        self.room_cam = None;
-        self.cue_base = None;
+    /// Back to the camera the player has here.
+    pub fn play_camera(&mut self) {
+        self.free_camera = None;
+        self.camera.params = self.played.clone();
         self.sync_camera();
     }
 
-    /// The camera without the current room's defaults.
-    pub fn camera_base_or_current(&self) -> CameraParams {
-        self.room_cam.as_ref().map(|(_, c)| c.clone()).unwrap_or_else(|| self.camera.params.clone())
-    }
-
-    /// The view settings without the current room's / pads' overrides.
-    pub fn view_base_or_current(&self) -> ViewSettings {
-        self.view_base.clone().unwrap_or_else(|| self.view.clone())
-    }
-
-    /// Takes `view` as the base settings and applies the current room's `[view]` table on top.
-    pub fn reset_view(&mut self, view: ViewSettings) {
-        self.view = view;
-        self.view_base = None;
-        self.view_room = None;
-        self.view_serial = u64::MAX;
-        self.sync_view();
-    }
-
-    /// Room `[view]` tables and pad `view.*` overrides, like the game applies them.
-    fn sync_view(&mut self) {
-        let scenery = self.sim.state.world.scenery();
-        let now = scenery.as_ref().map(|r| r.id);
-        let serial = self.sim.state.courses.view_serial;
-        if now == self.view_room && serial == self.view_serial {
-            return;
-        }
-        if let Some(base) = self.view_base.take() {
-            self.view = base;
-        }
-        self.view_room = now;
-        self.view_serial = serial;
-        let q = scenery.as_ref().map(|r| r.quarters).unwrap_or(0);
-        let room = scenery.map(|r| pav_view::build::room_view_map(&r.def.view, q)).unwrap_or_default();
-        let pads = pav_view::build::room_view_map(&self.sim.state.courses.view, q);
-        if room.is_empty() && pads.is_empty() {
-            return;
-        }
-        self.view_base = Some(self.view.clone());
-        self.view.apply(&room);
-        self.view.apply(&pads);
-    }
-
-    /// The view settings captures use: the session's, the game place's look, then the look
-    /// layer.
-    pub fn view_for(&self, frame: &pav_core::RenderFrame) -> ViewSettings {
+    /// The view settings captures use: the place's, as the player has them, then the look layer.
+    pub fn view_for(&self) -> ViewSettings {
         let mut view = self.view.clone();
-        if let Some(g) = &frame.game {
-            pav_view::arpg::place_look(g, &mut view);
-        }
         self.look.apply(&mut view);
         view
     }
@@ -435,7 +381,7 @@ impl Session {
         let frame = self.sim.frame();
         let focus = frame.focus;
         self.camera.snap(focus);
-        let view = self.view_for(&frame);
+        let view = self.view_for();
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
         let events = self.take_events();
@@ -460,7 +406,7 @@ impl Session {
         let frame = self.sim.frame();
         let focus = frame.focus;
         self.camera.snap(focus);
-        let view = self.view_for(&frame);
+        let view = self.view_for();
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
         let events = self.take_events();
@@ -516,7 +462,7 @@ impl Session {
             let curr = self.sim.frame();
             drop(p);
             self.camera.update(curr.focus, curr.dt);
-            let view = self.view_for(&curr);
+            let view = self.view_for();
             self.camera.max_reach = view.camera_reach();
             let camera = self.camera.clone();
             let events = self.take_events();
@@ -548,7 +494,7 @@ impl Session {
             return None;
         }
         self.camera.snap(frame.focus);
-        self.camera.max_reach = self.view_for(&frame).camera_reach();
+        self.camera.max_reach = self.view_for().camera_reach();
         let vp = self.camera.view_proj(width as f32 / height.max(1) as f32);
         Some(self.ui.frame(frame.game.as_deref(), &frame.hud, vp, width, height, input))
     }
@@ -556,7 +502,7 @@ impl Session {
     /// Renders `frame`, a stage the simulation does not hold (a material swatch), from the
     /// session's camera as it is.
     pub fn render_frame(&mut self, frame: &RenderFrame, width: u32, height: u32) -> Result<Vec<u8>> {
-        let view = self.view_for(frame);
+        let view = self.view_for();
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
         let gpu = self.gpu()?;
@@ -570,7 +516,7 @@ impl Session {
         let frame = self.sim.frame();
         let focus = frame.focus;
         self.camera.snap(focus);
-        let view = self.view_for(&frame);
+        let view = self.view_for();
         self.camera.max_reach = view.camera_reach();
         let camera = self.camera.clone();
         let events = self.take_events();

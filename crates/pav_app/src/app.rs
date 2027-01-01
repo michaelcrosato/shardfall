@@ -132,7 +132,10 @@ pub struct App {
     view: ViewSettings,
     /// View settings before the room's `[view]` table and pad overrides were applied, and
     /// which room / pad state they belong to.
-    scenery: crate::rooms::Scenery,
+    /// The camera and the look of the place the player is in, and the light on the way there.
+    place: pav_view::place::Place,
+    placed: bool,
+    dusk: crate::rooms::Dusk,
     /// The player is in the plaza's rift: they went through it once, and come out before it
     /// takes them again.
     in_rift: bool,
@@ -166,8 +169,6 @@ pub struct App {
     feel: FeelOverlay,
     physics: PhysicsOverlay,
     quit: bool,
-    /// Camera and look from before the game started (restored when leaving it).
-    game_saved: Option<(CameraParams, ViewSettings)>,
     /// The Look & Filters window and the look layer over `view`.
     look_ui: crate::look_ui::LookUi,
     animation_ui: crate::animation_ui::AnimationUi,
@@ -278,7 +279,9 @@ impl App {
             host: None,
             rig: CameraRig::default(),
             view: ViewSettings::default(),
-            scenery: Default::default(),
+            place: Default::default(),
+            placed: false,
+            dusk: Default::default(),
             in_rift: false,
             sim_config: SimConfig::default(),
             app_settings: AppSettings {
@@ -317,7 +320,6 @@ impl App {
             feel: FeelOverlay::default(),
             physics: PhysicsOverlay::default(),
             quit: false,
-            game_saved: None,
             look_ui: crate::look_ui::LookUi::load(),
             animation_ui: crate::animation_ui::AnimationUi::new(settings.animation_studio),
             studio_mode: StudioMode::World,
@@ -815,7 +817,6 @@ impl App {
             }
         });
         self.scene_name = name.to_string();
-        self.rig.params = CameraParams { yaw: self.rig.params.yaw, ..self.rig.params.clone() };
         log::info!("loaded {}", self.scene_name);
     }
 
@@ -1318,47 +1319,30 @@ impl App {
                 // The simulation changed its configuration (room overrides): adopt it.
                 self.sim_config = (*curr.config).clone();
             }
-            // The camera and the look of where the player is. Into Shardfall, the pavilion's come
-            // off before the game's go on; out of it, the other way round.
+            // The camera and the look of where the player is (the same as in an agent's captures).
             let game_mode = curr.game.is_some();
-            if game_mode {
-                self.scenery.update(&curr, &mut self.rig, &mut self.view);
+            let here = pav_view::place::Here::of(&curr);
+            let next = self.place.changes(&here);
+            if next.any {
+                if next.place && self.placed {
+                    // Walking from one into the next the light changes on the way; another scene
+                    // is just there.
+                    if !game_mode && !self.place.in_game() {
+                        self.dusk.leave(self.dusk.shown(&self.view));
+                    }
+                    if next.camera {
+                        self.rig.blend_from_current(0.6);
+                    }
+                }
+                self.place.update(&here, &mut self.rig.params, &mut self.view);
+                self.placed = true;
             }
-            // Entering or leaving Shardfall: its controls, camera and look.
+            self.dusk.tick(dt);
+            // Entering or leaving Shardfall: its controls.
             if game_mode != self.input.game {
                 self.input.game = game_mode;
                 self.input.bindings = if game_mode { crate::input::Bindings::game() } else { crate::input::Bindings::default() };
-                self.rig.blend_from_current(0.5);
-                if game_mode {
-                    self.game_saved = Some((self.rig.params.clone(), self.view.clone()));
-                    self.rig.params = CameraParams {
-                        tilt: 56.0,
-                        yaw: 0.0,
-                        distance: 15.5,
-                        fov: 40.0,
-                        ortho: false,
-                        follow_lag: 0.06,
-                        height_offset: 0.8,
-                    };
-                    let v = &mut self.view;
-                    v.bloom = 0.55;
-                    v.bloom_threshold = 1.0;
-                    v.sky = "#14161c".into();
-                    v.light.sun_elevation = 52.0;
-                    v.light.sun_azimuth = 35.0;
-                    v.light.sun_intensity = 0.95;
-                    v.light.ambient = 0.5;
-                    v.saturation = 1.08;
-                    v.fog = false;
-                } else if let Some((cam, view)) = self.game_saved.take() {
-                    self.rig.params = cam;
-                    self.view = view;
-                }
             }
-            if !game_mode {
-                self.scenery.update(&curr, &mut self.rig, &mut self.view);
-            }
-            self.scenery.tick(dt);
             self.game_frame = curr.game.clone();
             if !game_mode {
                 self.game_ui.close_all();
@@ -1374,7 +1358,6 @@ impl App {
                     self.game_place = Some(g.place);
                     self.arrival = Some(Instant::now());
                     self.game_ui.panel = None;
-                    pav_view::arpg::place_look(g, &mut self.view);
                 }
             }
         } else {
@@ -1673,7 +1656,7 @@ impl App {
             }
         }
         // The look layer (Look & Filters) over the scene's own settings.
-        let mut view = self.scenery.shown(&self.view);
+        let mut view = self.dusk.shown(&self.view);
         self.look_ui.apply(&mut view);
         // A round on a software GPU (the hub's test runs up to four copies on SwiftShader): the
         // lightest drawing, so every copy keeps up with the round. Real GPUs draw as chosen.
@@ -1889,16 +1872,19 @@ impl App {
         if curr.hud.plaza.is_none() {
             self.plaza_saved = None;
         }
-        let (hero, best_run) = self
-            .plaza_saved
-            .get_or_insert_with(|| {
-                let hero = match crate::save::load() {
-                    crate::save::Saved::Hero(h, _) => Some((h.name.clone(), h.level)),
-                    _ => None,
+        let (hero, best_run) = match &curr.hud.plaza {
+            None => (None, 0),
+            Some(_) => {
+                let read = || {
+                    let hero = match crate::save::load() {
+                        crate::save::Saved::Hero(h, _) => Some((h.name.clone(), h.level)),
+                        _ => None,
+                    };
+                    (hero, crate::save::best().run)
                 };
-                (hero, crate::save::best().run)
-            })
-            .clone();
+                self.plaza_saved.get_or_insert_with(read).clone()
+            }
+        };
         let plaza_covered =
             menu_open || studio_active || animation_ui.open || asset_ui.open || creature_ui.open || self.language_open;
         let plaza_view = curr.hud.plaza.map(|hud| pav_ui::plaza::View {

@@ -556,6 +556,8 @@ pub fn build_town(sim: &mut Sim, game: Option<Game>) {
         log::warn!("{e}");
     }
     sim.furnish("_emberwatch", &def, &Placement::new(def.layout.origin, 0), RegionKey::Hub);
+    // (Its dusk.)
+    sim.state.world.open = Some(def);
     // The town wall, with a cap.
     let st = &mut sim.state;
     let wall = Color::hex("#a08d7c");

@@ -1113,6 +1113,16 @@ impl Sim {
         let mut r = Replay { inputs: Vec::new(), ..self.recording.clone() };
         self.recording.iter().take(keep as usize).for_each(|f| r.push(f));
         r.acts.retain(|a| a.0 < keep);
+        // The settings stay as they are tuned now, also where they were changed later than here.
+        let now = settings(&self.config);
+        let later = self.recording.acts.iter().filter(|a| a.0 >= keep).filter_map(|a| match &a.1 {
+            Act::Set(s) => Some(s.keys()),
+            _ => None,
+        });
+        let stay: ParamMap = later.flatten().filter_map(|k| Some((k.clone(), now.get(k)?.clone()))).collect();
+        if !stay.is_empty() {
+            r.acts.push((keep, Act::Set(stay)));
+        }
         self.recording = r;
     }
 

@@ -75,6 +75,8 @@ crates/
               prop parts, static blocks (world-mapped) and decor. `render_scale` draws below the target's resolution and
               upscale.rs stretches it over (phones). Offscreen capture -> PNG.
   pav_view    sim frame -> render Scene: camera rig (tilt/yaw/distance/fov/ortho, all live),
+              place.rs (the camera and the light of where the player is: Shardfall's, a room's, the
+              plaza's; the same in the window and in captures),
               look.rs + looks.toml (the Look & Filters layer: filter sections, presets, whole looks),
               water.rs (water zones ripple: a CPU wave equation on a height grid, stirred by
               whatever crosses the waterline, splashes, blasts and rain; drawn as a dynamic mesh),

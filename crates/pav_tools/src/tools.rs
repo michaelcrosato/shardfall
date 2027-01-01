@@ -126,7 +126,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "camera",
-        help: "Apply a camera preset (no args lists them), or look from a point of your own (eye= at=) until the next preset.",
+        help: "What captures look from: a preset (no args lists them) or a point of your own (eye= at=), until preset=default, the player's own view.",
         args: &[
             arg("preset", "string", "preset name"),
             arg("eye", "array", "[x, y, z] where from"),
@@ -1292,6 +1292,9 @@ fn t_set(s: &mut Session, a: &Args) -> Result<Output> {
     let value = a.get("value").context("missing 'value'")?;
     params::set(&mut s.params(), &path, parse_value(value)).map_err(|e| anyhow!(e))?;
     let now = params::get(&mut s.params(), &path);
+    if let (Some(key), Some(v)) = (path.strip_prefix("view."), &now) {
+        s.view_set.insert(key.into(), v.clone());
+    }
     Ok(Output::Json(json!({ "path": path, "value": now })))
 }
 
@@ -1312,10 +1315,11 @@ fn t_camera(s: &mut Session, a: &Args) -> Result<Output> {
         s.sync_camera();
         return Ok(Output::Json(json!({ "eye": eye.to_array(), "at": at.to_array(), "fov": c.fov })));
     }
-    s.free_camera = None;
-    s.sync_camera();
+    s.play_camera();
     match get_str(a, "preset") {
         None => Ok(Output::Json(json!(presets.iter().map(|p| p.0).collect::<Vec<_>>()))),
+        // (The one the player has here, of a room or a game.)
+        Some("default") => Ok(Output::Json(json!({ "preset": "the place's own", "camera": s.camera.params }))),
         Some(name) => {
             let p = presets.iter().find(|p| p.0.starts_with(name)).ok_or_else(|| anyhow!("unknown preset '{name}'"))?;
             s.camera.params = (p.1)();

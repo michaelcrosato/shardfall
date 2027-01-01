@@ -414,8 +414,7 @@ pub fn t_look(s: &mut Session, a: &Args) -> Result<Output> {
         s.look.compare = compare;
         did.push(format!("look '{}': {}", p.name, p.about));
     }
-    let frame = s.sim.frame();
-    let shown = s.view_for(&frame);
+    let shown = s.view_for();
     if let Some(key) = get_str(a, "section") {
         let sec = Section::from_key(key)
             .ok_or_else(|| anyhow!("unknown section '{key}' (sections: {})", Section::ALL.map(|s| s.key()).join(", ")))?;

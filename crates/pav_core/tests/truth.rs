@@ -148,3 +148,16 @@ fn the_next_scene_gets_what_was_tuned_and_keeps_its_own_settings() {
     next.reset().unwrap();
     assert_eq!(next.config.bombs.throw_range, 3.0);
 }
+
+#[test]
+fn what_was_tuned_later_stays_after_going_back_and_is_recorded() {
+    let mut sim = Sim::new("starter", 1).unwrap();
+    walk(&mut sim, 60);
+    set(&mut sim, "movement.speed", 2.0);
+    walk(&mut sim, 20);
+    assert!(sim.rewind_to(40));
+    sim.commit_rewind();
+    walk(&mut sim, 15);
+    assert_eq!(sim.config.movement.speed, 2.0);
+    assert_eq!(replay(&sim).state_hash(), sim.state_hash());
+}
