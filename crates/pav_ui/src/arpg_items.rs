@@ -1791,7 +1791,8 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
             job.halign = egui::Align::Center;
             p.layout_job(job)
         });
-        let under = about.as_ref().map_or(0.0, |a| a.size().y + 2.0);
+        // (Above the line the plain way's name is on: side by side on a phone they would run into each other.)
+        let under = about.as_ref().map_or(0.0, |a| a.size().y + name.size().y + 2.0);
         // (A place farther off is named once the level has been, and where its name fits; so is the portal
         // one arrives by, which stands where the level's name is written.)
         let at = at - EVec2::new(0.0, under);
@@ -1822,7 +1823,7 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
                 SpotKind::Gate => t!("tools.gate.use"),
             };
             let text = pav_core::t_rich!("spot.hint", action = what);
-            let at = at + EVec2::new(0.0, 21.0 + under);
+            let at = at + EVec2::new(0.0, 21.0 + (under - 18.0).max(0.0));
             *spot_clicked |= prompt_button(ctx, egui::Id::new(("spot_use", i)), at, &text, Color32::from_white_alpha(235));
         }
     }
