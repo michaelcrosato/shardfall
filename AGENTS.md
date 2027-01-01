@@ -87,8 +87,8 @@ recorded; it never stops, skips or reverts planned work.
   the game camera, at most two fix rounds, `publish` with a review) need no human review: the user
   accepted 28 of 28 (2026-10-12). Show the user only edge cases, or complex ones you are unsure of.
 - Per PR (from 2026-10-16):
-  - Run the full checks (tests of the touched crates, clippy, fmt, the wasm check when the app
-    builds the change) once, on the head you merge.
+  - Run the full checks once, on the head you merge: `scripts/check.sh` (fmt, clippy natively and
+    for the browser, every test; it stops at the first failure). Chain the merge with `&&`.
   - After a rebase or a small fix, run only the tests of what changed. A docs-only PR needs none.
   - Merge as soon as the checks pass; don't wait for a review (Codex has posted none since #45 on
     2026-10-12). A review that arrives later: fix its real findings in a follow-up PR.

@@ -107,17 +107,28 @@ impl Headless {
     /// One device for the whole process, whoever asks: NVIDIA's driver crashes now and then when
     /// several threads (tests, tools) make and drop instances or devices at the same moment, and a
     /// device takes a tenth of a second to open.
+    #[cfg(not(target_arch = "wasm32"))]
     fn with_backend(backend: BackendChoice) -> Result<Self> {
         static OPEN: std::sync::Mutex<Vec<(BackendChoice, Headless)>> = std::sync::Mutex::new(Vec::new());
         let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, h)) = open.iter().find(|(b, _)| *b == backend) {
             return Ok(h.clone());
         }
+        let h = Self::open(backend)?;
+        open.push((backend, h.clone()));
+        Ok(h)
+    }
+
+    /// (A browser's handles stay on their thread, and nothing there asks twice.)
+    #[cfg(target_arch = "wasm32")]
+    fn with_backend(backend: BackendChoice) -> Result<Self> {
+        Self::open(backend)
+    }
+
+    fn open(backend: BackendChoice) -> Result<Self> {
         let adapter = request_adapter(&create_instance(backend), None)?;
         let (device, queue) = request_device(&adapter)?;
         device.on_uncaptured_error(std::sync::Arc::new(|e| log::error!("GPU error: {e}")));
-        let h = Self { adapter, device, queue };
-        open.push((backend, h.clone()));
-        Ok(h)
+        Ok(Self { adapter, device, queue })
     }
 }
