@@ -114,6 +114,8 @@ pub struct MovementParams {
     pub swim_speed: f32,
     pub wade_mult: f32,
     pub hit_stun: f32,
+    /// Players of one world walk through each other (and slide apart when they stop).
+    pub players_pass: bool,
     /// Character weight pushing down on movable things it stands on (kg).
     pub weight: f32,
     pub lock_axis: LockAxis,
@@ -155,6 +157,7 @@ impl Default for MovementParams {
             swim_speed: 3.2,
             wade_mult: 0.65,
             hit_stun: 0.35,
+            players_pass: true,
             weight: 70.0,
             lock_axis: LockAxis::None,
             hitbox: hitbox(),
@@ -194,6 +197,7 @@ impl Tunable for MovementParams {
         v.float("swim_speed", &mut self.swim_speed, 0.5, 10.0, "Swimming speed (m/s)");
         v.float("wade_mult", &mut self.wade_mult, 0.1, 1.0, "Speed multiplier in shallow water");
         v.float("hit_stun", &mut self.hit_stun, 0.0, 2.0, "Seconds without control after a hit");
+        v.bool("players_pass", &mut self.players_pass, "Players of one world walk through each other");
         v.float("weight", &mut self.weight, 0.0, 500.0, "Weight pressing on movable floors (kg)");
         self.lock_axis.visit_choice(v, "lock_axis", "Lock motion along an axis (side view)");
         v.float("hitbox", &mut self.hitbox, 0.05, 0.6, "Bullet hit radius (m)");
@@ -1054,14 +1058,18 @@ pub fn tick(
         && desired.z == 0.0
         && desired.y <= 0.0
         && ch.support.is_some_and(|(h, at)| at == center && st.physics.colliders.contains(h));
-    // A dodge slips through other characters, and one standing inside another is let out.
+    // A dodge slips through other characters, one standing inside another is let out, and those
+    // who play together are nobody's wall.
     let through = dashing && ch.dash_roll;
+    let friends = if mp.players_pass { st.fellows(id) } else { Vec::new() };
     let passes = |h: ColliderHandle, c: &Collider| -> bool {
-        let character =
-            || entity_from_tag(c.user_data).and_then(|i| st.entities.get(EntityId(i))).is_some_and(|e| e.character.is_some());
-        !overlapped.contains(&h) && !(through && character())
+        let who = || entity_from_tag(c.user_data).map(EntityId);
+        let character = || who().and_then(|i| st.entities.get(i)).is_some_and(|e| e.character.is_some());
+        !overlapped.contains(&h)
+            && !(through && character())
+            && !(!friends.is_empty() && who().is_some_and(|i| friends.contains(&i)))
     };
-    let solid = if through || !overlapped.is_empty() { filter.predicate(&passes) } else { filter };
+    let solid = if through || !overlapped.is_empty() || !friends.is_empty() { filter.predicate(&passes) } else { filter };
     let mut collisions: Vec<CharacterCollision> = Vec::new();
     let p = prof::scope("char.move");
     let mut mv = if still {

@@ -19,6 +19,7 @@ use crate::frame::SimEvent;
 use crate::input::InputFrame;
 use crate::sim::Sim;
 
+pub mod players;
 pub mod screen;
 pub mod starter;
 
@@ -52,6 +53,22 @@ pub trait Game: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
     /// sound/music.toml. Its names win over the engine's. Play one with
     /// `events.push(SimEvent::sound("name", pos))`.
     const SOUNDS: &'static str = "";
+
+    /// How many can play together in one world, online on 52in1. With more than one the rules
+    /// go over `sim.players()`, and `hud`, `screen`, `score` and `bot` are about `sim.me()`,
+    /// the player whose screen it is (`players`).
+    const SEATS: u32 = 1;
+
+    /// Another player comes: their character. By default one like the first player's, beside
+    /// where that one starts, in the colour of their seat.
+    fn join(&mut self, sim: &mut Sim, seat: u32) -> Option<EntityId> {
+        Some(sim.spawn_beside(seat))
+    }
+
+    /// A player goes; by default their character goes with them.
+    fn leave(&mut self, sim: &mut Sim, _seat: u32, id: EntityId) {
+        sim.despawn(id);
+    }
 
     /// Before characters move: read the player's input and decide what the characters the
     /// game drives do this tick. A returned input replaces that character's own (its `ai`
@@ -130,12 +147,14 @@ pub struct Entry {
     pub build: fn(&mut Sim, Option<&str>) -> Result<()>,
     /// Its own sounds and music (`Game::SOUNDS`).
     pub sounds: &'static str,
+    /// How many can play in one world (`Game::SEATS`).
+    pub seats: u32,
     load: fn(ciborium::Value) -> Result<GameBox, String>,
 }
 
 /// A [`GAMES`] line for the game type `G`.
 pub const fn entry<G: Game>(about: &'static str, build: fn(&mut Sim, Option<&str>) -> Result<()>) -> Entry {
-    Entry { key: G::KEY, about, build, sounds: G::SOUNDS, load: load_as::<G> }
+    Entry { key: G::KEY, about, build, sounds: G::SOUNDS, seats: G::SEATS, load: load_as::<G> }
 }
 
 fn load_as<G: Game>(v: ciborium::Value) -> Result<GameBox, String> {
@@ -185,6 +204,17 @@ impl GameBox {
 
     pub fn key(&self) -> &'static str {
         self.0.key()
+    }
+
+    /// How many can play in one world (`Game::SEATS`).
+    pub fn seats(&self) -> u32 {
+        self.0.seats()
+    }
+    pub(crate) fn join(&mut self, sim: &mut Sim, seat: u32) -> Option<EntityId> {
+        self.0.join(sim, seat)
+    }
+    pub(crate) fn leave(&mut self, sim: &mut Sim, seat: u32, id: EntityId) {
+        self.0.leave(sim, seat, id)
     }
 
     /// The game as its own type (None for another game).
@@ -258,6 +288,9 @@ impl<'de> Deserialize<'de> for GameBox {
 /// [`Game`] as an object (the trait itself isn't one: `Clone` and serde).
 trait DynGame: Send + Sync {
     fn key(&self) -> &'static str;
+    fn seats(&self) -> u32;
+    fn join(&mut self, sim: &mut Sim, seat: u32) -> Option<EntityId>;
+    fn leave(&mut self, sim: &mut Sim, seat: u32, id: EntityId);
     fn clone_box(&self) -> Box<dyn DynGame>;
     fn save(&self) -> Result<ciborium::Value, String>;
     fn pre(&mut self, sim: &mut Sim, input: &InputFrame, dt: f32, events: &mut Vec<SimEvent>) -> BTreeMap<EntityId, InputFrame>;
@@ -278,6 +311,15 @@ trait DynGame: Send + Sync {
 impl<G: Game> DynGame for G {
     fn key(&self) -> &'static str {
         G::KEY
+    }
+    fn seats(&self) -> u32 {
+        G::SEATS
+    }
+    fn join(&mut self, sim: &mut Sim, seat: u32) -> Option<EntityId> {
+        Game::join(self, sim, seat)
+    }
+    fn leave(&mut self, sim: &mut Sim, seat: u32, id: EntityId) {
+        Game::leave(self, sim, seat, id)
     }
     fn clone_box(&self) -> Box<dyn DynGame> {
         Box::new(self.clone())
@@ -368,7 +410,7 @@ impl Sim {
 
     /// Asks for the running game to be built anew at the end of this tick: from its start
     /// (None), or as the scene `<key>/<rest>`, its next level. What it keeps (`Game::keep`) goes
-    /// with it. For a game's `pre` and `post`.
+    /// with it, and so does everyone who plays. For a game's `pre` and `post`.
     pub fn play_scene(&mut self, rest: Option<&str>) {
         self.state.play_next = Some(rest.unwrap_or_default().to_string());
     }
@@ -386,6 +428,7 @@ impl Sim {
         if let (Some(g), Some(kept)) = (&mut fresh.state.play, kept) {
             g.restore(&kept);
         }
+        fresh.bring_players(&self.state.players);
         self.arrive(fresh, scene);
         events.push(SimEvent::Travel { place: u32::MAX });
     }
@@ -405,8 +448,9 @@ impl Sim {
             if o != Outcome::Playing {
                 return (o, t);
             }
-            let input = self.bot_input();
-            self.step(&input);
+            // (Everyone who plays, by the bot.)
+            let inputs = self.bots();
+            self.step_all(&inputs);
         }
         (self.outcome(), ticks)
     }

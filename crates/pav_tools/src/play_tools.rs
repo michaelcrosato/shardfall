@@ -9,8 +9,26 @@ use serde_json::json;
 use crate::session::Session;
 use crate::tools::{Args, Output, get_bool, get_u64};
 
+/// As many players as `n` in one world (`Game::SEATS`).
+fn fill(sim: &mut Sim, n: u64) -> Result<()> {
+    let seats = sim.play().map_or(1, |g| g.seats());
+    if n > seats as u64 {
+        bail!("players={n}: this game seats {seats} in one world (`const SEATS`)");
+    }
+    while (sim.players().len() as u64) < n {
+        let free = (0..seats).find(|s| sim.players().iter().all(|p| p.seat != *s)).unwrap_or(seats);
+        let before = sim.players().len();
+        sim.join(free, "");
+        if sim.players().len() == before {
+            bail!("players={n}: the game's `join` gave no character for seat {free}");
+        }
+    }
+    Ok(())
+}
+
 /// `play`: the running game's HUD, outcome and state; `choose=N` takes a row of its menu;
-/// `bot=true` lets its bot play on; `seeds=N` plays fresh runs on seeds 1..N with the bot and leaves the session alone.
+/// `bot=true` lets its bot play on; `seeds=N` plays fresh runs on seeds 1..N with the bot and leaves the session alone;
+/// `players=N` has so many in one world, each played by the bot.
 pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
     let keys = || GAMES.iter().map(|g| g.key).collect::<Vec<_>>().join(", ");
     let Some(key) = s.sim.play().map(|g| g.key()) else {
@@ -31,6 +49,7 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
             let mut sim = Sim::new(&scene, seed)?;
             // (The level as the file has it now, with what `set` changed on top.)
             sim.retune(&s.sim.tuned());
+            fill(&mut sim, get_u64(a, "players", 1)?)?;
             let (outcome, played) = sim.run_bot(ticks);
             runs.push(json!([seed, outcome, round2(played as f64 / hz)]));
             if outcome == Outcome::Won {
@@ -63,6 +82,7 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         s.keep_events();
         s.sync_camera();
     }
+    fill(&mut s.sim, get_u64(a, "players", 1)?)?;
     let mut played = None;
     if bot {
         let (_, t) = s.sim.run_bot(ticks);
@@ -70,10 +90,13 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         s.sync_camera();
         played = Some(round2(t as f64 / hz));
     }
+    // Several: how each stands.
+    let scores = (s.sim.players().len() > 1).then(|| s.sim.scores());
     let g = s.sim.play().expect("the game is still running");
     Ok(Output::Json(json!({
         "game": key,
         "outcome": g.outcome(),
+        "scores": scores,
         "bot_seconds": played,
         "time": round2(s.sim.time()),
         "hud": g.hud(&s.sim),

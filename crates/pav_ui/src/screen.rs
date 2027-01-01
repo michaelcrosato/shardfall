@@ -11,13 +11,16 @@ pub fn draw(ctx: &egui::Context, s: &Screen, proj: &Projector) -> Option<(u8, i8
     let k = (screen.height() / 720.0).min(screen.width() / 480.0);
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("game_screen")));
     let (device, style) = crate::controls::current();
+    // (A touch screen's pause button has the top right corner.)
+    let pause = if device == crate::Device::Touch { 60.0 * crate::arpg_ui::touch_scale(screen).0 } else { 0.0 };
     for i in &s.items {
         let color = Color32::from_hex(&i.color).unwrap_or(Color32::WHITE);
         // Where, and which way what is drawn grows from there.
         let (at, align, beyond) = match i.place {
             Place::Screen(a, x, y) => {
                 let (u, v) = a.share();
-                (screen.min + screen.size() * EVec2::new(u, v) + EVec2::new(x, y) * k, align(a), None)
+                let clear = EVec2::new(if a == Anchor::TopRight { -pause } else { 0.0 }, 0.0);
+                (screen.min + screen.size() * EVec2::new(u, v) + EVec2::new(x, y) * k + clear, align(a), None)
             }
             Place::World(w) => match proj.to_screen(w) {
                 Some(at) => (at, Align2::CENTER_BOTTOM, None),

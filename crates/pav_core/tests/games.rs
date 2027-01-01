@@ -86,6 +86,76 @@ fn snapshots_rewind_and_replays_are_exact() {
     assert_eq!(again.state_hash(), hash);
 }
 
+/// Four in one world (`Game::SEATS`), each played by the bot from their own screen.
+#[test]
+fn the_starter_is_played_together() {
+    for seed in 1..=5 {
+        let mut sim = Sim::new("starter", seed).unwrap();
+        (1..4).for_each(|seat| sim.join(seat, ""));
+        sim.join(4, "");
+        assert_eq!(sim.players().iter().map(|p| p.seat).collect::<Vec<_>>(), [0, 1, 2, 3], "it seats four");
+        let mut ticks = 0;
+        while sim.outcome() == Outcome::Playing && ticks < 60 * 60 {
+            let inputs = sim.bots();
+            sim.step_all(&inputs);
+            ticks += 1;
+        }
+        let status = sim.play().unwrap().status(&sim);
+        assert_eq!(sim.outcome(), Outcome::Won, "seed {seed}: {status}");
+        let shards: u64 = status["players"].as_array().unwrap().iter().map(|p| p["shards"].as_u64().unwrap()).sum();
+        assert_eq!(shards, status["total"].as_u64().unwrap(), "each shard is somebody's");
+        assert!(sim.play().unwrap().keep().is_none(), "the best time is one player's alone");
+    }
+}
+
+/// Every copy of a shared world steps the same inputs: whose screen it is changes nothing in
+/// it, a player who goes goes from all, and the recording plays all of it again.
+#[test]
+fn copies_of_a_shared_world_stay_one() {
+    let build = |viewer| {
+        let mut sim = Sim::new("starter", 4).unwrap();
+        (1..3).for_each(|seat| sim.join(seat, ""));
+        sim.viewer = Some(viewer);
+        sim
+    };
+    let (mut a, mut b) = (build(0), build(2));
+    for tick in 0..500 {
+        if tick == 200 {
+            // The first player goes: the next is the first from then on.
+            a.leave(0);
+            b.leave(0);
+        }
+        let inputs = a.bots();
+        a.step_all(&inputs);
+        b.step_all(&inputs);
+        assert_eq!(a.world_hash(), b.world_hash(), "tick {tick}");
+    }
+    assert_eq!(a.players().iter().map(|p| p.seat).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(b.me(), b.character_of(2));
+    assert_eq!(a.state_hash(), Sim::replay(&a.recording).unwrap().state_hash());
+}
+
+/// Nobody gets lost: a taken seat, one that was never there, the last one, and a game played
+/// again leave everyone who plays, and the game, where they are.
+#[test]
+fn everyone_stays_who_is_there() {
+    let mut sim = Sim::new("starter", 2).unwrap();
+    let seats = |sim: &Sim| sim.players().iter().map(|p| p.seat).collect::<Vec<_>>();
+    sim.join(0, "");
+    sim.leave(3);
+    sim.leave(0);
+    assert!(sim.play().is_some() && seats(&sim) == [0], "the last one stays");
+    (1..3).for_each(|seat| sim.join(seat, ""));
+    sim.join(2, "");
+    assert_eq!(seats(&sim), [0, 1, 2]);
+    assert_eq!(sim.run_bot(60 * 60).0, Outcome::Won);
+    let mut again = InputFrame::default();
+    again.raw.choice = 1;
+    sim.step_all(&[(2, again)]);
+    assert_eq!((sim.outcome(), seats(&sim)), (Outcome::Playing, vec![0, 1, 2]), "any of them plays again, with all");
+    assert_eq!(sim.run_bot(60 * 60).0, Outcome::Won);
+}
+
 #[test]
 fn game_keys_name_one_scene_each() {
     let names = pav_core::scenes::names();

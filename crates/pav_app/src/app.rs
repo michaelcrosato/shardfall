@@ -1044,6 +1044,14 @@ impl App {
                 _ => {}
             }
         }
+        // In a game of the hook the keys are the game's own: what is left is Esc, F11 and, where
+        // it is being made (not on a page that has gone out), the tools of the function keys.
+        if host.frames().1.hud.play.is_some() && !matches!(code, KeyCode::Escape | KeyCode::F11) {
+            let tools = [KeyCode::F1, KeyCode::F3, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F12];
+            if cfg!(target_arch = "wasm32") || !tools.contains(&code) {
+                return;
+            }
+        }
         match code {
             KeyCode::Escape if self.menu_open => self.back(),
             KeyCode::Escape => self.set_menu(true),
@@ -1238,7 +1246,10 @@ impl App {
             crate::hub::playing();
         }
         let game_input = !self.menu_open && !ui_wants_keys && !covered;
-        let rewinding = game_input && self.round.is_none() && self.studio_mode == StudioMode::World && self.input.rewind_held();
+        // (Time travel is the pavilion's, and for making a game, not for playing one.)
+        let playing = cfg!(target_arch = "wasm32") && host.frames().1.hud.play.is_some();
+        let world = self.studio_mode == StudioMode::World;
+        let rewinding = game_input && self.round.is_none() && world && !playing && self.input.rewind_held();
         host.set_control(|c| c.rewinding = rewinding);
 
         let (prev, curr, curr_at, tick_wall) = host.frames();
@@ -1386,8 +1397,7 @@ impl App {
         // Same-screen co-op: other controllers join, play and leave (never in a 52in1 round,
         // whose modes are the hub's).
         if self.round.is_none() {
-            let allowed = game_input && curr.game.as_ref().is_some_and(|g| g.trial.is_none());
-            let said = self.couch.frame(&self.input.extra_pads, curr.game.as_deref(), host, &self.rig, dt, allowed);
+            let said = self.couch.frame(&self.input.extra_pads, &curr, host, &self.rig, dt, game_input);
             self.input.couch_pads = self.couch.players.iter().map(|p| p.pad).collect();
             if let Some(m) = said.into_iter().last() {
                 self.toast = Some((m, Instant::now()));
@@ -1545,7 +1555,7 @@ impl App {
                 i.raw.left = axis;
                 i.raw.right = pad.right;
                 i.raw.triggers = Vec2::new(pad.l2, pad.r2);
-                i.raw.look += self.input.look(mouse_look, dt);
+                i.raw.look += self.input.look(mouse_look, dt) + intent.look;
                 let at = self.input.cursor / size.max(Vec2::ONE) * 2.0 - 1.0;
                 i.raw.pointer = Vec2::new(at.x, -at.y);
                 i.raw.menu |= self.game_pause.as_mut().is_some_and(std::mem::take);
@@ -1590,9 +1600,9 @@ impl App {
             self.splash = None;
         }
         // Same-screen co-op keeps the whole party in view.
-        let focus = match &curr.game {
-            Some(g) if self.round.is_none() => self.couch.camera(g, focus, &mut self.rig),
-            _ => focus,
+        let focus = match self.round.is_none() && !studio_active {
+            true => self.couch.camera(&curr, focus, &mut self.rig),
+            false => focus,
         };
         self.rig.update(focus, dt);
         let own = |f: &pav_core::RenderFrame| f.hud.screen.as_ref().and_then(|s| s.camera);
@@ -1773,10 +1783,12 @@ impl App {
             }
         }
         let toast = self.toast.as_ref().filter(|(_, t)| t.elapsed().as_secs_f32() < 3.0).map(|(m, _)| m.clone());
-        let card_visible = !studio_active && self.hud.card_visible();
+        // (A game of the hook owns its screen: nothing of the pavilion's goes over it.)
+        let hook = curr.hud.play.is_some();
+        let card_visible = !studio_active && !hook && self.hud.card_visible();
         // (Not in a 52in1 round: the hub's card has said how to play, and a moment's fresh page
         // lasts about as long as the guide would, covering the life orb throughout.)
-        let guide_visible = !studio_active && self.app_settings.show_guide && self.round.is_none() && !card_visible;
+        let guide_visible = !studio_active && !hook && self.app_settings.show_guide && self.round.is_none() && !card_visible;
         let device = self.input.last_device;
         let touch_ui = device == Device::Touch;
         pav_ui::controls::set_current(device, self.prefs.pad_style);
@@ -1924,10 +1936,13 @@ impl App {
             if let Some(g) = &game_frame {
                 let proj = crate::arpg_ui::Projector { vp: view_proj, size: ctx.content_rect().size() };
                 crate::arpg_ui::hud(&ctx, g, &proj, device, game_ui.map, &mut touch.swipes);
-                couch.hud(&ctx, g, &proj, pad_style, couch_allowed && g.trial.is_none());
                 if !menu_open {
                     game_cmds = game_ui.ui(&ctx, g, &proj);
                 }
+            }
+            if crate::couch::seats(&curr) > 1 {
+                let proj = crate::arpg_ui::Projector { vp: view_proj, size: ctx.content_rect().size() };
+                couch.hud(&ctx, &curr, &proj, pad_style, couch_allowed);
             }
             if let Some(v) = &plaza_view {
                 let proj = crate::arpg_ui::Projector { vp: view_proj, size: ctx.content_rect().size() };
@@ -1945,13 +1960,15 @@ impl App {
                 let game = game_frame.as_deref();
                 // (Nothing over the title: a tap anywhere begins.)
                 if !title_up {
-                    touch.draw(&ctx, &crate::touch::View { game, auto_attack, map_hidden, points, covered, hints });
+                    let own = pav_ui::touch::hook_buttons(hud_ctx.hud);
+                    let look = mouse_look;
+                    touch.draw(&ctx, &crate::touch::View { game, auto_attack, map_hidden, points, covered, hints, own, look });
                 }
             }
             if card_visible && !menu_open && hud.card(&ctx, device) {
                 guide.station = true;
             }
-            if !menu_open {
+            if !menu_open && !hook {
                 crate::guide_ui::pad_note(&ctx, hud_ctx.hud, hud_ctx.tick, hud_ctx.dt, touch_ui.then_some(&mut touch.swipes));
             }
             crate::hud::course_hud(&ctx, &hud_ctx);
@@ -2057,8 +2074,13 @@ impl App {
             }
             if !touch_ui && !menu_open {
                 if !title_up {
-                    let hints = hint_prompts(device, game_frame.as_deref(), round.is_some());
-                    ui::hint_bar(&ctx, &hints, pad_style, game_frame.is_some());
+                    let own_menu = hud_ctx.hud.screen.as_ref().is_some_and(|s| s.own_menu);
+                    let hints = match hook {
+                        true if own_menu || round.is_some() => Vec::new(),
+                        true => vec![menu_prompt(device)],
+                        false => hint_prompts(device, game_frame.as_deref(), round.is_some()),
+                    };
+                    ui::hint_bar(&ctx, &hints, pad_style, hook || game_frame.is_some());
                 }
             }
         });
@@ -2941,6 +2963,10 @@ fn car_forward(frame: &pav_core::RenderFrame) -> Option<Vec2> {
     Vec2::new(f.x, f.z).try_normalize()
 }
 
+fn menu_prompt(device: Device) -> pav_ui::glyph::Prompt {
+    pav_ui::glyph::Prompt { glyphs: pav_ui::controls::glyphs("menu", device), label: pav_core::t!("controls.menu") }
+}
+
 /// The prompts along the bottom of the screen: the few things worth a reminder, as the device's
 /// glyphs (the HUD shows the skills', the potion's and anything in reach's). Only what there is:
 /// a map on a level of the descent, no way to town from a trial (nor time for the bag on its
@@ -2948,7 +2974,7 @@ fn car_forward(frame: &pav_core::RenderFrame) -> Option<Vec2> {
 fn hint_prompts(device: Device, game: Option<&pav_core::arpg::GameFrame>, round: bool) -> Vec<pav_ui::glyph::Prompt> {
     use pav_ui::glyph::Prompt;
     let p = |action: &str, label: String| Prompt { glyphs: pav_ui::controls::glyphs(action, device), label };
-    let mut out = if round { Vec::new() } else { vec![p("menu", pav_core::t!("controls.menu"))] };
+    let mut out = if round { Vec::new() } else { vec![menu_prompt(device)] };
     if let Some(g) = game {
         if g.trial.as_ref().is_some_and(|t| t.stage) {
             return out;
@@ -3024,7 +3050,7 @@ fn round_frame(
     }
     if let (Some(seed), Some(c)) = (out.build_shared, round.coop.as_ref()) {
         c.build(host, seed);
-        *scene_name = "level/1".into();
+        *scene_name = c.scene().into();
         round.built();
     }
     host.set_control(|c| c.paused = out.hold);
@@ -3032,7 +3058,7 @@ fn round_frame(
     let depth = round.standing.0;
     if let Some(c) = round.coop.as_mut() {
         c.frame(host, dt, playing);
-        if round.finish_due || (playing && c.goal_reached(depth)) {
+        if round.finish_due || (playing && c.decided(depth, curr.hud.over)) {
             c.finish(host);
             round.finish_due = false;
         }

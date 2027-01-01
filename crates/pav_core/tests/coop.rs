@@ -13,14 +13,14 @@ fn walk(x: f32, z: f32) -> InputFrame {
 #[test]
 fn party_heroes_walk_by_their_own_input() {
     let mut sim = round_sim(42, "wanderer");
-    sim.add_party_hero(1, "kestrel");
-    sim.add_party_hero(2, "ysolde");
+    sim.join(1, "kestrel");
+    sim.join(2, "ysolde");
     let ids = sim.state.game.as_ref().unwrap().hero_ids();
     assert_eq!(ids.len(), 3, "three heroes");
     let start: Vec<_> = ids.iter().map(|id| sim.feet(*id).unwrap()).collect();
     for _ in 0..90 {
-        sim.set_party_input(1, walk(1.0, 0.0));
-        sim.set_party_input(2, walk(-1.0, 0.0));
+        sim.steer(1, walk(1.0, 0.0));
+        sim.steer(2, walk(-1.0, 0.0));
         sim.step(&InputFrame::default());
     }
     let end: Vec<_> = ids.iter().map(|id| sim.feet(*id).unwrap()).collect();
@@ -32,14 +32,11 @@ fn party_heroes_walk_by_their_own_input() {
 #[test]
 fn a_party_member_attacks_and_gets_back_up() {
     let mut sim = round_sim(5, "wanderer");
-    sim.add_party_hero(1, "kestrel");
+    sim.join(1, "kestrel");
     let id = sim.state.game.as_ref().unwrap().party[0].id.unwrap();
     // Swinging at the air: the member's own cast starts and mana or cooldowns move.
     let aim = sim.feet(id).unwrap() + glam::Vec3::X * 2.0;
-    sim.set_party_input(
-        1,
-        InputFrame { aim: Some(aim), held: buttons::PRIMARY, pressed: buttons::PRIMARY, ..Default::default() },
-    );
+    sim.steer(1, InputFrame { aim: Some(aim), held: buttons::PRIMARY, pressed: buttons::PRIMARY, ..Default::default() });
     sim.step(&InputFrame::default());
     let g = sim.state.game.as_ref().unwrap();
     assert!(g.actors[&id].cast.is_some(), "the member's swing started");
@@ -61,7 +58,7 @@ fn a_party_member_attacks_and_gets_back_up() {
 fn same_inputs_same_world() {
     let run = || {
         let mut sim = round_sim(9, "wanderer");
-        sim.add_party_hero(1, "kestrel");
+        sim.join(1, "kestrel");
         let mut hashes = Vec::new();
         for t in 0..600u32 {
             let a = (t as f32 * 0.03).sin();
@@ -70,7 +67,7 @@ fn same_inputs_same_world() {
                 held: if t % 40 < 8 { buttons::PRIMARY } else { 0 },
                 ..Default::default()
             };
-            sim.set_party_input(1, walk(-a, (t as f32 * 0.05).cos()));
+            sim.steer(1, walk(-a, (t as f32 * 0.05).cos()));
             sim.step(&host);
             if t % 100 == 99 {
                 hashes.push(sim.world_hash());
@@ -85,12 +82,12 @@ fn same_inputs_same_world() {
 fn a_local_players_press_acts_once_and_they_join_at_the_heros_level() {
     // Same-screen co-op sets a member's input once a frame; a frame can span two ticks.
     let mut sim = round_sim(9, "wanderer");
-    sim.add_party_hero(1, "kestrel");
+    sim.join(1, "kestrel");
     sim.set_party_level(1, 7);
     let g = sim.state.game.as_ref().unwrap();
     assert_eq!(g.party[0].hero.level, 7);
     let potions = g.party[0].hero.potions;
-    sim.set_party_input(1, InputFrame { held: buttons::POTION, pressed: buttons::POTION, ..Default::default() });
+    sim.steer(1, InputFrame { held: buttons::POTION, pressed: buttons::POTION, ..Default::default() });
     sim.step(&InputFrame::default());
     let after = sim.state.game.as_ref().unwrap().party[0].input;
     assert_eq!(after.pressed, 0, "the press was used up");

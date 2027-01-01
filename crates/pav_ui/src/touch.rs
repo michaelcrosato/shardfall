@@ -54,6 +54,8 @@ const HOLD: f32 = 0.32;
 const STICK_R: f32 = 56.0;
 /// How far a skill drag goes for a ground skill's full range.
 const AIM_DRAG: f32 = 110.0;
+/// How far a drag of a point turns the view (radians): across half a phone, three quarters round.
+const LOOK: f32 = 0.011;
 /// A flick that sends a window away: this far sideways (points), within `FLICK_TIME` seconds.
 const FLICK: f32 = 110.0;
 const FLICK_TIME: f32 = 0.45;
@@ -141,6 +143,8 @@ pub struct Intent {
     pub aiming: Option<Vec3>,
     /// Panels and menus asked for.
     pub ui: Vec<Control>,
+    /// How far the view is turned (radians, x right, y up), in a game that has it so.
+    pub look: Vec2,
     /// A tap on the open game (closes windows).
     pub world_tap: bool,
     /// A window flicked away sideways: the layer it was on.
@@ -160,6 +164,30 @@ pub struct View<'a> {
     /// The player is new to a touch screen: what each hand does is written beside it, until it
     /// has done it.
     pub hints: bool,
+    /// A game of the hook: its own buttons (`hook_buttons`), and whether a drag on the right half
+    /// turns its view.
+    pub own: Option<Vec<(Control, String)>>,
+    pub look: bool,
+}
+
+/// The buttons a game of the hook has on a touch screen: those its screen names, or its prompts.
+pub fn hook_buttons(hud: &pav_core::frame::HudFrame) -> Option<Vec<(Control, String)>> {
+    hud.play?;
+    let of = |action: &str| {
+        Some(match action {
+            "jump" => (Control::Jump, "touch.jump"),
+            "bomb" => (Control::Bomb, "touch.bomb"),
+            "crouch" => (Control::Crouch, "touch.duck"),
+            "interact" => (Control::Interact, "touch.use"),
+            _ => return None,
+        })
+    };
+    let named = hud.screen.iter().flat_map(|s| &s.touch);
+    let mut own: Vec<_> = named.filter_map(|(a, word)| Some((of(a)?.0, word.clone()))).collect();
+    if own.is_empty() {
+        own = hud.prompts.iter().filter_map(|(a, _)| of(a)).map(|(c, l)| (c, pav_core::t!(l))).collect();
+    }
+    Some(own)
 }
 
 #[derive(Default)]
@@ -178,6 +206,9 @@ pub struct Touch {
     flicks: Vec<(u8, EVec2)>,
     world_tap: bool,
     flicked: Option<egui::LayerId>,
+    /// Where the half of the screen begins whose drags turn the view, and how far they went.
+    look_from: Option<f32>,
+    turned: EVec2,
     pub swipes: Swipes,
 }
 
@@ -200,7 +231,7 @@ impl Touch {
             Owner::Swipe(s)
         } else if ui.is_some() {
             Owner::Egui
-        } else if stick_free {
+        } else if stick_free && self.look_from.is_none_or(|x| pos.x < x) {
             Owner::Stick
         } else {
             Owner::World
@@ -225,9 +256,11 @@ impl Touch {
 
     pub fn moved(&mut self, id: u64, pos: Pos2) -> bool {
         let Some(f) = self.fingers.get_mut(&id) else { return false };
+        let went = pos - f.pos;
         f.pos = pos;
         f.travel = f.travel.max(pos.distance(f.start));
         match f.owner {
+            Owner::World if self.look_from.is_some() => self.turned += went,
             Owner::Stick => {
                 // A thumb that runs past the edge drags the stick along.
                 let d = pos - f.anchor;
@@ -332,10 +365,12 @@ impl Touch {
         }
         let mut it = Intent {
             move_axis: self.stick_axis(),
+            look: Vec2::new(self.turned.x, -self.turned.y) * LOOK,
             world_tap: std::mem::take(&mut self.world_tap),
             flicked: self.flicked.take(),
             ..Default::default()
         };
+        self.turned = EVec2::ZERO;
         let downs = std::mem::take(&mut self.downs);
         let taps = std::mem::take(&mut self.taps);
         let flicks = std::mem::take(&mut self.flicks);
@@ -451,6 +486,7 @@ impl Touch {
         // The corner buttons stay above windows (and win over them).
         let top = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("touch_corner")));
         let (k, m) = crate::arpg_ui::touch_scale(screen);
+        self.look_from = v.look.then_some(screen.center().x);
         let mut placed = Vec::new();
         let down = |c: Control| self.fingers.values().find(|f| f.owner == Owner::Control(c));
         // Top right: menu, the bag, the map when the minimap is away.
@@ -534,22 +570,20 @@ impl Touch {
                     }
                 }
                 None => {
-                    let buttons = [
-                        (Control::Jump, c, 34.0, "touch.jump"),
-                        (Control::Bomb, fan.inner(180.0), 25.0, "touch.bomb"),
-                        (Control::Crouch, fan.inner(225.0), 24.0, "touch.duck"),
-                        (Control::Interact, fan.inner(270.0), 24.0, "touch.use"),
-                    ];
-                    for (ctl, pos, r, label) in buttons {
+                    let word = |l: &str| pav_core::t!(l);
+                    let buttons = v.own.clone().unwrap_or_else(|| {
+                        vec![
+                            (Control::Jump, word("touch.jump")),
+                            (Control::Bomb, word("touch.bomb")),
+                            (Control::Crouch, word("touch.duck")),
+                            (Control::Interact, word("touch.use")),
+                        ]
+                    });
+                    let places = [(c, 34.0), (fan.inner(180.0), 25.0), (fan.inner(225.0), 24.0), (fan.inner(270.0), 24.0)];
+                    for ((ctl, label), (pos, r)) in buttons.into_iter().zip(places) {
                         let r = r * k;
                         round_button(&p, pos, r, down(ctl).is_some(), 1.0);
-                        p.text(
-                            pos,
-                            Align2::CENTER_CENTER,
-                            pav_core::t!(label),
-                            FontId::proportional(11.0 * k),
-                            Color32::from_white_alpha(220),
-                        );
+                        p.text(pos, Align2::CENTER_CENTER, label, FontId::proportional(11.0 * k), Color32::from_white_alpha(220));
                         placed.push(Placed {
                             control: ctl,
                             rect: Rect::from_center_size(pos, EVec2::splat(r * 2.0)),

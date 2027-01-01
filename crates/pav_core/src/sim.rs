@@ -151,6 +151,9 @@ pub struct SimState {
     /// The scene that game asked for (`Sim::play_scene`): built at the end of the tick.
     #[serde(default)]
     pub play_next: Option<String>,
+    /// Who plays besides the first player, in a game of several (`games::players`).
+    #[serde(default)]
+    pub players: crate::games::players::Players,
     /// In a snapshot: the settings rooms and pads had changed then, and to what (their former
     /// values are `World::saved_params`). The settings themselves live outside the state.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -242,6 +245,7 @@ impl Sim {
                 game: None,
                 play: None,
                 play_next: None,
+                players: Default::default(),
                 overrides: BTreeMap::new(),
                 animation_preview: None,
                 studio_mode: Some(crate::prop_preview::StudioMode::World),
@@ -345,10 +349,10 @@ impl Sim {
             Act::Remove(id) => drop(self.despawn(id)),
             Act::Hero(hero) => drop(self.load_hero(*hero)),
             Act::Roster(roster) => self.load_roster(roster),
-            Act::Join(seat, character) => self.add_party_hero(seat, &character),
+            Act::Join(seat, character) => self.join(seat, &character),
             Act::Level(seat, level) => self.set_party_level(seat, level),
-            Act::Input(seat, input) => self.set_party_input(seat, input),
-            Act::Leave(seat) => self.remove_party_hero(seat),
+            Act::Input(seat, input) => self.steer(seat, input),
+            Act::Leave(seat) => self.leave(seat),
         }
     }
 
@@ -755,13 +759,17 @@ impl Sim {
         }
 
         // Getting in and out of vehicles.
-        self.vehicle_interact(input);
+        for p in self.players() {
+            self.vehicle_interact(p.id, if Some(p.id) == self.state.player { input } else { &p.input });
+        }
 
         // The game decides what the hero and its monsters do this tick.
         let mut events = Vec::new();
         let p = prof::scope("game_pre");
+        self.state.players.first_input = *input;
         let mut game_inputs = self.game_pre(input, dt, &mut events);
         game_inputs.extend(self.play_pre(input, dt, &mut events));
+        self.steer_others(&mut game_inputs);
         drop(p);
 
         // Characters.
@@ -770,7 +778,8 @@ impl Sim {
             self.state.entities.iter().filter(|e| e.character.as_ref().is_some_and(|c| !c.dormant)).map(|e| e.id).collect();
         let mut actions = Vec::new();
         let idle = InputFrame::default();
-        let player_feet = self.player().and_then(|p| Some(p.pos - Vec3::Y * p.character.as_ref()?.height() * 0.5));
+        // (Everyone who plays: a brain minds the nearest.)
+        let players: Vec<Vec3> = self.players().iter().filter_map(|p| self.feet(p.id)).collect();
         let all_feet: Vec<Vec3> =
             self.state.entities.iter().filter_map(|e| Some(e.pos - Vec3::Y * e.character.as_ref()?.height() * 0.5)).collect();
         let mut fallen = Vec::new();
@@ -790,7 +799,9 @@ impl Sim {
                         if feet.y < crate::course::FALL_LIMIT {
                             fallen.push((id, ai.home));
                         }
-                        npc_input = ai.think(feet, player_feet, &all_feet, &mut st.rng, dt);
+                        let near =
+                            players.iter().copied().min_by(|a, b| a.distance_squared(feet).total_cmp(&b.distance_squared(feet)));
+                        npc_input = ai.think(feet, near, &all_feet, &mut st.rng, dt);
                         if let (Some(f), Some(ch)) = (ai.rest_facing(), e.character.as_mut()) {
                             if ch.stun <= 0.0 {
                                 ch.facing = f;
@@ -902,14 +913,13 @@ impl Sim {
         // Projectiles.
         if !self.state.projectiles.list.is_empty() {
             let hitbox = self.config.movement.hitbox;
-            let player = self.state.player;
             let targets: Vec<Target> = self
                 .state
                 .entities
                 .iter()
                 .filter_map(|e| {
                     let c = e.character.as_ref()?;
-                    let radius = if Some(e.id) == player { hitbox } else { RADIUS };
+                    let radius = if self.plays(e.id) { hitbox } else { RADIUS };
                     Some(Target { id: e.id, feet: e.pos - Vec3::Y * c.height() * 0.5, height: c.height(), radius })
                 })
                 .collect();
@@ -957,6 +967,7 @@ impl Sim {
             let _p = prof::scope("streaming");
             self.update_streaming(2);
         }
+        self.spend_inputs();
         self.state.tick += 1;
         if !self.replaying {
             self.events.extend(events);
@@ -1254,7 +1265,10 @@ impl Sim {
         let room = scenery.clone().filter(|_| self.state.world.current_room.is_some());
         let c = &self.state.courses;
         // (By seat: a hero is another entity on every level.)
-        let viewer = self.viewer.and_then(|v| self.state.game.as_ref()?.party.iter().find(|m| m.seat == v)?.id);
+        let viewer = match &self.state.game {
+            Some(g) => self.viewer.and_then(|v| g.party.iter().find(|m| m.seat == v)?.id),
+            None => self.me().filter(|id| Some(*id) != self.state.player),
+        };
         let viewer_pos = viewer.and_then(|v| self.state.entities.get(v)).map(|e| e.pos);
         let invuln = match viewer.filter(|_| viewer_pos.is_some()) {
             Some(v) => self.state.entities.get(v).and_then(|e| e.character.as_ref()).map(|c| c.invuln).unwrap_or(0.0),
@@ -1358,6 +1372,7 @@ impl Sim {
             focus: viewer_pos.unwrap_or(self.state.focus),
             focus_is_player: self.state.player.is_some() || viewer_pos.is_some(),
             player: if viewer_pos.is_some() { viewer } else { self.state.player },
+            seats: self.seats(),
             puppet_def: self.config.puppet.clone(),
             room,
             scenery,
@@ -1440,7 +1455,31 @@ impl Sim {
         h.data(&s.crumbles);
         h.data(&s.game);
         h.data(&s.play);
+        h.data(&s.players);
         h.0
+    }
+
+    /// A hash of a hook game's own state alone.
+    pub(crate) fn play_hash(&self) -> u64 {
+        let mut h = Fnv::default();
+        h.data(&self.state.play);
+        h.0
+    }
+
+    /// The world on its own, to be played on apart from this one: no past, no recording.
+    pub(crate) fn apart(&self) -> Sim {
+        let mut s = Sim::empty(self.state.seed);
+        s.config = self.config.clone();
+        s.viewer = self.viewer;
+        s.state = self.state.clone();
+        s
+    }
+
+    /// One tick of it with everybody's input by seat.
+    pub(crate) fn step_apart(&mut self, inputs: &[(u32, InputFrame)]) -> Vec<SimEvent> {
+        let first = self.hand_out(inputs);
+        self.step_inner(&first);
+        self.drain_events()
     }
 }
 

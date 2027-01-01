@@ -1,12 +1,14 @@
-//! A player's own hero ahead of a shared world (docs/AI_HUB.md). On a guest's copy the world
-//! is the host's, a fraction of a second old; what the player does reaches it later still. So
-//! the guest plays its own hero on from there by itself: [`Sim::ahead`] takes the hero as the
-//! world has it, [`Sim::ahead_step`] gives it one more tick of input, against the world as it
-//! stands: it walks, slides along walls, dodges, leaps, swings, spends mana and waits for
-//! cooldowns by the same code as in the world. Nothing in the world moves or changes: no hit
-//! lands, nothing is picked up, and the copies stay the same to the bit. The app
-//! (`pav_app::coop`) draws this hero in place of the world's, and takes it afresh whenever the
-//! world disagrees with where it was.
+//! A player's own character ahead of a shared world (docs/AI_HUB.md). On a guest's copy the
+//! world is the host's, a fraction of a second old; what the player does reaches it later still.
+//! So the guest plays its own character on from there by itself ([`Sim::ahead`],
+//! [`Sim::ahead_step`]) and the app (`pav_app::coop`) draws it in place of the world's, and
+//! takes it afresh whenever the world disagrees with where it was.
+//!
+//! In Shardfall it is the hero alone, against the world as it stands: it walks, slides along
+//! walls, dodges, leaps, swings, spends mana and waits for cooldowns by the same code as in the
+//! world. Nothing in the world moves or changes: no hit lands, nothing is picked up, and the
+//! copies stay the same to the bit. In a game of the hook, whose rules the engine can't take
+//! apart, a copy of the whole small world is played on, the others doing what they last did.
 
 use super::combat::Actor;
 use super::{Game, skills};
@@ -19,10 +21,19 @@ use crate::rig::RigView;
 use crate::rng::Rng;
 use crate::sim::Sim;
 
-/// A hero played on ahead of the world.
-#[derive(Clone, Debug)]
+/// A character played on ahead of the world.
 pub struct Ahead {
     pub id: EntityId,
+    kind: Kind,
+}
+
+enum Kind {
+    Hero(Box<Hero>),
+    World(Box<Sim>),
+}
+
+/// Shardfall's hero by itself.
+struct Hero {
     entity: Entity,
     actor: Actor,
     potions: u32,
@@ -30,40 +41,57 @@ pub struct Ahead {
 }
 
 impl Ahead {
+    fn entity(&self) -> Option<&Entity> {
+        match &self.kind {
+            Kind::Hero(h) => Some(&h.entity),
+            Kind::World(w) => w.state.entities.get(self.id),
+        }
+    }
+
     /// Where its feet are.
     pub fn feet(&self) -> glam::Vec3 {
-        let h = self.entity.character.as_ref().map_or(0.0, |c| c.height());
-        self.entity.pos - glam::Vec3::Y * h * 0.5
+        self.entity().map_or(glam::Vec3::ZERO, |e| e.pos - glam::Vec3::Y * e.character.as_ref().map_or(0.0, |c| c.height()) * 0.5)
     }
 
     /// The skill it is casting.
     pub fn casting(&self) -> Option<u16> {
-        self.actor.cast.as_ref().map(|c| c.skill)
+        match &self.kind {
+            Kind::Hero(h) => h.actor.cast.as_ref().map(|c| c.skill),
+            Kind::World(_) => None,
+        }
     }
 
     pub fn dead(&self) -> bool {
-        self.actor.dead
+        matches!(&self.kind, Kind::Hero(h) if h.actor.dead)
     }
 
     /// How it stands now, to draw.
     pub fn pose(&self) -> Pose {
-        let c = self.entity.character.as_ref();
+        let Some(e) = self.entity() else { return Pose::default() };
+        let c = e.character.as_ref();
+        let ride = c.and_then(|c| c.riding).and_then(|v| match &self.kind {
+            Kind::World(w) => w.state.entities.get(v).map(|v| (v.id, v.pos, v.rot)),
+            Kind::Hero(_) => None,
+        });
         Pose {
-            pos: self.entity.pos,
+            pos: e.pos,
             feet_offset: c.map_or(0.0, |c| c.height() * 0.5),
             state: c.map(|c| c.anim).unwrap_or_default(),
             rig: c.and_then(|c| c.rig.as_ref()).map(|r| r.view()),
+            ride,
         }
     }
 }
 
-/// How a hero stands: what is drawn of it that changes from tick to tick.
+/// How a character stands: what is drawn of it that changes from tick to tick.
 #[derive(Clone, Debug, Default)]
 pub struct Pose {
     pub pos: glam::Vec3,
     pub feet_offset: f32,
     pub state: PuppetState,
     pub rig: Option<RigView>,
+    /// The vehicle it drives, and where that is.
+    pub ride: Option<(EntityId, glam::Vec3, glam::Quat)>,
 }
 
 impl Pose {
@@ -80,6 +108,10 @@ impl Pose {
                 (Some(a), Some(b)) => Some(a.lerp(b, t)),
                 _ => o.rig.clone(),
             },
+            ride: match (self.ride, o.ride) {
+                (Some(a), Some(b)) if a.0 == b.0 => Some((b.0, a.1.lerp(b.1, t), a.2.slerp(b.2, t))),
+                _ => o.ride,
+            },
         }
     }
 
@@ -94,36 +126,56 @@ impl Pose {
         }
         o
     }
+
+    /// The vehicle it drives standing so, of the frame's object `of`.
+    pub fn ride_object(&self, of: &RenderObject) -> Option<RenderObject> {
+        let (_, pos, rot) = self.ride.filter(|r| r.0 == of.id)?;
+        Some(RenderObject { pos, rot, ..of.clone() })
+    }
 }
 
 impl Sim {
-    /// The hero `id` as the world has it, to be played on alone.
+    /// The character `id` as the world has it, to be played on alone.
     pub fn ahead(&self, id: EntityId) -> Option<Ahead> {
-        let g = self.state.game.as_ref()?;
+        let Some(g) = self.state.game.as_ref() else {
+            self.state.entities.get(id)?.character.as_ref()?;
+            return Some(Ahead { id, kind: Kind::World(Box::new(self.apart())) });
+        };
         let mut entity = self.state.entities.get(id)?.clone();
         entity.character.as_mut()?.ahead = true;
         let hero = match g.member_of(id) {
             Some(i) => &g.party[i].hero,
             None => &g.hero,
         };
-        Some(Ahead { id, entity, actor: g.actors.get(&id)?.clone(), potions: hero.potions, rng: self.state.rng.clone() })
+        let hero = Hero { entity, actor: g.actors.get(&id)?.clone(), potions: hero.potions, rng: self.state.rng.clone() };
+        Some(Ahead { id, kind: Kind::Hero(Box::new(hero)) })
     }
 
-    /// One tick of the hero alone, with `input`, against the world as it stands. What it does
-    /// that sounds or shows at once comes out in `events`.
+    /// One tick of it ahead, with `input`. What it does that sounds or shows at once comes out
+    /// in `events`.
     pub fn ahead_step(&mut self, a: &mut Ahead, input: &InputFrame, events: &mut Vec<SimEvent>) {
         let dt = self.dt();
+        let id = a.id;
+        let a = match &mut a.kind {
+            Kind::Hero(h) => h,
+            Kind::World(w) => {
+                let Some(seat) = w.players().iter().find(|p| p.id == id).map(|p| p.seat) else { return };
+                let happened = w.step_apart(&[(seat, *input)]);
+                let feet = w.feet(id).unwrap_or_default();
+                return events.extend(happened.into_iter().filter(|e| e.of_mover(feet)));
+            }
+        };
         let Some(mut g) = self.state.game.take() else { return };
-        if !self.state.entities.map.contains_key(&a.id) || !g.actors.contains_key(&a.id) {
+        if !self.state.entities.map.contains_key(&id) || !g.actors.contains_key(&id) {
             self.state.game = Some(g);
             return;
         }
         // The world's hero steps aside for the one ahead, and back after.
-        let swap = |sim: &mut Sim, g: &mut Game, a: &mut Ahead| {
-            std::mem::swap(sim.state.entities.get_mut(a.id).unwrap(), &mut a.entity);
-            std::mem::swap(g.actors.get_mut(&a.id).unwrap(), &mut a.actor);
+        let swap = |sim: &mut Sim, g: &mut Game, a: &mut Hero| {
+            std::mem::swap(sim.state.entities.get_mut(id).unwrap(), &mut a.entity);
+            std::mem::swap(g.actors.get_mut(&id).unwrap(), &mut a.actor);
             std::mem::swap(&mut sim.state.rng, &mut a.rng);
-            let hero = match g.member_of(a.id) {
+            let hero = match g.member_of(id) {
                 Some(i) => &mut g.party[i].hero,
                 None => &mut g.hero,
             };
@@ -131,7 +183,6 @@ impl Sim {
         };
         swap(self, &mut g, a);
         let (floaters, effects, shots) = (g.floaters.len(), g.effects.len(), g.shots.len());
-        let id = a.id;
         // (A command changes the bag, the tree or the world: that waits for the host.)
         let input = InputFrame { cmd: None, ..*input };
         let mut out = std::collections::BTreeMap::new();
@@ -187,7 +238,7 @@ mod tests {
     /// Two heroes in one level; the second is the one played ahead.
     fn world() -> (Sim, EntityId) {
         let mut sim = crate::arpg::round::round_sim(7, "wanderer");
-        sim.add_party_hero(1, "kestrel");
+        sim.join(1, "kestrel");
         for _ in 0..30 {
             sim.step(&InputFrame::default());
         }
@@ -224,11 +275,11 @@ mod tests {
             assert_eq!((sim.state_hash(), sim.world_hash()), before, "the world stays as it was");
             assert!(sim.drain_events().iter().all(|e| !matches!(e, SimEvent::Roll { .. })) || start > 0);
             for k in 0..15 {
-                sim.set_party_input(1, play(start * 15 + k));
+                sim.steer(1, play(start * 15 + k));
                 sim.step(&InputFrame::default());
             }
             let real = sim.state.entities.get(id).unwrap().pos;
-            let off = (ahead.entity.pos - real).length();
+            let off = (ahead.entity().unwrap().pos - real).length();
             far = far.max(off);
             assert!(off < 0.35, "stretch {start}: {off} m off after a quarter of a second");
         }
@@ -245,7 +296,7 @@ mod tests {
                 a.ahead_step(&mut ahead, &play(k + j), &mut Vec::new());
             }
             for sim in [&mut a, &mut b] {
-                sim.set_party_input(1, play(k));
+                sim.steer(1, play(k));
                 sim.step(&play(k + 7));
             }
             assert_eq!(a.world_hash(), b.world_hash(), "tick {k}");

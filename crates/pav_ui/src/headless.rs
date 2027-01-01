@@ -235,11 +235,14 @@ impl Headless {
                         crate::plaza::Languages { choices: pav_core::lines::available(), current: pav_core::lines::language() };
                     let _ = crate::plaza::language_window(&ctx, &mut self.language, &langs);
                 }
-                if touch && game.is_some() {
+                if touch && (game.is_some() || hud_lines.play.is_some()) {
                     let map_hidden = self.touch.swipes.is_gone(egui::Id::new("minimap"), 0);
                     let points = game.and_then(|g| g.inv.as_ref()).map(|i| i.points).unwrap_or(0);
                     let covered = self.game.any_open();
-                    self.touch.draw(&ctx, &View { game, auto_attack: true, map_hidden, points, covered, hints: false });
+                    let own = crate::touch::hook_buttons(hud_lines);
+                    let look = hud_lines.screen.as_ref().is_some_and(|s| s.mouse_look);
+                    self.touch
+                        .draw(&ctx, &View { game, auto_attack: true, map_hidden, points, covered, hints: false, own, look });
                 }
                 if self.title && hud_lines.plaza.is_some() {
                     crate::splash::Splash::shown().ui(&ctx, 0.0, self.device);

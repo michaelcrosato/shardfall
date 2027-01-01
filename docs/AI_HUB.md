@@ -41,7 +41,7 @@ as it does anywhere.
 Outside a session the game itself offers co-op on one screen (`pav_app::couch`): a controller
 that is not the player's own shows "✕ Join"; Cross or Options there adds a hero for it (the
 shared world's party, at the hero's level: Kestrel, Ysolde, then the Wanderer), and holding
-Options takes it out again. The camera frames the party and draws back as it spreads, and a
+Options takes it out again. A game of the hook with `Game::SEATS` has the same with nothing to write. The camera frames the party and draws back as it spreads, and a
 player who strays too far is brought back beside the hero, so everyone stays in view. Local
 players fight, pick up gold and level up; trading and the hero's windows stay the hero's. In a
 session the hub's own modes play instead.
@@ -270,6 +270,9 @@ All players' heroes in one world, run by the host (`pav_app::coop`, `pav_core::a
 - **How it looks**, by the hub's own test (`lib/hub/smooth.js`, 150 ± 50 ms, 5% lost): others stand
   still in 0-1% of the frames (15% passes), no jumps, 54-90 ms behind what the network took (250).
   Every copy says where it draws each player (`AIHub.drawn`).
+- **Any game.** One of the hook with `Game::SEATS` plays the same way (`games/players.rs`): the same
+  ticks and packets, its players' characters in place of heroes, its own `score` and `outcome` as the
+  round's result. Its guests play a copy of the whole small world ahead for their own character.
 - **Seats.** The first player plays the game's own hero, the others are party members; each copy
   shows its own hero (`Sim::viewer`, outside the shared state). A host with no player of its own
   (the hub's server) runs the world and draws little.
@@ -289,7 +292,8 @@ build, or a damaged one, is left as it is: the rift asks before a new hero takes
 menu does. A game of the hook keeps what `Game::keep` returns under `<key>_save`.
 
 ## Testing
-`scripts/hub-check.sh` plays the hub's own check (its `scripts/hub-check.mjs`) around the page: every
+`scripts/hub-check.sh` plays the hub's own check (its `scripts/hub-check.mjs`) around the page (and
+fails where the hub only notes that nobody was seen to move): every
 online mode at 1 to 4 players on a poor network, the host leaving, a host with no player, every
 challenge, and the game on its own. `--runs standard --players 2 --no-solo` is a quick one, `--soft`
 draws without a GPU. The smoothness test needs 20 frames a second. The network itself is tested

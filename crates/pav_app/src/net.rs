@@ -1,6 +1,9 @@
 //! The two sides of a shared world (docs/AI_HUB.md): the host's copy runs it, the guests show
 //! it. Nothing here knows the hub or the window: `coop` carries the messages and the ticks.
 //!
+//! Any game whose world several can play in works the same: Shardfall, and those of the hook
+//! with `Game::SEATS` (`pav_core::games::players`).
+//!
 //! - **The world is its inputs.** Every copy builds the same world from the round's seed and
 //!   steps it with the same inputs, tick by tick, so what travels is each tick's inputs
 //!   (`Tick`), a byte or two when nothing is new. The host says how its world stands now and
@@ -45,24 +48,15 @@ pub struct Tick {
     pub gone: u8,
 }
 
-/// What every copy does to its world for a tick. One seat plays the game's own hero: the first,
-/// and when that player leaves, the next.
+/// What every copy does to its world for a tick.
 fn apply(sim: &mut Sim, seats: &[u32], t: &Tick) {
     for (k, seat) in seats.iter().enumerate() {
         if t.gone >> k & 1 == 1 {
-            sim.remove_party_hero(*seat);
+            sim.leave(*seat);
         }
     }
-    let main = sim.state.game.as_ref().map(|g| g.seat);
-    let mut own = InputFrame::default();
-    for (k, seat) in seats.iter().enumerate() {
-        if Some(*seat) == main {
-            own = t.inputs[k];
-        } else {
-            sim.set_party_input(*seat, t.inputs[k]);
-        }
-    }
-    sim.step(&own);
+    let inputs: Vec<(u32, InputFrame)> = seats.iter().copied().zip(t.inputs).collect();
+    sim.step_all(&inputs);
 }
 
 fn put_tick(w: &mut Writer, t: &Tick, before: &Tick, seats: usize) {
@@ -306,7 +300,7 @@ impl Host {
 }
 
 /// A guest's side.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub struct Guest {
     pub seats: Vec<u32>,
     pub me: Option<usize>,
@@ -392,19 +386,13 @@ impl Guest {
         }
     }
 
-    /// The seat's hero in this world.
-    fn hero_id(sim: &Sim, seat: u32) -> Option<EntityId> {
-        let g = sim.state.game.as_ref()?;
-        match g.seat_slot(seat)? {
-            None => g.hero_id,
-            Some(i) => g.party[i].id,
-        }
-    }
-
-    /// Where the hero's feet are in the world, and whether it is down.
-    fn hero_at(sim: &Sim, id: EntityId) -> Option<(Vec3, bool)> {
-        let dead = sim.state.game.as_ref()?.actors.get(&id)?.dead;
-        Some((sim.feet(id)?, dead))
+    /// Where a character's feet are in the world, and whether it is down.
+    fn stands(sim: &Sim, id: EntityId) -> Option<(Vec3, bool)> {
+        let down = match &sim.state.game {
+            Some(g) => g.actors.get(&id)?.dead,
+            None => false,
+        };
+        Some((sim.feet(id)?, down))
     }
 
     /// Plays the frame: the player's inputs, the host's ticks that are due (showing the last
@@ -442,7 +430,7 @@ impl Guest {
         } else {
             self.cushion = (self.cushion - dt * 0.25).max(CUSHION.0);
         }
-        let id = self.me.and_then(|m| Self::hero_id(sim, self.seats[m]));
+        let id = self.me.and_then(|m| sim.character_of(self.seats[m]));
         let to = (self.play.floor() as u32).min(self.run + 24);
         let from = self.run;
         while self.run < to {
@@ -458,8 +446,8 @@ impl Guest {
                 self.desync = true;
             }
             // The hero ahead made its own footsteps, swings and rolls already.
-            if let Some((feet, _)) = id.and_then(|id| Self::hero_at(sim, id)).filter(|_| self.hero.is_some()) {
-                sim.retain_events(|e| !own_sound(e, feet));
+            if let Some((feet, _)) = id.and_then(|id| Self::stands(sim, id)).filter(|_| self.hero.is_some()) {
+                sim.retain_events(|e| !e.of_mover(feet));
             }
             if self.run + 2 > to {
                 show(sim);
@@ -473,7 +461,7 @@ impl Guest {
 
     /// The player's hero, `fresh` inputs further on.
     fn ahead(&mut self, sim: &mut Sim, id: Option<EntityId>, fresh: usize, moved: bool, events: &mut Vec<SimEvent>) {
-        let Some((id, (feet, dead))) = id.and_then(|id| Some((id, Self::hero_at(sim, id)?))) else {
+        let Some((id, (feet, dead))) = id.and_then(|id| Some((id, Self::stands(sim, id)?))) else {
             (self.hero, self.was, self.now) = (None, None, None);
             return;
         };
@@ -578,16 +566,6 @@ impl Guest {
     }
 }
 
-/// A sound or a puff the hero at `feet` makes by moving and acting, which its player heard when
-/// they did it.
-fn own_sound(e: &SimEvent, feet: Vec3) -> bool {
-    match e {
-        SimEvent::Step { pos } | SimEvent::Roll { pos } | SimEvent::Jump { pos } => pos.distance(feet) < 1.2,
-        SimEvent::Land { pos, .. } | SimEvent::Swing { pos, .. } => pos.distance(feet) < 1.6,
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,11 +621,20 @@ mod tests {
         }
     }
 
-    fn build(seats: &[u32]) -> Sim {
-        let mut sim = pav_core::arpg::round::round_sim(11, "wanderer");
-        sim.state.game.as_mut().unwrap().seat = seats[0];
+    /// Shardfall's round, or a game of the hook (its slimes at rest, so that it goes on).
+    fn build(game: &str, seats: &[u32]) -> Sim {
+        let mut sim = match game {
+            "shardfall" => pav_core::arpg::round::round_sim(11, "wanderer"),
+            hook => Sim::new(hook, 11).unwrap(),
+        };
+        match (&mut sim.state.game, &mut sim.state.play) {
+            (Some(g), _) => g.seat = seats[0],
+            (_, Some(p)) => p.get_mut::<pav_core::games::starter::Starter>().unwrap().grace = 1e6,
+            _ => unreachable!(),
+        }
+        sim.state.players.first = seats[0];
         for (k, s) in seats.iter().enumerate().skip(1) {
-            sim.add_party_hero(*s, pav_core::arpg::round::SEAT_CHARACTERS[k]);
+            sim.join(*s, pav_core::arpg::round::SEAT_CHARACTERS[k]);
         }
         sim
     }
@@ -684,16 +671,25 @@ mod tests {
     }
 
     fn seat_places(sim: &Sim, seats: &[u32]) -> BTreeMap<u32, Vec3> {
-        seats.iter().filter_map(|s| Some((*s, sim.feet(Guest::hero_id(sim, *s)?)?))).collect()
+        seats.iter().filter_map(|s| Some((*s, sim.feet(sim.character_of(*s)?)?))).collect()
     }
 
     /// Plays `secs` of a round with two guests at their own frame rates over a poor network.
     #[test]
-    fn a_shared_world_moves_on_every_screen_over_a_poor_network() {
+    fn shardfall_moves_on_every_screen_over_a_poor_network() {
+        moves_on_every_screen("shardfall");
+    }
+
+    #[test]
+    fn a_hook_game_moves_on_every_screen_over_a_poor_network() {
+        moves_on_every_screen("starter");
+    }
+
+    fn moves_on_every_screen(game: &str) {
         let seats = [0u32, 1, 2];
         let mut host = Host::new(seats.to_vec(), Some(0));
         let mut guests = [Guest::new(seats.to_vec(), Some(1)), Guest::new(seats.to_vec(), Some(2))];
-        let mut sims = [build(&seats), build(&seats), build(&seats)];
+        let mut sims = [build(game, &seats), build(game, &seats), build(game, &seats)];
         let mut net = Net::new(3);
         let mut shown: [Shown; 3] = std::array::from_fn(|_| Shown { two: VecDeque::new() });
         // Frames: 60 a second on the host, 48 and 30 on the guests.
@@ -807,13 +803,17 @@ mod tests {
     }
 
     #[test]
-    fn a_players_own_hero_answers_on_the_frame_they_act() {
+    fn a_players_own_character_answers_on_the_frame_they_act() {
+        ["shardfall", "starter"].into_iter().for_each(answers_at_once);
+    }
+
+    fn answers_at_once(game: &str) {
         let seats = [0u32, 1];
         let mut guest = Guest::new(seats.to_vec(), Some(1));
-        let mut sim = build(&seats);
+        let mut sim = build(game, &seats);
         // Nothing has come from the host yet: the hero walks all the same.
         let input = InputFrame { move_dir: Vec2::X, ..Default::default() };
-        let start = sim.feet(Guest::hero_id(&sim, 1).unwrap()).unwrap();
+        let start = sim.feet(sim.character_of(1).unwrap()).unwrap();
         let mut at = start;
         for _ in 0..12 {
             guest.frame(&mut sim, 1.0 / 60.0, &input, &mut |_| {}, &mut Vec::new());
@@ -821,15 +821,19 @@ mod tests {
             at = p.pos - Vec3::Y * p.feet_offset;
         }
         assert!(at.x - start.x > 0.5, "after a fifth of a second it has gone {} m", at.x - start.x);
-        assert_eq!(sim.feet(Guest::hero_id(&sim, 1).unwrap()).unwrap(), start, "in the world it waits for the host");
+        assert_eq!(sim.feet(sim.character_of(1).unwrap()).unwrap(), start, "in the world it waits for the host");
     }
 
     #[test]
     fn a_player_who_leaves_leaves_every_copy_at_the_same_tick() {
+        ["shardfall", "starter"].into_iter().for_each(leaves_everywhere);
+    }
+
+    fn leaves_everywhere(game: &str) {
         let seats = [0u32, 1, 2];
         let mut host = Host::new(seats.to_vec(), Some(0));
         let mut guest = Guest::new(seats.to_vec(), Some(1));
-        let (mut a, mut b) = (build(&seats), build(&seats));
+        let (mut a, mut b) = (build(game, &seats), build(game, &seats));
         for k in 0..240 {
             if k == 100 {
                 host.leave(2);
@@ -845,7 +849,7 @@ mod tests {
                 host.message(&o.text, 1);
             }
         }
-        assert!(Guest::hero_id(&a, 2).is_none() && Guest::hero_id(&b, 2).is_none(), "gone from both");
+        assert!(a.character_of(2).is_none() && b.character_of(2).is_none(), "gone from both");
         assert!(guest.run > 200 && !guest.desync);
     }
 
@@ -856,7 +860,7 @@ mod tests {
         let seats = [0u32, 1, 2];
         let mut host = Host::new(seats.to_vec(), None);
         let mut guest = Guest::new(seats.to_vec(), Some(1));
-        let (mut a, mut b) = (build(&seats), build(&seats));
+        let (mut a, mut b) = (build("shardfall", &seats), build("shardfall", &seats));
         b.viewer = Some(1);
         let walk = InputFrame { move_dir: Vec2::X, ..Default::default() };
         let mut from = 0.0;
@@ -865,7 +869,7 @@ mod tests {
                 host.leave(0);
             }
             if k == 140 {
-                from = b.feet(Guest::hero_id(&b, 1).unwrap()).unwrap().x;
+                from = b.feet(b.character_of(1).unwrap()).unwrap().x;
             }
             host.frame(&mut a, 1.0 / 60.0, &InputFrame::default(), &mut |_| {});
             host.send(1.0 / 60.0).iter().for_each(|o| guest.message(&o.text));
@@ -878,7 +882,7 @@ mod tests {
             assert_eq!(g.hero_seats().iter().map(|h| h.0).collect::<Vec<_>>(), [1, 2]);
         }
         assert!(!guest.desync && guest.run > 200);
-        let x = b.feet(Guest::hero_id(&b, 1).unwrap()).unwrap().x;
+        let x = b.feet(b.character_of(1).unwrap()).unwrap().x;
         assert!(x > from + 0.4, "the player who stayed still steers (up to what stands there): {from} -> {x}");
         // Down a level the guest still sees its own hero, with its own bags.
         let f = b.frame();

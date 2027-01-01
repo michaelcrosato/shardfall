@@ -36,6 +36,13 @@ port=$((20000 + RANDOM % 20000))
 python3 -m http.server $port --bind 127.0.0.1 -d "$site" >/dev/null 2>&1 &
 trap 'kill $!' EXIT
 sleep 0.5
+log=$site/last.log
 cd "$hub"
 NODE_PATH=$root/.cache/setup/devtools/node_modules node scripts/hub-check.mjs /games/shardfall.html \
-	--base "http://127.0.0.1:$port" "${options[@]}" --browser-args "$flags"
+	--base "http://127.0.0.1:$port" "${options[@]}" --browser-args "$flags" | tee "$log"
+# The hub passes a round in which nobody was seen to move. Here it is a failure: the players'
+# keys did not reach their copies, or their characters were stuck.
+if grep -q 'was not measured' "$log"; then
+	echo "FAIL  nobody moved in $(grep -c 'was not measured' "$log") of the rounds above: how smoothly was not measured"
+	exit 1
+fi

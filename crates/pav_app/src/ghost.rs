@@ -68,7 +68,13 @@ impl Ghost {
         if p.len() != 3 {
             return;
         }
-        let pose = Pose { pos: Vec3::new(num(&p[0]), num(&p[1]), num(&p[2])), feet_offset: num(&data["o"]), state, rig: None };
+        let pose = Pose {
+            pos: Vec3::new(num(&p[0]), num(&p[1]), num(&p[2])),
+            feet_offset: num(&data["o"]),
+            state,
+            rig: None,
+            ride: None,
+        };
         // (They may arrive out of order: each goes to its place.)
         let k = self.heard.partition_point(|h| h.0 <= sent);
         self.heard.insert(k, (sent, place as u32, pose));
@@ -158,7 +164,7 @@ mod tests {
                         d.x.atan2(d.z)
                     };
                     let state = PuppetState { speed: 6.0, facing, ..Default::default() };
-                    let p = Pose { pos: place(next), feet_offset: 0.9, state, rig: None };
+                    let p = Pose { pos: place(next), feet_offset: 0.9, state, rig: None, ride: None };
                     wire.push((next + 0.1 + rng.f32() as f64 * 0.1, next, report(101, &p)));
                 }
                 next += 1.0 / 30.0;

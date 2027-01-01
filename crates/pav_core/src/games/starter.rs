@@ -1,6 +1,7 @@
 //! The starter game, and the template for a new one: collect every shard while slimes chase
-//! you round the walls. Three lives; a slime's touch sends everyone back to the start. It has a
-//! HUD and a menu of its own, keeps the best time, and can be played in rounds on 52in1.
+//! you round the walls. Three lives; a slime's touch sends you back to the start. It has a
+//! HUD and a menu of its own, keeps the best time, and can be played in rounds on 52in1, up to
+//! four together in one world too: its rules go over everyone who plays (`sim.players()`).
 //!
 //! To start a game of your own, copy this file and `starter.toml` to `<key>.rs` and
 //! `<key>.toml`, change `KEY`, add its line to `GAMES` in `mod.rs`, then change the rules.
@@ -14,6 +15,7 @@ use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::players::seat_color;
 use super::screen::{Anchor, Draw, Place};
 use super::{Game, GameBox, Outcome, Screen};
 use crate::color::Color;
@@ -63,8 +65,11 @@ pub struct Starter {
     /// Each slime's start (feet) and speed.
     pub homes: Vec<Vec3>,
     pub speeds: Vec<f32>,
+    /// Everyone's together.
     pub lives: u32,
-    /// Seconds the player is still safe from slimes.
+    /// Shards each player has picked up, by seat.
+    pub picked: BTreeMap<u32, usize>,
+    /// Seconds the players are still safe from slimes.
     pub grace: f32,
     pub time: f32,
     /// The fastest win so far (`keep`).
@@ -100,6 +105,7 @@ pub fn build(sim: &mut Sim, _rest: Option<&str>) -> Result<()> {
         homes,
         speeds,
         lives: rules.lives,
+        picked: BTreeMap::new(),
         grace: rules.grace,
         rules,
         time: 0.0,
@@ -113,21 +119,29 @@ pub fn build(sim: &mut Sim, _rest: Option<&str>) -> Result<()> {
 
 impl Game for Starter {
     const KEY: &'static str = "starter";
+    const SEATS: u32 = 4;
+
+    /// Another player brings another life.
+    fn join(&mut self, sim: &mut Sim, seat: u32) -> Option<EntityId> {
+        self.lives += 1;
+        Some(sim.spawn_beside(seat))
+    }
 
     fn pre(
         &mut self,
         sim: &mut Sim,
-        input: &InputFrame,
+        _input: &InputFrame,
         _dt: f32,
         _events: &mut Vec<SimEvent>,
     ) -> BTreeMap<EntityId, InputFrame> {
         let mut out = BTreeMap::new();
+        let players = sim.players();
         if self.outcome != Outcome::Playing {
             // Decided: everyone stands still, and the menu's first row plays again.
-            if input.raw.choice == 1 {
+            if players.iter().any(|p| p.input.raw.choice == 1) {
                 sim.play_scene(None);
             }
-            for &id in sim.state.player.iter().chain(&self.slimes) {
+            for id in players.iter().map(|p| p.id).chain(self.slimes.iter().copied()) {
                 out.insert(id, InputFrame::default());
             }
             return out;
@@ -136,15 +150,17 @@ impl Game for Starter {
             self.nav = NavGrid::for_room(sim).map(Arc::new);
         }
         let Some(nav) = self.nav.clone() else { return out };
-        // One flow field toward the player steers every slime round the walls.
-        let player = sim.state.player.and_then(|id| sim.feet(id));
-        let field = player.filter(|_| self.grace <= 0.0).and_then(|p| nav.flow(p, self.rules.slime_sight));
+        // A flow field toward each player steers the slimes round the walls, each to the nearest.
+        let prey = players.iter().filter(|_| self.grace <= 0.0).filter_map(|p| sim.feet(p.id));
+        let fields: Vec<_> = prey.filter_map(|p| nav.flow(p, self.rules.slime_sight)).collect();
         for (&id, &speed) in self.slimes.iter().zip(&self.speeds) {
             let mut input = InputFrame::default();
-            if let (Some(field), Some(at)) = (&field, sim.feet(id))
-                && let Some(d) = field.dir(&nav, at)
-            {
-                input.move_dir = Vec2::new(d.x, d.z) * speed;
+            if let Some(at) = sim.feet(id) {
+                let far = |f: &&crate::nav::FlowField| f.distance(&nav, at).unwrap_or(f32::MAX);
+                let near = fields.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
+                if let Some(d) = near.and_then(|f| f.dir(&nav, at)) {
+                    input.move_dir = Vec2::new(d.x, d.z) * speed;
+                }
             }
             out.insert(id, input);
         }
@@ -157,47 +173,11 @@ impl Game for Starter {
         }
         self.time += dt;
         self.grace = (self.grace - dt).max(0.0);
-        let Some(pid) = sim.state.player else { return };
-        let Some(p) = sim.feet(pid) else { return };
-
-        // Shards: walk over one to pick it up.
-        let near: Vec<(EntityId, Vec3)> = self
-            .shards
-            .iter()
-            .filter_map(|&id| sim.state.entities.get(id).map(|e| (id, e.pos)))
-            .filter(|(_, at)| flat(*at - p) < self.rules.pick)
-            .collect();
-        for (id, at) in near {
-            self.shards.retain(|&s| s != id);
-            sim.despawn(id);
-            events.push(SimEvent::Coin { pos: at });
-            let left = self.shards.len();
-            sim.say(if left == 1 { "1 shard to go".to_string() } else { format!("{left} shards to go") });
-        }
-        if self.shards.is_empty() {
-            self.outcome = Outcome::Won;
-            self.best = Some(self.best.map_or(self.time, |b| b.min(self.time)));
-            events.push(SimEvent::sound("course.finish", p));
-            return;
-        }
-
-        // Slimes: a touch costs a life and sends everyone back to the start.
-        let catch = self.rules.catch;
-        let caught = self.grace <= 0.0 && self.slimes.iter().any(|&id| sim.feet(id).is_some_and(|s| flat(s - p) < catch));
-        if caught {
-            self.lives -= 1;
-            events.push(SimEvent::Hit { pos: p + Vec3::Y, strength: 1.0, target: Some(pid) });
-            if self.lives == 0 {
-                self.outcome = Outcome::Lost;
+        for player in sim.players() {
+            self.play(sim, player.seat, player.id, events);
+            if self.outcome != Outcome::Playing {
                 return;
             }
-            sim.say(format!("Caught! {} lives left", self.lives));
-            let spawn = sim.state.spawn;
-            sim.set_position(pid, spawn);
-            for (&id, &home) in self.slimes.iter().zip(&self.homes) {
-                sim.set_position(id, home);
-            }
-            self.grace = self.rules.grace;
         }
     }
 
@@ -206,14 +186,21 @@ impl Game for Starter {
         let mut s = Screen::default();
         let (got, total) = (self.total - self.shards.len(), self.total);
         s.text(Anchor::TopLeft, 18.0, 12.0, 26.0, format!("Shards {got} / {total}")).title().color("#9fe8ff");
-        for i in 0..self.rules.lives {
+        for i in 0..self.rules.lives.max(self.lives) {
             let left = i < self.lives;
             let dot = Place::Screen(Anchor::TopLeft, 28.0 + 26.0 * i as f32, 62.0);
             s.add(dot, Draw::Circle { r: 9.0 }).color(if left { "#ff6b6b" } else { "#00000080" });
         }
         s.text(Anchor::TopRight, -18.0, 14.0, 20.0, format!("{:.1} s", self.time));
-        let player = sim.state.player.and_then(|id| sim.feet(id)).unwrap_or_default();
-        let near = |e: &&crate::entity::Entity| (e.pos - player).length_squared();
+        // Several: what each has picked up, in their colour.
+        let players = sim.players();
+        for (k, p) in players.iter().enumerate().filter(|_| players.len() > 1) {
+            let y = 52.0 + 26.0 * k as f32;
+            s.add(Place::Screen(Anchor::TopRight, -58.0, y + 11.0), Draw::Circle { r: 8.0 }).color(seat_color(p.seat));
+            s.text(Anchor::TopRight, -18.0, y, 18.0, self.picked_by(p.seat).to_string());
+        }
+        let me = sim.me().and_then(|id| sim.feet(id)).unwrap_or_default();
+        let near = |e: &&crate::entity::Entity| (e.pos - me).length_squared();
         let shards = self.shards.iter().filter_map(|&id| sim.state.entities.get(id));
         if let Some(e) = shards.min_by(|a, b| near(a).total_cmp(&near(b))) {
             s.arrow(e.pos).color("#9fe8ff");
@@ -242,8 +229,13 @@ impl Game for Starter {
         self.best = kept["best"].as_f64().map(|b| b as f32);
     }
 
-    /// In a round on 52in1: every shard counts, and the sooner the last one the better.
-    fn score(&self, _sim: &Sim) -> Option<(f64, String)> {
+    /// In a round on 52in1: every shard counts, and the sooner the last one the better. Against
+    /// each other in one world, one's own shards.
+    fn score(&self, sim: &Sim) -> Option<(f64, String)> {
+        if sim.state.players.versus {
+            let mine = self.picked_by(sim.my_seat());
+            return Some((mine as f64, format!("{mine} shards")));
+        }
         let got = self.total - self.shards.len();
         let speed = if self.outcome == Outcome::Won { (1000.0 / self.time.max(1.0)) as f64 } else { 0.0 };
         Some((got as f64 * 100.0 + speed.round(), format!("{got} shards")))
@@ -259,6 +251,7 @@ impl Game for Starter {
             "lives": self.lives,
             "grace": round(self.grace),
             "player": sim.state.player.and_then(xz),
+            "players": sim.players().iter().map(|p| json!({ "seat": p.seat, "at": xz(p.id), "shards": self.picked_by(p.seat) })).collect::<Vec<_>>(),
             "shards": self.shards.iter().filter_map(|&id| sim.state.entities.get(id).map(|e| [round(e.pos.x), round(e.pos.z)])).collect::<Vec<_>>(),
             "slimes": self.slimes.iter().filter_map(|&id| xz(id)).collect::<Vec<_>>(),
         })
@@ -272,7 +265,7 @@ impl Game for Starter {
     /// as walls); with every shard cut off, makes for the reachable spot farthest from them.
     fn bot(&mut self, sim: &Sim) -> InputFrame {
         let mut input = InputFrame::default();
-        let Some(p) = sim.state.player.and_then(|id| sim.feet(id)) else { return input };
+        let Some(p) = sim.me().and_then(|id| sim.feet(id)) else { return input };
         let Some(mut grid) = self.nav.as_deref().cloned().or_else(|| NavGrid::for_room(sim)) else { return input };
         let slimes: Vec<Vec3> = self.slimes.iter().filter_map(|&id| sim.feet(id)).collect();
         if self.grace < 0.5 {
@@ -293,6 +286,61 @@ impl Game for Starter {
         });
         input.move_dir = path.map(|path| flat_dir(path[0] - p)).unwrap_or_default();
         input
+    }
+}
+
+impl Starter {
+    fn picked_by(&self, seat: u32) -> usize {
+        self.picked.get(&seat).copied().unwrap_or(0)
+    }
+
+    /// The rules for one player: the shards they reach, the slimes that reach them.
+    fn play(&mut self, sim: &mut Sim, seat: u32, id: EntityId, events: &mut Vec<SimEvent>) {
+        let Some(p) = sim.feet(id) else { return };
+
+        // Shards: walk over one to pick it up.
+        let near: Vec<(EntityId, Vec3)> = self
+            .shards
+            .iter()
+            .filter_map(|&id| sim.state.entities.get(id).map(|e| (id, e.pos)))
+            .filter(|(_, at)| flat(*at - p) < self.rules.pick)
+            .collect();
+        for (shard, at) in near {
+            self.shards.retain(|&s| s != shard);
+            *self.picked.entry(seat).or_default() += 1;
+            sim.despawn(shard);
+            events.push(SimEvent::Coin { pos: at });
+            let left = self.shards.len();
+            sim.say(if left == 1 { "1 shard to go".to_string() } else { format!("{left} shards to go") });
+        }
+        if self.shards.is_empty() {
+            self.outcome = Outcome::Won;
+            // (The best time is one player's alone.)
+            if sim.players().len() == 1 {
+                self.best = Some(self.best.map_or(self.time, |b| b.min(self.time)));
+            }
+            events.push(SimEvent::sound("course.finish", p));
+            return;
+        }
+
+        // Slimes: a touch costs a life and sends the player, and every slime, back to the start.
+        let catch = self.rules.catch;
+        let caught = self.grace <= 0.0 && self.slimes.iter().any(|&id| sim.feet(id).is_some_and(|s| flat(s - p) < catch));
+        if caught {
+            self.lives -= 1;
+            events.push(SimEvent::Hit { pos: p + Vec3::Y, strength: 1.0, target: Some(id) });
+            if self.lives == 0 {
+                self.outcome = Outcome::Lost;
+                return;
+            }
+            sim.say(format!("Caught! {} lives left", self.lives));
+            let spawn = sim.state.spawn;
+            sim.set_position(id, spawn);
+            for (&id, &home) in self.slimes.iter().zip(&self.homes) {
+                sim.set_position(id, home);
+            }
+            self.grace = self.rules.grace;
+        }
     }
 }
 

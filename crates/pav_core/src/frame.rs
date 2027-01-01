@@ -218,6 +218,16 @@ pub enum SimEvent {
 }
 
 impl SimEvent {
+    /// A sound or a puff that whoever stands at `feet` makes by moving and acting: one who is
+    /// played ahead of a shared world made it already when they did it.
+    pub fn of_mover(&self, feet: Vec3) -> bool {
+        match self {
+            SimEvent::Step { pos } | SimEvent::Roll { pos } | SimEvent::Jump { pos } => pos.distance(feet) < 1.2,
+            SimEvent::Land { pos, .. } | SimEvent::Swing { pos, .. } => pos.distance(feet) < 1.6,
+            _ => false,
+        }
+    }
+
     /// Plays the sound `name` at `pos`.
     pub fn sound(name: &'static str, pos: Vec3) -> Self {
         Self::Sound { name: name.into(), pos: Some(pos), gain: 1.0, pitch: 1.0 }
@@ -354,6 +364,8 @@ pub struct RenderFrame {
     /// True when `focus` is a player character (enables cutaway/fade helpers).
     pub focus_is_player: bool,
     pub player: Option<EntityId>,
+    /// Everyone's seat and character, where several play.
+    pub seats: Vec<(u32, EntityId)>,
     pub puppet_def: PuppetDef,
     /// The room the player is in.
     pub room: Option<RoomInfo>,

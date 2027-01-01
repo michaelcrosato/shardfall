@@ -39,13 +39,14 @@ for or worked around, most first, and where it stands (2026-12-31):
 | A game must own its screen, menus, camera, input and pause without threading them through `App::frame` | **done**: `Game::screen`, `InputFrame::raw` |
 | Audio: music, a sequencer, separate volumes, a reverb, sounds of the game's own | **done**: `sound/*.toml`, `Game::SOUNDS`, `[sound]` in rooms |
 | Saves, start again, next level | **done**: `keep`/`restore`, `sim.play_scene` |
-| Rounds on 52in1 for a game on the hook | **done** side by side and against ghosts (`Game::score`); a shared world is Shardfall's own |
+| Rounds on 52in1 for a game on the hook | **done** side by side and against ghosts (`Game::score`), and in one world (`Game::SEATS`) |
 | Failures only logged (a missing prop shows as magenta) | **done**: `warnings` in every tool's answer |
 | Pathfinding closes 1 m doors, floors only at height 0, a silent None | **done**: `nav.rs` |
 | A bot that remembers; `play ticks=` stepping first; level files read only from the root | **done** |
 | Free captures (`camera eye= at=`) | **done** |
 | Several sets in one scene, each with its own fog, culling and view | waiting: `play_scene` between them for now |
-| Split screen and a shared world on the hook | waiting |
+| A shared world on the hook, and several pads on one screen | **done** (2026-12-31): `Game::SEATS`, `sim.players()` |
+| Split screen | waiting |
 | Vehicles on uneven ground; seated riders drawn | waiting |
 
 ## Tally of the first test game

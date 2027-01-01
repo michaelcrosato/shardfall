@@ -87,16 +87,16 @@ fn a_level_drawn_differently_is_another_world() {
 fn a_party_goes_back_in_time_together_and_replays() {
     let mut sim = Sim::new("round/wanderer", 4).unwrap();
     sim.step(&InputFrame::default());
-    sim.add_party_hero(1, "kestrel");
+    sim.join(1, "kestrel");
     sim.set_party_level(1, 3);
-    sim.add_party_hero(2, "ysolde");
+    sim.join(2, "ysolde");
     let steer = |k: u32| InputFrame { move_dir: Vec2::from_angle(k as f32 * 0.05), ..Default::default() };
     let mut at = Vec::new();
     for k in 0..90 {
-        sim.set_party_input(1, steer(k));
-        sim.set_party_input(2, steer(200 - k));
+        sim.steer(1, steer(k));
+        sim.steer(2, steer(200 - k));
         if k == 60 {
-            sim.remove_party_hero(2);
+            sim.leave(2);
         }
         sim.step(&steer(100 + k));
         at.push((sim.state.tick, sim.state_hash()));
@@ -110,7 +110,7 @@ fn a_party_goes_back_in_time_together_and_replays() {
     // Another way from the middle: that is what is recorded then.
     assert!(sim.rewind_to(at[30].0));
     sim.commit_rewind();
-    sim.set_party_input(1, steer(0));
+    sim.steer(1, steer(0));
     (0..25).for_each(|_| sim.step(&InputFrame::default()));
     let end = (sim.state.tick, sim.state_hash());
     assert_eq!(replay(&sim).state_hash(), end.1);
