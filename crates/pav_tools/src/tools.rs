@@ -395,6 +395,16 @@ pub static TOOLS: &[Tool] = &[
         run: crate::play_tools::t_play,
     },
     Tool {
+        name: "api",
+        help: "What a game can call: signatures with their documentation, from the source as it is. No args: the modules.",
+        args: &[
+            arg("find", "string", "words: path walk, spawn prop, colour"),
+            arg("name", "string", "one item whole: SimEvent, Sim::pop"),
+            arg("limit", "integer", "rows (12)"),
+        ],
+        run: crate::api_tools::t_api,
+    },
+    Tool {
         name: "autoplay",
         help: "Let a bot play for N seconds (fight, skills, potions, dodge telegraphs); reports kills, deaths, damage taken, xp, gold.",
         args: &[

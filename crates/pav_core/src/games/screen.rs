@@ -40,6 +40,7 @@ use std::borrow::Cow;
 use glam::Vec3;
 use serde::Serialize;
 
+/// What a game shows over its world, said anew each tick (`Game::screen`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Screen {
     /// The HUD, drawn in this order (`hud()`'s lines and `prompts()` are drawn as well).
@@ -116,6 +117,7 @@ impl Anchor {
     }
 }
 
+/// Where something is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Place {
     Screen(Anchor, f32, f32),
@@ -125,6 +127,7 @@ pub enum Place {
     Edge(Vec3),
 }
 
+/// What is drawn there. Sizes are points of a screen 720 high.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Draw {
     /// `title`: in the display face.
@@ -205,28 +208,34 @@ pub struct Button {
 }
 
 impl Button {
+    /// A smaller line under its label.
     pub fn about(&mut self, line: impl Into<String>) -> &mut Self {
         self.about = line.into();
         self
     }
+    /// `#rrggbb` or `#rrggbbaa`.
     pub fn color(&mut self, hex: impl Into<Cow<'static, str>>) -> &mut Self {
         self.color = hex.into();
         self
     }
+    /// An action that takes it too, drawn on it as the player's device has it: "jump", "bomb", "interact"...
     pub fn key(&mut self, action: impl Into<Cow<'static, str>>) -> &mut Self {
         self.key = action.into();
         self
     }
+    /// Shown, but not to be taken while `shut` (too dear, not yet).
     pub fn shut(&mut self, shut: bool) -> &mut Self {
         self.shut = shut;
         self
     }
+    /// The pad goes to it when it appears.
     pub fn first(&mut self) -> &mut Self {
         self.first = true;
         self
     }
 }
 
+/// Something drawn, and its colour.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Item {
     pub place: Place,
@@ -236,6 +245,7 @@ pub struct Item {
 }
 
 impl Item {
+    /// `#rrggbb` or `#rrggbbaa`.
     pub fn color(&mut self, hex: impl Into<Cow<'static, str>>) -> &mut Self {
         self.color = hex.into();
         self
@@ -249,6 +259,7 @@ impl Item {
     }
 }
 
+/// A menu over the game, a row to a choice (`Screen::menu`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Menu {
     pub title: String,
@@ -287,6 +298,7 @@ pub struct Camera {
 }
 
 impl Camera {
+    /// From `eye` toward `at`, 60 degrees high.
     pub fn new(eye: Vec3, at: Vec3) -> Self {
         Self { eye, at, roll: 0.0, fov: 60.0, cut: 0 }
     }
@@ -337,6 +349,7 @@ impl Screen {
         out
     }
 
+    /// Draws anything anywhere.
     pub fn add(&mut self, place: Place, draw: Draw) -> &mut Item {
         self.items.push(Item { place, draw, color: "#ffffff".into() });
         self.items.last_mut().unwrap()
@@ -347,6 +360,7 @@ impl Screen {
         self.add(Place::Screen(from, x, y), Draw::Text { text: text.into(), size, title: false })
     }
 
+    /// A bar filled to `value` (0..1).
     pub fn bar(&mut self, from: Anchor, x: f32, y: f32, w: f32, h: f32, value: f32) -> &mut Item {
         self.add(Place::Screen(from, x, y), Draw::Bar { w, h, value })
     }
@@ -405,6 +419,7 @@ impl Screen {
         self.add(Place::Edge(to), Draw::Arrow { size: 16.0 }).color("#ffd25a")
     }
 
+    /// Opens a menu: its rows by number come back as `raw.choice`.
     pub fn menu<C: Into<Choice>>(
         &mut self,
         title: impl Into<String>,

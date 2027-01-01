@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::choice_enum;
 use crate::color::Color;
 
+/// A plain shape (metres): what a thing looks like, and what it collides as.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Shape {
@@ -86,6 +87,7 @@ crate::choice_enum! {
     }
 }
 
+/// What a thing looks like: a shape, its colour and style, its own light, particles and sway.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Visual {
     pub shape: Shape,
@@ -107,6 +109,7 @@ pub struct Visual {
 }
 
 impl Visual {
+    /// That shape in that colour, toon shaded.
     pub fn new(shape: Shape, color: Color) -> Self {
         Self { shape, color, look: Look::Cel, emissive: 0.0, light: None, particles: None, distortion: None, sway: Sway::None }
     }

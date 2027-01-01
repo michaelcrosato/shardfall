@@ -1,7 +1,8 @@
 //! Where assets live (docs/ASSET_SYSTEM_PLAN.md §9.1).
 //!
 //! Names: `BUILTIN/<leaf>` (the templates), `WORKSHOP/<leaf>` and `WORKSHOP_LOCAL/<leaf>`
-//! (saved edits), `LIB/<pack>/<leaf>` (library packs: read-only, copy one to change it). A bare
+//! (saved edits), `LIB/<pack>/<leaf>` (library packs: read-only, copy one to change it),
+//! `GAME/<key>/<leaf>` (a game's own, `pav_core::games::Game::MODELS`: in every build). A bare
 //! leaf is a workshop asset. Tiers: embedded in every build, the browser's included (the
 //! templates and `LIB/core`), disk (other packs under `lib/`: native builds read them on first
 //! use), local (`local/`, git-ignored: packs and workshop copies whose sources' licences forbid
@@ -40,7 +41,7 @@ impl Tier {
     }
 }
 
-const NAMES: &str = "asset names are BUILTIN/name, WORKSHOP/name, WORKSHOP_LOCAL/name or LIB/pack/name";
+const NAMES: &str = "asset names are BUILTIN/name, WORKSHOP/name, WORKSHOP_LOCAL/name, LIB/pack/name or GAME/game/name";
 
 /// Normalize a name: a bare leaf is a workshop asset; set prefixes are read in any case; packs
 /// and leaves are lowercase.
@@ -51,6 +52,7 @@ pub fn canonical(name: &str) -> Result<String, String> {
         [set, leaf] => match set.to_ascii_uppercase().as_str() {
             set @ ("BUILTIN" | "WORKSHOP" | "WORKSHOP_LOCAL") => (set.to_owned(), *leaf),
             "LIB" => return Err(format!("LIB names a pack too: LIB/pack/name, e.g. LIB/core/{}", leaf.to_ascii_lowercase())),
+            "GAME" => return Err(format!("GAME names a game too: GAME/<its key>/{}", leaf.to_ascii_lowercase())),
             _ => return Err(NAMES.into()),
         },
         [set, pack, leaf] if set.eq_ignore_ascii_case("LIB") => {
@@ -58,6 +60,7 @@ pub fn canonical(name: &str) -> Result<String, String> {
             validate_pack(&pack)?;
             (format!("LIB/{pack}"), *leaf)
         }
+        [set, game, leaf] if set.eq_ignore_ascii_case("GAME") => (format!("GAME/{}", game.to_ascii_lowercase()), *leaf),
         _ => return Err(NAMES.into()),
     };
     let leaf = leaf.to_ascii_lowercase();
@@ -94,6 +97,11 @@ pub fn pack(name: &str) -> Option<&str> {
     name.strip_prefix("LIB/")?.split_once('/').map(|(pack, _)| pack)
 }
 
+/// The game of a `GAME/<key>/<leaf>` name.
+pub fn game(name: &str) -> Option<&str> {
+    name.strip_prefix("GAME/")?.split_once('/').map(|(game, _)| game)
+}
+
 /// Assets `asset_edit` saves: the workshop's. Templates and packs are read-only.
 pub fn editable(name: &str) -> bool {
     name.starts_with("WORKSHOP/") || name.starts_with("WORKSHOP_LOCAL/")
@@ -112,7 +120,7 @@ pub const SHIPPED: &[&str] = &["kaykit_adventurers"];
 /// In every build, the browser's included: game data and rooms may name only these (the
 /// embedded tier and the shipped packs).
 pub fn shipped(name: &str) -> bool {
-    embedded(name) || pack(name).is_some_and(|pack| SHIPPED.contains(&pack))
+    embedded(name) || game(name).is_some() || pack(name).is_some_and(|pack| SHIPPED.contains(&pack))
 }
 
 /// A shipped pack's file by its path inside the pack (`knight.json`, `rigs/knight.json`).

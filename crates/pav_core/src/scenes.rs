@@ -123,6 +123,7 @@ pub fn build(sim: &mut Sim, name: &str) -> Result<()> {
     if let Some(game) = crate::games::find(base) {
         // (A level's `[params]` can hand out the engine's own arms.)
         sim.config.bombs.weapon = crate::character::Weapon::None;
+        crate::games::fresh_models(game.key);
         return (game.build)(sim, start_room);
     }
     match base {

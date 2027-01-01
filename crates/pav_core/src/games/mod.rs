@@ -58,6 +58,11 @@ pub trait Game: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
     /// `events.push(SimEvent::sound("name", pos))`.
     const SOUNDS: &'static str = "";
 
+    /// The game's own models: the text of `<key>.models.json` (`include_str!`), an object of props in the
+    /// library's format by name (`docs/ASSET_STUDIO.md`; `name` and `format` may be left out). They are
+    /// `GAME/<key>/<name>` in a level (`asset = `) and for `sim.spawn_prop`, and in every build.
+    const MODELS: &'static str = "";
+
     /// How many can play together in one world, online on 52in1. With more than one the rules
     /// go over `sim.players()`, and `hud`, `screen`, `score` and `bot` are about `sim.me()`,
     /// the player whose screen it is (`players`).
@@ -155,8 +160,9 @@ pub struct Entry {
     /// Builds the scene and sets `sim.state.play`. The `&str` is the rest of the scene name
     /// after `<key>/` (a level number, say), if any.
     pub build: fn(&mut Sim, Option<&str>) -> Result<()>,
-    /// Its own sounds and music (`Game::SOUNDS`).
+    /// Its own sounds and music (`Game::SOUNDS`), and models (`Game::MODELS`).
     pub sounds: &'static str,
+    pub models: &'static str,
     /// How many can play in one world (`Game::SEATS`).
     pub seats: u32,
     load: fn(ciborium::Value) -> Result<GameBox, String>,
@@ -164,7 +170,7 @@ pub struct Entry {
 
 /// A [`GAMES`] line for the game type `G`.
 pub const fn entry<G: Game>(about: &'static str, build: fn(&mut Sim, Option<&str>) -> Result<()>) -> Entry {
-    Entry { key: G::KEY, about, build, sounds: G::SOUNDS, seats: G::SEATS, load: load_as::<G> }
+    Entry { key: G::KEY, about, build, sounds: G::SOUNDS, models: G::MODELS, seats: G::SEATS, load: load_as::<G> }
 }
 
 fn load_as<G: Game>(v: ciborium::Value) -> Result<GameBox, String> {
@@ -182,6 +188,51 @@ pub fn level_text(key: &str, built_in: &'static str) -> std::borrow::Cow<'static
     match repo_file(&format!("crates/pav_core/src/games/{key}.toml")) {
         Some(text) => text.into(),
         None => built_in.into(),
+    }
+}
+
+/// The text of a game's own models, by its key: as it is on disk now, or as built in.
+fn models_text(key: &str) -> Option<std::borrow::Cow<'static, str>> {
+    let game = find(key).filter(|g| !g.models.is_empty())?;
+    Some(match repo_file(&format!("crates/pav_core/src/games/{key}.models.json")) {
+        Some(text) => text.into(),
+        None => game.models.into(),
+    })
+}
+
+fn models_read(key: &str) -> Option<Result<serde_json::Map<String, serde_json::Value>, String>> {
+    let text = models_text(key)?;
+    Some(serde_json::from_str(&text).map_err(|e| format!("{key}.models.json: {e}")))
+}
+
+/// The names of a game's own models.
+pub fn models(key: &str) -> Vec<String> {
+    let read = models_read(key).and_then(|m| m.ok()).unwrap_or_default();
+    read.into_iter().map(|(name, _)| name).collect()
+}
+
+/// One of them as the library reads a prop.
+pub(crate) fn model(key: &str, name: &str) -> Option<Result<String, String>> {
+    let mut all = match models_read(key)? {
+        Ok(all) => all,
+        Err(e) => return Some(Err(e)),
+    };
+    let mut model = all.remove(name)?;
+    if let Some(m) = model.as_object_mut() {
+        m.entry("name").or_insert_with(|| name.into());
+        m.entry("format").or_insert_with(|| 2.into());
+    }
+    Some(Ok(model.to_string()))
+}
+
+/// A game begins: models that were edited since are read anew.
+pub(crate) fn fresh_models(key: &'static str) {
+    static READ: std::sync::Mutex<BTreeMap<&str, String>> = std::sync::Mutex::new(BTreeMap::new());
+    let Some(text) = models_text(key) else { return };
+    let mut read = READ.lock().unwrap();
+    if read.get(key).is_none_or(|was| *was != text) {
+        read.insert(key, text.into_owned());
+        crate::props::forget(key);
     }
 }
 

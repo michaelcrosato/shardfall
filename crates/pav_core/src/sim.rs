@@ -189,6 +189,8 @@ impl SimState {
     }
 }
 
+/// A world and everything in it. What changes as it is played is `state`; its methods are what a game
+/// does to it.
 pub struct Sim {
     pub config: SimConfig,
     pub state: SimState,
@@ -403,10 +405,12 @@ impl Sim {
         self.restore(fresh.state);
     }
 
+    /// Seconds of a tick.
     pub fn dt(&self) -> f32 {
         1.0 / self.config.tick_rate.hz() as f32
     }
 
+    /// Seconds since the scene began.
     pub fn time(&self) -> f64 {
         self.state.tick as f64 * self.dt() as f64
     }
@@ -485,6 +489,7 @@ impl Sim {
         params::apply_map(&mut crate::world::ConfigRoot(&mut self.config), &saved);
     }
 
+    /// Puts a thing into the world (`Spawn::new(name, pos).visual(..)`), and returns its id.
     pub fn spawn(&mut self, s: Spawn) -> EntityId {
         if let Some(prop) = &s.prop {
             self.state.prop_defs.insert(&prop.definition);
@@ -671,10 +676,12 @@ impl Sim {
         })
     }
 
+    /// The (first) player's entity.
     pub fn player(&self) -> Option<&Entity> {
         self.state.player.and_then(|id| self.state.entities.get(id))
     }
 
+    /// Takes a thing or a character out of the world; whether it was there.
     pub fn despawn(&mut self, id: EntityId) -> bool {
         self.note(|| Act::Remove(id));
         match self.state.entities.map.remove(&id) {
@@ -695,6 +702,20 @@ impl Sim {
             }
             None => false,
         }
+    }
+
+    /// Turns a thing: a tower's head toward its target, say (a character faces where it goes). For a game's
+    /// `pre` and `post`.
+    pub fn set_rotation(&mut self, id: EntityId, rot: Quat) -> bool {
+        let Some(e) = self.state.entities.map.get_mut(&id).filter(|e| e.character.is_none()) else { return false };
+        e.rot = rot;
+        if let Some(b) = e.body.and_then(|h| self.state.physics.bodies.get_mut(h)) {
+            b.set_rotation(rot, true);
+            if b.is_kinematic() {
+                b.set_next_kinematic_rotation(rot);
+            }
+        }
+        true
     }
 
     /// Moves an entity (teleport), resetting its velocity. For characters `pos` is the feet.
@@ -1326,6 +1347,7 @@ impl Sim {
         }
     }
 
+    /// What is to be seen now: `frame().hud.screen` is a game's own screen, for tests.
     pub fn frame(&mut self) -> RenderFrame {
         if *self.config_arc != self.config {
             self.config_arc = std::sync::Arc::new(self.config.clone());

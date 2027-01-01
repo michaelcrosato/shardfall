@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, anyhow, ensure};
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -102,17 +102,18 @@ pub fn build(sim: &mut Sim, _rest: Option<&str>) -> Result<()> {
     for i in (1..runes.len()).rev() {
         runes.swap(i, sim.state.rng.below(i as u32 + 1) as usize);
     }
-    let slab = Visual::new(Shape::Cylinder { half_height: 0.09, radius: 0.62 }, Color::hex("#8d99ae"));
-    let stones = places.into_iter().zip(runes).map(|(at, rune)| {
-        sim.spawn(Spawn::new("stone", at + Vec3::Y * 0.09).visual(slab.clone()));
+    let mut stones = Vec::new();
+    for (at, rune) in places.into_iter().zip(runes) {
+        sim.spawn_prop("GAME/pairs/stone", at, Quat::IDENTITY, 1.0, false, None)
+            .map_err(|e| anyhow!("pairs.models.json: {e}"))?;
         let (shape, color) = RUNES[rune];
         let mut gem = Visual::new(shape, Color::hex(color));
         gem.emissive = 0.35;
         let gem = Spawn::new("rune", at + Vec3::Y * HIDDEN).visual(gem).behavior(Behavior::Spin { speed: 1.5 });
-        Stone { at, rune, gem: sim.spawn(gem), found: false }
-    });
+        stones.push(Stone { at, rune, gem: sim.spawn(gem), found: false });
+    }
     let game = Pairs {
-        stones: stones.collect(),
+        stones,
         up: Vec::new(),
         wait: 0.0,
         looks: rules.looks,
@@ -164,6 +165,7 @@ impl Pairs {
 
 impl Game for Pairs {
     const KEY: &'static str = "pairs";
+    const MODELS: &'static str = include_str!("pairs.models.json");
 
     fn pre(&mut self, sim: &mut Sim, input: &InputFrame, _dt: f32, events: &mut Vec<SimEvent>) -> BTreeMap<EntityId, InputFrame> {
         if self.outcome != Outcome::Playing {

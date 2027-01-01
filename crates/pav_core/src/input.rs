@@ -103,6 +103,15 @@ impl Raw {
 }
 
 impl InputFrame {
+    /// Walks a character from where it stands toward a point, at a share of its top speed (0..1), and stands
+    /// still there: what a game's `pre` returns for somebody it drives.
+    pub fn toward(feet: Vec3, to: Vec3, pace: f32) -> Self {
+        let way = Vec2::new(to.x - feet.x, to.z - feet.z);
+        // (Slower over the last steps, or it would walk past and back.)
+        let move_dir = way.normalize_or_zero() * pace.min(way.length() * 2.0).clamp(0.0, 1.0);
+        Self { move_dir: if way.length() < 0.05 { Vec2::ZERO } else { move_dir }, ..Default::default() }
+    }
+
     /// Forgets what happens once: a tick has had it.
     pub fn spend(&mut self) {
         self.pressed = 0;
@@ -125,9 +134,11 @@ impl InputFrame {
         }
         self
     }
+    /// Whether a button is held (`input.down(buttons::USE)`).
     pub fn down(&self, b: u32) -> bool {
         self.held & b != 0
     }
+    /// Whether a button was pressed this tick.
     pub fn just(&self, b: u32) -> bool {
         self.pressed & b != 0
     }

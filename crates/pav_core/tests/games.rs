@@ -335,7 +335,9 @@ fn nobody_throws_bombs_in_a_game_that_did_not_ask() {
 #[test]
 fn a_levels_settings_can_be_tables() {
     let room = |view: &str| {
-        let text = format!("name = \"x\"\nentrance = {{ at = [0, 0], facing = \"south\" }}\n{view}\n[layout]\n");
+        let text = format!(
+            "name = \"x\"\nentrance = {{ at = [0, 0], facing = \"south\" }}\n{view}\n[[layout.layer]]\nmap = \".\"\n[layout.legend.\".\"]\n"
+        );
         pav_core::room::RoomDef::parse(&text).unwrap().view
     };
     let paths = room("[view]\nbloom = 0.5\n\"light.sun_elevation\" = 38.0");

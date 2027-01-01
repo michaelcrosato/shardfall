@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Random numbers from a seed: the same each time. A game's are `sim.state.rng`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rng {
     state: u64,
@@ -32,9 +33,11 @@ impl Rng {
     pub fn f32(&mut self) -> f32 {
         (self.next_u32() >> 8) as f32 / (1u32 << 24) as f32
     }
+    /// A number from `lo` to `hi`.
     pub fn range(&mut self, lo: f32, hi: f32) -> f32 {
         lo + (hi - lo) * self.f32()
     }
+    /// A whole number from 0 up to, not with, `n`.
     pub fn below(&mut self, n: u32) -> u32 {
         if n == 0 { 0 } else { self.next_u32() % n }
     }

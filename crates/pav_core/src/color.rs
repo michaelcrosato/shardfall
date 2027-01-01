@@ -25,9 +25,11 @@ impl Color {
         let v = u32::from_str_radix(s, 16).ok()?;
         Some(Self::srgb8((v >> 16) as u8, (v >> 8) as u8, v as u8))
     }
+    /// Brighter or darker.
     pub fn scale(self, k: f32) -> Self {
         Color([self.0[0] * k, self.0[1] * k, self.0[2] * k])
     }
+    /// Between two, in light.
     pub fn lerp(self, o: Color, t: f32) -> Self {
         Color([0, 1, 2].map(|i| self.0[i] + (o.0[i] - self.0[i]) * t))
     }
