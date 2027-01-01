@@ -16,7 +16,7 @@ fresh agent (`docs/FEEDBACK.md`).
   ways are against each other squeeze past to the right; without that a pack at a bend locks up like marbles.
   Standing characters and players stay firm: to block the way is part of the game. Hordes surround a hero now instead
   of queueing (18 of 20 within 2.5 m, where 10 were); their blows are an eighth lighter for it, and the `campaign` bot
-  falls as often as before (10 times a game on 12 seeds, in 25 to 40 minutes).
+  falls as often as before (10 times a game on 24 seeds, in 26 to 44 minutes).
 - **Voices** (`pav_audio/src/voice.rs`): `wave = "voice"` is a throat, buzz and breath through four resonances, `say`
   spells what it makes, `size`, `breath` and `growl` whose it is. `SimEvent::speak(voice, line, pos)` says a line of
   any language as a murmur: syllables from its letters, a melody that falls at a full stop and rises to a question.
@@ -31,6 +31,8 @@ fresh agent (`docs/FEEDBACK.md`).
   The challenge with the kegs is now what it says, and one pack in six of the descent is found asleep.
 - **A brood is called in sight of a hero only.** Summoners rooms away sent theirs without end (1,209 kills in 18
   minutes of one level); jammed corridors had hidden it.
+- **Nobody is born in a wall** (`Sim::room_beside`), and a monster that is in one gets out: a brood's youngest sat in
+  a pillar, falling for ever, and the bot threw fire at it until the clock ran out.
 - **The bot** goes round what hides the last foe of a challenge (the scarab: 18 to 40 wins of 40).
 - **For those who build:** `play vary="slime_speed=0.4,0.9; lives=1,3"` (60 games in 0.7 s, no build);
   `page.py .. bot=300 shot`; a run's score in a sweep; `play ticks=` without the bot lets time pass;

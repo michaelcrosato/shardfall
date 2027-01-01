@@ -44,8 +44,8 @@ The current state, kept to one page because every session reads it (Claude Code 
   benchmark agent, and the triggers listed there, each with a small plan when it fires.
 
 ## Open issues
-- Balance: the `campaign` bot is through levels 1-12 in 25-43 game minutes on seeds 1-12 (2027-01-01),
-  by the luck of its finds; levels 4, 7, 8 and 10-12 are where an unlucky hero falls most.
+- Balance: the `campaign` bot is through levels 1-12 in 26-44 game minutes on seeds 1-24 (2027-01-01),
+  falling 2 to 21 times by the luck of its finds; levels 7 and 10-12 are where it falls most.
 - Older known issues and limits: "Known issues and limits" in `docs/HISTORY.md`.
 
 ## Keeping this page current
