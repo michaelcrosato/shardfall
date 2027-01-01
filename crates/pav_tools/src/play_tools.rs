@@ -155,6 +155,9 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         (0..ticks).for_each(|_| on(s));
         s.sync_camera();
     }
+    if get_bool(a, "map", false)? {
+        return walkable(&s.sim).map(Output::Json);
+    }
     // Several: how each stands.
     let scores = (s.sim.players().len() > 1).then(|| s.sim.scores());
     let g = s.sim.play().expect("the game is still running");
@@ -170,6 +173,42 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         "score": g.score(&s.sim),
         "status": g.status(&s.sim),
     })))
+}
+
+/// The floor one can walk on from where the player began, as `NavGrid::for_room` has it (what bots and chasers go
+/// by), a letter to a metre.
+fn walkable(sim: &pav_core::Sim) -> Result<serde_json::Value> {
+    let Some(grid) = pav_core::nav::NavGrid::for_room(sim) else { bail!("map=true: this level has no floor to walk on") };
+    let per = (1.0 / grid.cell).round().max(1.0) as usize;
+    let (w, h) = (grid.w.div_ceil(per), grid.h.div_ceil(per));
+    let mut rows = vec![vec!['#'; w]; h];
+    for (z, row) in rows.iter_mut().enumerate() {
+        for (x, letter) in row.iter_mut().enumerate() {
+            let cells = (0..per * per).map(|k| (x * per + k % per, z * per + k / per));
+            let inside = cells.filter(|(x, z)| *x < grid.w && *z < grid.h);
+            let open: Vec<bool> = inside.map(|(x, z)| !grid.blocked[z * grid.w + x]).collect();
+            *letter = match (open.iter().any(|o| *o), open.iter().all(|o| *o)) {
+                (_, true) => '.',
+                (true, _) => '+',
+                _ => '#',
+            };
+        }
+    }
+    let corner = grid.origin;
+    for e in sim.state.entities.iter().filter(|e| e.character.is_some()) {
+        let (x, z) = ((e.pos.x - corner.x).floor(), (e.pos.z - corner.y).floor());
+        if x >= 0.0 && z >= 0.0 && (x as usize) < w && (z as usize) < h {
+            let played = sim.players().iter().any(|p| p.id == e.id);
+            rows[z as usize][x as usize] = if played { '@' } else { e.name.chars().next().unwrap_or('?').to_ascii_uppercase() };
+        }
+    }
+    let rows: Vec<String> =
+        rows.into_iter().map(|r| r.into_iter().collect::<String>().trim_end_matches('#').to_owned()).collect();
+    Ok(json!({
+        "map": rows,
+        "corner": [round2(corner.x as f64), round2(corner.y as f64)],
+        "legend": "a letter a metre from corner [x, z], east and south: . open, + partly, # not (the ends of rows left out), @ a player, letters: characters by name",
+    }))
 }
 
 /// Plays every setting of some of the level's numbers on every seed: what each does to the game, in one answer.

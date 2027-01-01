@@ -224,6 +224,7 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 |---|---|
 | Can it be won? Lost? | `play bot=true seeds=20` (wins, seconds, the state of every run not won; each gets 60 s: `ticks=7200` is 120) |
 | What's on screen? | `play` says it as text; `ui width=1280 height=720 device=pad image=true out=out/a.png` draws it as on that device (`mouse`, `pad`, `touch`); to watch the bot, repeat `play bot=true ticks=30` and `capture` |
+| Where can one walk? | `play map=true`: the walkable floor (what `NavGrid::for_room` sees), a letter a metre, with who stands where |
 | Does a rule fire? | `input move=[1,0] ticks=30`, `play take=101,Bow`, `play choose=1`, then `play` |
 | What does it look like from there? | `camera eye=[0,3,12] at=[0,1,0] fov=70`, then `capture` (`camera preset=default` goes back); `filmstrip` for motion in one image |
 | What does it sound like? | `audio_capture ticks=300` (as played) or `sound=NAME` / `music=NAME`, with `picture=out/s.png` |

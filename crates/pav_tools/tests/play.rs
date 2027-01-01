@@ -57,3 +57,15 @@ fn a_games_numbers_are_tried_side_by_side() {
     let e = call(&mut s, "play", json!({"bot": true, "seeds": 2, "vary": "slime_sped=1"})).unwrap_err().to_string();
     assert!(e.contains("slime_sped") && e.contains("slime_speed"), "{e}");
 }
+
+/// The walkable floor as text, with who stands where.
+#[test]
+fn a_games_floor_is_told_as_a_map() {
+    let mut s = Session::new("starter", 1).unwrap();
+    let r = call(&mut s, "play", json!({"map": true})).unwrap();
+    let rows: Vec<&str> = r["map"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
+    let of = |c: char| rows.iter().map(|r| r.matches(c).count()).sum::<usize>();
+    assert_eq!((of('@'), of('S')), (1, 3), "{rows:#?}");
+    assert!(of('.') > 100 && of('#') > 10 && rows.iter().all(|r| !r.ends_with('#')));
+    assert_eq!(r["corner"].as_array().unwrap().len(), 2);
+}

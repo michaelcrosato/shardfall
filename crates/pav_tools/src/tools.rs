@@ -397,6 +397,7 @@ pub static TOOLS: &[Tool] = &[
             arg("players", "integer", "so many in one world, each by the bot"),
             arg("versus", "boolean", "they play against each other"),
             arg("set", "string", "go to this place of it, or place/marker"),
+            arg("map", "boolean", "the walkable floor as text, a letter a metre, with who stands where"),
         ],
         run: crate::play_tools::t_play,
     },
