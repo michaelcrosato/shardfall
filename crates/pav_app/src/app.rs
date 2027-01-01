@@ -2161,6 +2161,9 @@ impl App {
         }
         state.platform_output(&gfx.window, out.platform_output);
         let ppp = out.pixels_per_point;
+        if crate::hub::asked() {
+            crate::hub::tell(&pav_ui::headless::words(&out.shapes, self.egui_ctx.zoom_factor()));
+        }
         let prims = self.egui_ctx.tessellate(out.shapes, ppp);
         let mut textures = out.textures_delta;
 

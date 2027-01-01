@@ -3,16 +3,14 @@
 //! the rest of the simulation. Copy these tests for a new game.
 
 use glam::Vec3;
-use pav_core::games::{GAMES, Outcome};
+use pav_core::games::{GAMES, Outcome, sweep};
 use pav_core::{InputFrame, Sim, SimState};
 
 #[test]
 fn the_starter_bot_wins_on_ten_seeds() {
-    for seed in 1..=10 {
-        let mut sim = Sim::new("starter", seed).unwrap();
-        let (outcome, ticks) = sim.run_bot(60 * 60);
-        let status = sim.play().unwrap().status(&sim);
-        assert_eq!(outcome, Outcome::Won, "seed {seed}, {ticks} ticks: {status}");
+    for run in sweep("starter", 1..=10, 60 * 60, |_| Ok(())).unwrap() {
+        let status = run.sim.play().unwrap().status(&run.sim);
+        assert_eq!(run.outcome, Outcome::Won, "seed {}, {} ticks: {status}", run.seed, run.ticks);
     }
 }
 

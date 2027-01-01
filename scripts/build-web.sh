@@ -6,6 +6,7 @@
 #   --scene NAME for the start scene when the address names none, --out PATH). The page carries
 #   the game's line book (`pav lines`) and fonts (assets/fonts) for its languages; --hub FILE,
 #   --model NAME and --effort LEVEL make the AI Hub's page (docs/AI_HUB.md).
+#   --quick is for trying things: about 15 seconds after an edit (a minute or two the first time), twice the size.
 # Needs: rustup target add wasm32-unknown-unknown
 #        cargo install wasm-bindgen-cli --version <the wasm-bindgen version in Cargo.lock>
 set -euo pipefail
@@ -17,7 +18,7 @@ pack=()
 while (($#)); do
 	case $1 in
 	--single-file) single=true ;;
-	--quick) profile=dist ;;
+	--quick) profile=page pack+=(--quick) ;;
 	--title | --description | --theme-color | --scene | --out | --hub | --model | --effort)
 		(($# > 1)) || { echo "build-web.sh: $1 needs a value" >&2; exit 2; }
 		value=$2
@@ -30,7 +31,7 @@ while (($#)); do
 	shift
 done
 if ((${#pack[@]})) && ! $single; then
-	echo "build-web.sh: ${pack[0]} needs --single-file" >&2
+	echo "build-web.sh: ${pack[*]} needs --single-file" >&2
 	exit 2
 fi
 cargo build --locked --profile $profile --target wasm32-unknown-unknown -p pav_app
@@ -40,8 +41,11 @@ if $single; then
 	bindgen=$(mktemp -d)
 	trap 'rm -rf "$bindgen"' EXIT
 	wasm-bindgen --target web --no-typescript --out-dir "$bindgen" --out-name shardfall "$wasm"
-	# The line book as the page's game-lines block (AI Hub Languages v1).
-	cargo run -q -p pav_tools --bin pav -- lines out="$bindgen/game-lines.json" >/dev/null
+	# The line book as the page's game-lines block (AI Hub Languages v1), from game/lines.toml as it is now.
+	# (For a page to try something in, whatever pav there is will do.)
+	pav=${CARGO_TARGET_DIR:-target}/debug/pav
+	[[ $profile == page && -x $pav ]] || cargo build -q -p pav_tools --bin pav
+	"$pav" lines out="$bindgen/game-lines.json" >/dev/null
 	python3 -I scripts/pack_single_html.py "$bindgen" --lines "$bindgen/game-lines.json" --fonts assets/fonts "${pack[@]}"
 	exit
 fi

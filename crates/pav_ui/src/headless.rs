@@ -393,10 +393,22 @@ fn window_layers(ctx: &egui::Context, root: egui::LayerId, screen: Rect) -> Vec<
 }
 
 /// Texts with where they are; a drop shadow (the same text a point or two off) is kept once.
+/// Every word among what egui drew, in reading order, with its place in the window (`zoom` undone).
+pub fn words(shapes: &[egui::epaint::ClippedShape], zoom: f32) -> Vec<Text> {
+    let mut all = Vec::new();
+    for s in shapes {
+        collect(&s.shape, s.clip_rect, &mut all);
+    }
+    let mut texts = dedupe(all);
+    texts.iter_mut().for_each(|t| t.at = t.at.map(|v| (v * zoom).round()));
+    sort(&mut texts);
+    texts
+}
+
 fn dedupe(texts: Vec<(Rect, String)>) -> Vec<Text> {
     let mut kept: Vec<(Rect, String)> = Vec::new();
     for (rect, text) in texts {
-        if !kept.iter().any(|(r, t)| *t == text && r.min.distance(rect.min) < 3.0) {
+        if !kept.iter().any(|(r, t)| *t == text && r.min.distance(rect.min) < 4.0) {
             kept.push((rect, text));
         }
     }

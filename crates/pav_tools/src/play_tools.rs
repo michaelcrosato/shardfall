@@ -3,7 +3,7 @@
 
 use anyhow::{Result, bail};
 use pav_core::Sim;
-use pav_core::games::{GAMES, Outcome};
+use pav_core::games::{self, GAMES, Outcome};
 use serde_json::json;
 
 use crate::session::Session;
@@ -54,12 +54,13 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         let scene = s.sim.state.scene.clone();
         let (mut runs, mut not_won) = (Vec::new(), Vec::new());
         let (mut wins, mut ends) = (0, std::collections::BTreeSet::new());
-        for seed in 1..=n {
-            let mut sim = Sim::new(&scene, seed)?;
+        let (tuned, players) = (s.sim.tuned(), get_u64(a, "players", 1)?);
+        let played = games::sweep(&scene, 1..=n, ticks, |sim| {
             // (The level as the file has it now, with what `set` changed on top.)
-            sim.retune(&s.sim.tuned());
-            fill(&mut sim, get_u64(a, "players", 1)?, versus)?;
-            let (outcome, played) = sim.run_bot(ticks);
+            sim.retune(&tuned);
+            fill(sim, players, versus)
+        })?;
+        for games::Run { seed, outcome, ticks: played, mut sim } in played {
             ends.insert((played, sim.play().map(|g| g.status(&sim).to_string())));
             runs.push(match versus {
                 Some(true) => json!([seed, outcome, round2(played as f64 / hz), sim.scores()]),

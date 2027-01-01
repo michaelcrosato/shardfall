@@ -222,6 +222,50 @@ pub fn repo_file(path: &str) -> Option<String> {
     }
 }
 
+/// A game as its bot left it.
+pub struct Run {
+    pub seed: u64,
+    pub outcome: Outcome,
+    /// Ticks played.
+    pub ticks: u64,
+    pub sim: Sim,
+}
+
+/// Plays `scene` with the game's own bot on every seed, for `ticks` at most, as many at once as there are
+/// processors; `begin` may change each world before it starts (more players, another setting). In the order
+/// of the seeds. (A browser has one thread.)
+pub fn sweep(
+    scene: &str,
+    seeds: impl IntoIterator<Item = u64>,
+    ticks: u64,
+    begin: impl Fn(&mut Sim) -> Result<()> + Sync,
+) -> Result<Vec<Run>> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let seeds: Vec<u64> = seeds.into_iter().collect();
+    let (next, runs) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let play = || {
+        while let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let run = Sim::new(scene, seed).and_then(|mut sim| {
+                begin(&mut sim)?;
+                let (outcome, ticks) = sim.run_bot(ticks);
+                Ok(Run { seed, outcome, ticks, sim })
+            });
+            runs.lock().unwrap().push((seed, run));
+        }
+    };
+    #[cfg(target_arch = "wasm32")]
+    play();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let hands = std::thread::available_parallelism().map_or(1, |n| n.get()).min(seeds.len().max(1));
+        std::thread::scope(|s| (0..hands).for_each(|_| drop(s.spawn(play))));
+    }
+    let mut runs = runs.into_inner().unwrap();
+    runs.sort_by_key(|r| r.0);
+    runs.into_iter().map(|r| r.1).collect()
+}
+
 /// The game registered under `key`.
 pub fn find(key: &str) -> Option<&'static Entry> {
     GAMES.iter().find(|g| g.key == key)
