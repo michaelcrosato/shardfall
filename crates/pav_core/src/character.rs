@@ -390,6 +390,9 @@ pub struct Character {
     /// Belts and winds don't carry it (a boss).
     #[serde(default, skip_serializing_if = "is_false")]
     pub heavy: bool,
+    /// Ticks in a row it has pushed and got nowhere.
+    #[serde(default)]
+    pub held: u8,
     /// Asleep: the character's step does nothing (no thinking, moving or animating) until its
     /// game clears this. For crowds nobody is near: a level's far monsters.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1118,6 +1121,41 @@ pub fn tick(
         let down = Vec3::Y * desired.y;
         mv = kcc.move_shape(dt as Real, &qp, shape.as_ref(), &at, down, |c| collisions.push(c));
         mv.translation += a.translation;
+    }
+    // Wedged: the round foot sits between two things (a low block by a wall), and the controller
+    // finds no way out of there, whichever way one pushes. Every few ticks: up a step, across and
+    // down again, if that gets it anywhere and there is something to stand on.
+    let got = Vec2::new(mv.translation.x, mv.translation.z).length();
+    let blocked = was_grounded && want > 1e-4 && got < want * 0.05 && !climbing && !hanging && !ch.swimming;
+    ch.held = if blocked { ch.held + 1 } else { 0 };
+    if ch.held >= 6 {
+        ch.held = 0;
+        let free = KinematicCharacterController { autostep: None, snap_to_ground: None, ..kcc };
+        let qp = st.physics.query_filtered(solid);
+        let go = |from: Vec3, way: Vec3, hits: &mut Vec<CharacterCollision>| {
+            let pose = Pose::from_translation(from);
+            free.move_shape(dt as Real, &qp, shape.as_ref(), &pose, way, |c| hits.push(c)).translation
+        };
+        let way = Vec3::new(desired.x, 0.0, desired.z) / want;
+        let mut hits = Vec::new();
+        let up = go(center, Vec3::Y * mp.step_height, &mut hits);
+        // (As little as will do: nearer, it comes down on the edge and slides back.)
+        for far in [0.1, 0.2, 0.3, 0.4] {
+            let over = go(center + up, way * far, &mut hits);
+            // (Half of it where it slides along a wall.)
+            if over.dot(way) < far * 0.4 {
+                break;
+            }
+            hits.clear();
+            let down = go(center + up + over, -Vec3::Y * (up.y + 0.1), &mut hits);
+            let all = up + over + down;
+            // (No way up a steep slope: on something flat, or no higher than it was.)
+            if all.dot(way) > far * 0.4 && (all.y < 0.02 || hits.iter().any(|c| c.hit.normal1.y > 0.7)) {
+                mv = EffectiveCharacterMovement { translation: all, grounded: true, is_sliding_down_slope: false };
+                collisions = hits;
+                break;
+            }
+        }
     }
     if !still {
         // What it stands on, if that can't move (blocks and terrain have no body, or a fixed one).

@@ -78,20 +78,21 @@ impl Game {
             self.drop_item(sim, item, at, events);
         }
         // Gold.
-        let rng = &mut sim.state.rng;
         let chance = [0.4, 0.75, 1.0, 1.0][rarity as usize];
-        if rng.f32() < chance {
+        if sim.state.rng.f32() < chance {
             let piles = [1, 1, 2, 5][rarity as usize];
-            let total = ((2.0 + level as f32 * 1.3 + 0.02 * (level as f32).powi(2))
-                * rng.range(0.6, 1.4)
-                * [1.0, 2.0, 4.0, 15.0][rarity as usize]
-                * (1.0 + gold_find / 100.0))
-                .round()
-                .max(1.0) as u64;
-            for _ in 0..piles {
-                let (pos, vel) = pop(sim, at);
-                self.gold.push(GoldPile { amount: (total / piles).max(1), pos, vel: vel * 0.8, rest: false, age: 0.0 });
-            }
+            self.drop_gold(sim, at, level, [1.0, 2.0, 4.0, 15.0][rarity as usize] * (1.0 + gold_find / 100.0), piles);
+        }
+    }
+
+    /// Gold falls: `k` times what a common monster of that level has on it, in so many piles.
+    pub(crate) fn drop_gold(&mut self, sim: &mut Sim, at: Vec3, level: u32, k: f32, piles: u64) {
+        let level = level as f32;
+        let some = (2.0 + level * 1.3 + 0.02 * level.powi(2)) * sim.state.rng.range(0.6, 1.4);
+        let total = (some * k).round().max(1.0) as u64;
+        for _ in 0..piles {
+            let (pos, vel) = pop(sim, at);
+            self.gold.push(GoldPile { amount: (total / piles).max(1), pos, vel: vel * 0.8, rest: false, age: 0.0 });
         }
     }
 

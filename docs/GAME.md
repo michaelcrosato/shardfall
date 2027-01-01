@@ -117,6 +117,12 @@ are shared too: a character changes how a skill looks, not what it does.
   pools, stat shape) → a named creature, the same from the same seed. Five body plans, ten
   part kinds that fit any plan, five elements, nine archetypes (brute, stalker, spitter,
   charger, caster, swarm, bomber, summoner, tank).
+- **Tricks** (`arpg/tricks.rs`) ask for another answer than more blows: a Rimeguard's shield stops
+  three quarters of what comes from the front, unless it swings; a Gravecaller raises the fallen of
+  its band, each once, with half their life; Lurkers wait under the floor, a mound of earth over
+  them; a Fusewick blows up, its friends with it; a Gilded Scarab runs off with a level's gold and
+  digs in after 18 s. They are powers, so any family, affix, boss or genome can have them (`powers`
+  in `game/monsters.toml`). A family's `hint` is said once, as a hero first meets it.
 - **Affixes** make magic and rare monsters (Fast, Molten, Frost-Touched, Multishot,
   Teleporting, Warlord, Brood, Enraging...); rares get names of their own.
 - **Bosses** grow from genome seeds with forced looks and scripted phases; beyond the five

@@ -28,6 +28,7 @@ pub mod skills;
 pub mod stats;
 pub mod tree;
 pub mod trials;
+pub mod tricks;
 pub mod world;
 
 pub use cmd::{GameCmd, Place, Spot, SpotKind};
@@ -210,6 +211,11 @@ pub struct Game {
     /// The run of moments it is part of (the plaza's hourglass).
     #[serde(default)]
     pub run: Option<trials::TrialRun>,
+    /// Monsters that fell where a caller can reach them, and bombs about to go off (`tricks.rs`).
+    #[serde(default)]
+    pub fallen: Vec<tricks::Fallen>,
+    #[serde(default)]
+    pub charges: Vec<tricks::Charge>,
 }
 
 impl Game {
@@ -260,6 +266,8 @@ impl Game {
             seat: 0,
             trial: None,
             run: None,
+            fallen: Vec::new(),
+            charges: Vec::new(),
         }
     }
 
@@ -475,6 +483,18 @@ pub fn debug_hit(sim: &mut Sim, g: &mut Game, target: EntityId, dmg: &Damage, ev
     g.hit(sim, target, dmg, from, events)
 }
 
+/// The same, from a place of its own.
+pub fn debug_hit_from(
+    sim: &mut Sim,
+    g: &mut Game,
+    target: EntityId,
+    dmg: &Damage,
+    from: Vec3,
+    events: &mut Vec<SimEvent>,
+) -> f32 {
+    g.hit(sim, target, dmg, from, events)
+}
+
 /// Recomputes the hero's numbers from the profile (level, gear, passives, difficulty) and their
 /// look (weapon in hand).
 pub fn refresh_hero(sim: &mut Sim, g: &mut Game, heal: bool) {
@@ -659,6 +679,9 @@ pub(crate) fn spawn_actor(
     a.affixes = affixes;
     a.life = a.sheet.life_max;
     a.mana = a.sheet.mana_max;
+    if a.has_power(powers::PowerKind::Ambush) {
+        tricks::bury(sim, &mut a, id, feet);
+    }
     g.actors.insert(id, a);
     Some(id)
 }
@@ -713,7 +736,7 @@ impl Game {
             let Some((feet, _)) = feet_of(sim, *id) else { continue };
             let Some((hf, _)) = nearest(feet).map(|k| heroes[k]) else { continue };
             let a = &self.actors[id];
-            if !a.dead && !a.brain.as_ref().unwrap().aggro && flat(hf - feet).length() < AGGRO_RANGE {
+            if !a.dead && a.tricks.under.is_none() && !a.brain.as_ref().unwrap().aggro && flat(hf - feet).length() < AGGRO_RANGE {
                 woke.push((a.pack, feet));
             }
         }
@@ -740,6 +763,9 @@ impl Game {
                 continue;
             }
             let a = &self.actors[&id];
+            if a.tricks.under.is_some() {
+                continue;
+            }
             let asleep = !a.dead
                 && a.cast.is_none()
                 && !a.brain.as_ref().is_some_and(|b| b.aggro)
@@ -759,12 +785,23 @@ impl Game {
             if left_lair.is_some_and(|(boss, _)| boss == id) {
                 a.brain.as_mut().unwrap().aggro = false;
             }
-            if !a.dead && !a.frozen() && a.cast.is_none() {
+            if !a.dead && !a.frozen() && a.cast.is_none() && a.tricks.stands() {
                 let options: Vec<SkillOption> =
                     a.skills.iter().map(|s| SkillOption { id: *s, def: d.skill(*s), ready: a.cooldown(*s) <= 0.0 }).collect();
                 let reach = a.radius + hero.map(|h| h.1).unwrap_or(0.4);
                 let dec = a.brain.as_mut().unwrap().think(feet, hero.map(|h| h.0), reach, &options, &mut sim.state.rng, dt);
                 inp.move_dir = dec.move_dir;
+                if let (Some((field, grid)), data::Archetype::Runner, true) =
+                    (&flow, a.brain.as_ref().unwrap().arch, dec.move_dir != Vec2::ZERO)
+                {
+                    let was = sim
+                        .state
+                        .entities
+                        .get(id)
+                        .and_then(|e| e.character.as_ref())
+                        .map_or(Vec2::ZERO, |c| Vec2::new(c.vel.x, c.vel.z).normalize_or_zero());
+                    inp.move_dir = tricks::way_out(feet, was, field, grid).unwrap_or(dec.move_dir);
+                }
                 if let (Some((field, grid)), Some((hf, _))) = (&flow, hero) {
                     let to = flat(hf - feet);
                     let mv = Vec3::new(inp.move_dir.x, 0.0, inp.move_dir.y);
@@ -807,8 +844,9 @@ impl Game {
             if let Some(ch) = sim.state.entities.get_mut(id).and_then(|e| e.character.as_mut()) {
                 ch.heavy = a.immovable;
                 ch.haste = a.speed * a.sheet.move_speed * speed_k * (1.0 - chill) - 1.0;
-                ch.slow = if a.dead || a.frozen() || a.cast.is_some() { 1.0 } else { 0.0 };
-                ch.face = a.cast.as_ref().map(|c| yaw_of(c.dir));
+                ch.slow = if a.dead || a.frozen() || a.cast.is_some() || !a.tricks.stands() { 1.0 } else { 0.0 };
+                let turned = hero.and_then(|h| tricks::guard_face(a, ch.facing, h.0 - feet, dt));
+                ch.face = a.cast.as_ref().map(|c| yaw_of(c.dir)).or(turned);
             }
             out.insert(id, inp);
         }
@@ -960,6 +998,7 @@ impl Game {
         skills::update_effects(self, sim, dt, events);
         self.power_tick(sim, dt, events);
         self.tick_monster_powers(sim, dt);
+        self.tick_tricks(sim, dt, events);
         self.update_bosses(sim, events);
         self.update_loot(sim, dt, events);
         for i in 0..self.party.len() {
@@ -1089,7 +1128,9 @@ impl Game {
                 }
             }
         }
-        ch.anim.down = if a.dead { (a.death_t / 0.9).min(1.0) } else { 0.0 };
+        // (Called back, or out of the ground: it gets up.)
+        let rise = a.tricks.rise / tricks::RISE;
+        ch.anim.down = if a.dead { (a.death_t / 0.9).min(1.0) } else { rise.clamp(0.0, 1.0) * 0.5 };
         // A monster with a captured fall dies with it: down as it falls (the clip lays the
         // body down, no topple), then sinking as a toppled one does before it clears.
         let fall = (a.team != Team::Hero)
@@ -1190,8 +1231,9 @@ impl Game {
     pub(crate) fn hit(&mut self, sim: &mut Sim, target: EntityId, dmg: &Damage, from: Vec3, events: &mut Vec<SimEvent>) -> f32 {
         let diff = sim.config.difficulty.clone();
         let Some((feet, height)) = feet_of(sim, target) else { return 0.0 };
+        let facing = sim.state.entities.get(target).and_then(|e| e.character.as_ref()).map_or(0.0, |c| c.facing);
         let Some(t) = self.actors.get_mut(&target) else { return 0.0 };
-        if t.dead || t.iframes > 0.0 {
+        if t.dead || t.iframes > 0.0 || t.tricks.under.is_some() {
             return 0.0;
         }
         let head = feet + Vec3::Y * (height + 0.3);
@@ -1224,6 +1266,10 @@ impl Game {
         }
         let dmg = dmg.as_ref();
         let mut parts = mitigate(dmg, t);
+        // A shield held up in front of it takes most of the blow, and what comes with it.
+        let past = tricks::past_guard(t, facing, feet, from);
+        let guarded = past < 1.0;
+        parts.iter_mut().for_each(|x| *x *= past);
         if let Some(p) = t.power(powers::PowerKind::StandFirm).filter(|_| t.cast.is_some()) {
             parts.iter_mut().for_each(|x| *x *= (1.0 - p.a / 100.0).max(0.0));
         }
@@ -1241,6 +1287,10 @@ impl Game {
         }
         let life_max = t.sheet.life_max.max(1.0);
         let boss = t.rarity == Rarity::Unique;
+        let say_so = guarded && t.tricks.said <= 0.0;
+        if say_so {
+            t.tricks.said = 0.7;
+        }
         // Ailments.
         let rng = &mut sim.state.rng;
         let am = dmg.ailment_mult.max(0.1);
@@ -1294,10 +1344,14 @@ impl Game {
             t.life = 0.0;
         }
         let team = t.team;
-        let immovable = t.immovable || boss || t.has_power(powers::PowerKind::StandFirm);
+        let immovable = t.immovable || boss || guarded || t.has_power(powers::PowerKind::StandFirm);
         let killed = t.life <= 0.0;
         let kind = if dmg.crit { FloatKind::Crit(dmg.main_element() as u8) } else { FloatKind::Damage(dmg.main_element() as u8) };
         self.float(head, total, kind);
+        if say_so {
+            self.float_text(head + Vec3::Y * 0.35, crate::t!("float.block"));
+            events.push(SimEvent::Block { pos: feet + flat(from - feet).normalize_or_zero() * 0.5 });
+        }
         if shattered {
             self.float_text(head + Vec3::Y * 0.4, crate::t!("float.shatter"));
             events.push(SimEvent::Break { pos: feet + Vec3::Y * 0.6 });
@@ -1484,9 +1538,14 @@ impl Game {
             (a.team, a.xp, a.level, a.rarity, a.radius, a.sheet.life_max, a.last_hit);
         let was_boss = a.boss.is_some();
         let burst = a.power(powers::PowerKind::DeathBurst);
+        let (raised, hoard, powder) =
+            (a.tricks.raised, a.has_power(powers::PowerKind::Hoard), a.power(powers::PowerKind::Powder));
         events.push(SimEvent::Slain { pos: feet, size: radius });
         if let Some(p) = burst {
             self.death_burst(sim, team, feet, life_max / rarity.life_mult(), p);
+        }
+        if let Some(p) = powder {
+            tricks::light(self, feet, p, killer);
         }
         if team == Team::Hero
             && let Some(i) = self.member_of(id)
@@ -1503,6 +1562,11 @@ impl Game {
         if team != Team::Monster {
             return;
         }
+        // What was called back has nothing left to give.
+        if raised {
+            return;
+        }
+        tricks::fell(self, sim, id, feet);
         // Rewards: the kill counts for whoever made it (a party member's own hero).
         let killer = killer.or_else(|| self.nearest_hero(sim, feet));
         self.streak = (self.streak.0 + 1, 1.6, self.streak.2 + xp as f64);
@@ -1521,6 +1585,15 @@ impl Game {
             self.with_member(sim, i, |g, sim| g.reward(sim, feet, xp, level, rarity, false, events));
         }
         self.reward(sim, feet, xp, level, rarity, true, events);
+        if hoard {
+            // All of it, at once.
+            self.drop_loot(sim, feet, level, Rarity::Rare, events);
+            self.drop_loot(sim, feet, level, Rarity::Rare, events);
+            if self.trial.as_ref().is_none_or(|t| t.from != 0) {
+                self.drop_gold(sim, feet, level, 14.0, 7);
+            }
+            self.say(crate::t!("foe.hoard.caught"), 2.5);
+        }
         use bounty::Deed;
         for deed in [Deed::Slay, Deed::Crowd] {
             self.did(sim, deed, feet, events);

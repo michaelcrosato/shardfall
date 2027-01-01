@@ -371,3 +371,46 @@ fn standing_still_keeps_an_eye_on_the_ground() {
     go(&mut sim, Vec2::ZERO, 20);
     assert!(feet(&sim).y < p.y - 0.2, "falls through the hole: {}", feet(&sim));
 }
+
+/// Nobody gets stuck in the slot between a wall and a low block, too narrow to stand in and a little too
+/// high to step over from there: whichever way they push, but into the wall, they get out. (A hero on ice
+/// stood in one for good, and on plain floor two ways of eight held them.)
+#[test]
+fn a_wedge_lets_go() {
+    use pav_core::entity::{BodyKind, Spawn};
+    use pav_core::shape::{Shape, Visual};
+    for ice in [0.0, 0.9] {
+        for k in 0..8 {
+            let way = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4);
+            let mut sim = Sim::empty(1);
+            sim.state.spawn = Vec3::new(0.0, 60.3, 0.03);
+            sim.spawn_player();
+            let id = sim.state.player.unwrap();
+            let solid = |sim: &mut Sim, at: Vec3, half: Vec3, turn: f32| {
+                let v = Visual::new(Shape::Box { half }, pav_core::color::Color::WHITE);
+                sim.spawn(Spawn::new("solid", at).visual(v).body(BodyKind::Fixed).rot(glam::Quat::from_rotation_y(turn)));
+            };
+            // A floor, a wall along its north side, a block by it.
+            let o = Vec3::new(0.0, 60.0, 0.0);
+            solid(&mut sim, o - Vec3::Y * 0.5, Vec3::new(8.0, 0.5, 8.0), 0.0);
+            solid(&mut sim, o + Vec3::new(0.0, 1.0, -0.8), Vec3::new(8.0, 1.0, 0.5), 0.0);
+            solid(&mut sim, o + Vec3::new(-0.53, 0.175, 0.875), Vec3::new(0.62, 0.175, 0.48), 0.217);
+            sim.set_position(id, o + Vec3::new(0.0, 0.3, 0.03));
+            let step = |sim: &mut Sim, way: Vec2| {
+                if let Some(ch) = sim.state.entities.get_mut(id).and_then(|e| e.character.as_mut()) {
+                    ch.slide = ice;
+                }
+                sim.step(&InputFrame { move_dir: way, ..Default::default() });
+            };
+            (0..40).for_each(|_| step(&mut sim, Vec2::ZERO));
+            let from = sim.feet(id).unwrap();
+            (0..120).for_each(|_| step(&mut sim, way));
+            let to = sim.feet(id).unwrap();
+            assert!(from.y > o.y + 0.1, "it sat in the wedge: {from}");
+            // (Away, or down on the floor beside the block.)
+            let free = (to - from).length() > 0.5 || to.y < o.y + 0.05;
+            let into_the_wall = way.y < -0.9;
+            assert!(free || into_the_wall, "ice {ice}, pushing {way}: {from} -> {to}");
+        }
+    }
+}

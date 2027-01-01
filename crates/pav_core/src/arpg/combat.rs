@@ -226,6 +226,9 @@ pub struct Actor {
     pub master: Option<EntityId>,
     #[serde(default)]
     pub boss: Option<super::boss::BossState>,
+    /// Shields, mounds, calls: what it does besides its skills.
+    #[serde(default)]
+    pub tricks: super::tricks::Tricks,
 }
 
 impl Actor {
@@ -269,6 +272,7 @@ impl Actor {
             power_t: 0.0,
             master: None,
             boss: None,
+            tricks: Default::default(),
         }
     }
 

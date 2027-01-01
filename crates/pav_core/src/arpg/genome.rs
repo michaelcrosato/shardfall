@@ -482,7 +482,7 @@ impl super::data::FamilyDef {
                 BodyPlan::Blob => 0.55,
                 _ => 0.5,
             },
-            powers: Vec::new(),
+            powers: self.powers.clone(),
             tweaks: Vec::new(),
             genome: None,
         }

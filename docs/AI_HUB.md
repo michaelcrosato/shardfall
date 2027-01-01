@@ -356,9 +356,10 @@ it scans a new page's `hub:*` tags (the script serves the entry as a scan would 
 ## The package
 `scripts/hub-package.sh --model NAME --effort LEVEL --build vN` builds the page (`target/hub/package/
 games/shardfall-vN.html`), takes the three screenshots with `scripts/hub_covers.py` (the opening
-view on the plaza, a fight, a level: 1920 x 1440 baseline JPEG at quality 90) and runs the hub's
-checker on the folder. The package is handed over, not committed (it
-holds the build and its images); importing it into the hub is the hub's step (`pnpm ingest`).
+view on the plaza, a boss, a crowd: 1920 x 1440 baseline JPEG at quality 90) and runs the hub's
+checker on the folder. The package isn't committed here (it holds the build and its images). Then
+`scripts/carry_translations.py`, a look at the covers, `scripts/hub-check.sh` on the page, and
+`scripts/hub-publish.sh "what a player would notice"` puts it on the wall and in the Lab.
 The wall holds Shardfall since the first package (2026-11-13 the checker found it there), so a
 new package is a new build: `--build v2` (then v3...) names the page `shardfall-v2.html`, which
 the checker files under the same slug, `shardfall`.

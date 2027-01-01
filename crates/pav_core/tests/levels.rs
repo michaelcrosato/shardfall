@@ -494,33 +494,37 @@ fn the_bot_walks_round_rift_gates() {
 fn the_bot_walks_round_powder_kegs() {
     // Kegs are solid but actors, which the level's grid leaves out: the campaign bot pressed
     // into three of them on level 4 (campaign seed 3) for the rest of the hour, planning
-    // through them. Here, three on level 2 (seed 24) that held it the same way.
-    let mut sim = level_sim(2, 24);
-    sim.run(1, &InputFrame::default());
-    let kegs: Vec<Vec3> =
-        level(&sim).features.iter().filter(|f| matches!(f.kind, FeatureKind::Keg { .. })).map(|f| f.pos).collect();
-    let mid = kegs
-        .iter()
-        .find_map(|k| {
+    // through them. Here, the first three on level 2 that stand across the way like that.
+    let across = |sim: &mut Sim| {
+        sim.run(1, &InputFrame::default());
+        let kegs: Vec<Vec3> =
+            level(sim).features.iter().filter(|f| matches!(f.kind, FeatureKind::Keg { .. })).map(|f| f.pos).collect();
+        let mid = kegs.iter().find_map(|k| {
             let near: Vec<Vec3> = kegs.iter().filter(|o| (**o - *k).length() < 2.2).copied().collect();
             (near.len() >= 3).then(|| near.iter().copied().sum::<Vec3>() / near.len() as f32)
+        })?;
+        // Nothing to fight (level 2 has no boss: its way down is open).
+        for a in sim.state.game.as_mut().unwrap().actors.values_mut().filter(|a| a.team == Team::Monster) {
+            a.life = 0.0;
+            a.dead = true;
+        }
+        sim.run(2, &InputFrame::default());
+        let lv = level(sim);
+        assert!(lv.exit_open);
+        // Start behind the kegs on the grid's way to the exit, which walks straight through them.
+        let exit = game(sim).spots[lv.exit_spot].pos;
+        let nav = lv.nav.clone().unwrap();
+        let next = nav.path(mid, exit)?.into_iter().find(|w| (*w - mid).length() > 2.5)?;
+        let ahead = Vec3::new(next.x - mid.x, 0.0, next.z - mid.z).normalize();
+        let at = mid - ahead * 2.4;
+        (nav.walkable(at) && nav.clear(at, next)).then_some((mid, ahead, at))
+    };
+    let (mut sim, (mid, ahead, at)) = (1..400)
+        .find_map(|seed| {
+            let mut sim = level_sim(2, seed);
+            across(&mut sim).map(|found| (sim, found))
         })
-        .expect("three kegs close together");
-    // Nothing to fight (level 2 has no boss: its way down is open).
-    for a in sim.state.game.as_mut().unwrap().actors.values_mut().filter(|a| a.team == Team::Monster) {
-        a.life = 0.0;
-        a.dead = true;
-    }
-    sim.run(2, &InputFrame::default());
-    let lv = level(&sim);
-    assert!(lv.exit_open);
-    // Start behind the kegs on the grid's way to the exit, which walks straight through them.
-    let exit = game(&sim).spots[lv.exit_spot].pos;
-    let nav = lv.nav.clone().unwrap();
-    let next = nav.path(mid, exit).unwrap().into_iter().find(|w| (*w - mid).length() > 2.5).unwrap();
-    let ahead = Vec3::new(next.x - mid.x, 0.0, next.z - mid.z).normalize();
-    let at = mid - ahead * 2.4;
-    assert!(nav.walkable(at) && nav.clear(at, next), "the grid walks from {at} through the kegs at {mid}");
+        .expect("a level 2 with three kegs across the way");
     put_hero(&mut sim, at + Vec3::Y * 0.05);
     sim.run(2, &InputFrame::default());
     let mut bot = pav_core::arpg::bot::Bot::default();

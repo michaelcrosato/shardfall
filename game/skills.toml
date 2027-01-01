@@ -433,6 +433,48 @@ telegraph = true
 monster = true
 color = "#ff8a3a"
 
+# A splinter of bone, thrown by the gravecaller.
+[bone_shard]
+name = "Bone Shard"
+tags = ["attack", "projectile"]
+behavior = "projectile"
+anim = "cast"
+time = 1.2
+hit = 0.55
+cooldown = 2.2
+effect = 1.0
+speed = 10.0
+radius = 0.2
+range = 11.0
+telegraph = true
+monster = true
+color = "#e8e0c8"
+
+# The fallen get up (arpg/tricks.rs). Long, and over if its caller falls or freezes.
+[raise_dead]
+name = "Raise the Dead"
+tags = ["spell"]
+behavior = "call"
+anim = "roar"
+time = 1.6
+hit = 0.7
+range = 13.0
+monster = true
+color = "#7dff8a"
+
+# What was under the floor comes out of it.
+[burst_out]
+name = "Burst Out"
+tags = ["attack", "area"]
+behavior = "slam"
+anim = "lunge"
+time = 0.6
+effect = 1.1
+knockback = 3.0
+shake = 0.25
+monster = true
+color = "#d8b27a"
+
 # ---------------------------------------------------------------- power effects
 # Internal skills that powers (unique items, keystones, monster affixes) hit with; never on
 # the skill bar. Attacks roll weapon damage, spells their base, both scaled by the power.

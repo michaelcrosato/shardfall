@@ -810,17 +810,34 @@ fn explode(g: &mut Game, sim: &mut Sim, lv: &mut LevelState, i: usize, heroes: &
         sim.despawn(d);
     }
     lv.features[i].kind = FeatureKind::Keg { fuse: -1.0 };
-    let radius = 4.5;
-    let ids: Vec<EntityId> = g.actors.iter().filter(|(_, a)| !a.dead).map(|(id, _)| *id).collect();
-    for id in ids {
+    blast(g, sim, Some(lv), pos, 4.5, by, [0.12, 0.75], events);
+}
+
+/// An explosion anyone is hurt by: heroes and monsters lose those shares of their life, and kegs in
+/// it catch. `lv`: the level, when it is not in `g` (while its own pieces are at work).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn blast(
+    g: &mut Game,
+    sim: &mut Sim,
+    lv: Option<&mut LevelState>,
+    pos: Vec3,
+    radius: f32,
+    by: Option<EntityId>,
+    [hero, share]: [f32; 2],
+    events: &mut Vec<SimEvent>,
+) {
+    let mut own = if lv.is_none() { g.level.take() } else { None };
+    let mut lv = lv.or(own.as_deref_mut());
+    let on = g.actors.iter().filter(|(_, a)| !a.dead && a.tricks.under.is_none());
+    for id in on.map(|(id, _)| *id).collect::<Vec<_>>() {
         let Some((f, _)) = feet_of(sim, id) else { continue };
         if flat(f - pos).length() > radius {
             continue;
         }
         if g.actors[&id].team == Team::Neutral {
-            // Another keg: it goes up a moment later.
+            // A keg: it goes up a moment later.
             g.actors.get_mut(&id).unwrap().last_hit = by;
-            if let Some(k) = lv.features.iter_mut().find(|k| k.entity == Some(id)) {
+            if let Some(k) = lv.as_deref_mut().and_then(|l| l.features.iter_mut().find(|k| k.entity == Some(id))) {
                 if let FeatureKind::Keg { fuse } = &mut k.kind {
                     if *fuse == 0.0 {
                         *fuse = 0.14;
@@ -829,7 +846,10 @@ fn explode(g: &mut Game, sim: &mut Sim, lv: &mut LevelState, i: usize, heroes: &
             }
             continue;
         }
-        strike(g, sim, id, by, 1, 0.12, 0.75, pos, 4.0, events);
+        strike(g, sim, id, by, 1, hero, share, pos, 4.0, events);
+    }
+    if own.is_some() {
+        g.level = own;
     }
     events.push(SimEvent::Explosion { pos, radius });
     events.push(SimEvent::Blast { pos, element: 1 });

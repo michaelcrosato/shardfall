@@ -40,6 +40,8 @@ pub struct Bot {
     route: Vec<Vec3>,
     route_at: u64,
     stuck: (Vec3, u64),
+    /// Tries in a row to get loose.
+    tries: u32,
     /// Loot: the item being walked to and the way there, how many ticks went into each, and the
     /// items given up on.
     loot: Option<(u32, Vec<Vec3>)>,
@@ -48,6 +50,8 @@ pub struct Bot {
     /// The level's walkable grid with its rift gates and kegs blocked, for the level (seed,
     /// depth) and the number of kegs still standing it was made for (`walk_grid`).
     walk: Option<((u64, u32, usize), Arc<NavGrid>)>,
+    /// The same with the holes in it, and the tick they were looked for.
+    holed: Option<(u64, Arc<NavGrid>)>,
     /// Trials: what is left of the way to the mark, for the trial it was planned for (its id
     /// and the tick it began).
     way: (String, u64, Vec<Vec3>),
@@ -138,12 +142,13 @@ impl Bot {
         let target = g
             .actors
             .iter()
-            .filter(|(_, a)| a.team == Team::Monster && !a.dead)
+            .filter(|(_, a)| a.team == Team::Monster && !a.dead && a.tricks.under.is_none())
             .filter_map(|(id, a)| {
                 let (p, h) = feet_of(sim, *id)?;
                 let dist = flat(p - me).length();
                 let aggro = a.brain.as_ref().is_some_and(|b| b.aggro);
-                let totem = a.family == "totem";
+                // (Who raises the dead goes first as well.)
+                let totem = a.family == "totem" || a.has_power(super::powers::PowerKind::Raise);
                 let near = lv.is_none() || ((dist < 9.0 || ((aggro || totem) && dist < 15.0)) && (dist < 2.5 || visible(p, *id)));
                 // Totems first (they shield the pack), then the nearest.
                 near.then_some((p, h, a.radius, dist - if totem { 8.0 } else { 0.0 }))
@@ -358,7 +363,7 @@ impl Bot {
         if g.hero.bag_full() || g.auto_loot_off {
             return None;
         }
-        let nav = g.level.as_deref().and_then(|l| self.walk_grid(l));
+        let nav = g.level.as_deref().and_then(|l| self.walk_grid(sim, l));
         let clear = |p: Vec3| {
             let from = me + Vec3::Y;
             let d = p + Vec3::Y * 0.3 - from;
@@ -436,7 +441,7 @@ impl Bot {
                 let c = lv.layout.rooms[lv.layout.exit].rect.center();
                 Vec3::new(c.x, 0.0, c.y)
             });
-            let walk = self.walk_grid(lv);
+            let walk = self.walk_grid(sim, lv);
             let path = walk.and_then(|w| w.path(me, goal)).or_else(|| lv.nav.as_ref().and_then(|n| n.path(me, goal)));
             self.route = match path {
                 Some(p) => p.into_iter().map(|q| Vec3::new(q.x, me.y, q.z)).collect(),
@@ -450,18 +455,24 @@ impl Bot {
         let Some(next) = self.route.first().copied() else { return f };
         let want = flat(next - me).normalize_or_zero();
         let mut dir = steer(sim, me, want, flat(next - me).length().min(1.8));
-        // Still stuck: sidestep for a moment and plan again.
+        // Still stuck: sidestep for a moment and plan again. (No two tries in a row alike, or it may
+        // come back to the same spot every second for good; every third is for the middle of the room.)
         if self.stats.ticks.is_multiple_of(60) {
             if flat(self.stuck.0 - me).length() < 0.5 {
-                self.stuck.1 = self.stats.ticks + 45;
+                self.tries += 1;
+                self.stuck.1 = self.stats.ticks + 20 + (self.tries as u64 * 17) % 50;
                 self.route.clear();
+            } else if self.stats.ticks > self.stuck.1 + 60 {
+                self.tries = 0;
             }
             self.stuck.0 = me;
         }
         if self.stats.ticks < self.stuck.1 {
-            // (To one side, and the next time to the other.)
-            let side = if (self.stats.ticks / 60).is_multiple_of(2) { 1.0 } else { -1.0 };
-            dir = Vec3::new(-dir.z, 0.0, dir.x) * side;
+            let room = lv.layout.place_of(me2).map(|i| lv.layout.rooms[i].rect.center());
+            dir = match room.filter(|_| self.tries.is_multiple_of(3)) {
+                Some(c) => steer(sim, me, flat(Vec3::new(c.x, me.y, c.y) - me).normalize_or_zero(), 1.5),
+                None => Vec3::new(-dir.z, 0.0, dir.x) * if self.tries.is_multiple_of(2) { 1.0 } else { -1.0 },
+            };
         }
         f.move_dir = Vec2::new(dir.x, dir.z);
         // Spikes throw a walker back, and against a wind always at the same moment: roll across.
@@ -481,7 +492,45 @@ impl Bot {
     /// crosses a gate folds the hero elsewhere, often back toward the start, and the grid
     /// leaves kegs out (they are actors), so the bot would keep walking into either. `None`
     /// before the level has a grid.
-    fn walk_grid(&mut self, lv: &super::mechanics::LevelState) -> Option<Arc<NavGrid>> {
+    fn walk_grid(&mut self, sim: &Sim, lv: &super::mechanics::LevelState) -> Option<Arc<NavGrid>> {
+        use super::mechanics::FeatureKind;
+        let grid = self.still_grid(lv)?;
+        // Where the floor falls away it may be gone: no way across a hole. (Looked at once a second.)
+        if !lv.features.iter().any(|f| matches!(f.kind, FeatureKind::Crumble { .. })) {
+            return Some(grid);
+        }
+        let now = sim.state.tick;
+        if let Some((_, seen)) = self.holed.as_ref().filter(|h| h.0 <= now && now < h.0 + 60) {
+            return Some(seen.clone());
+        }
+        let falls = lv.features.iter().filter_map(|f| match f.kind {
+            FeatureKind::Crumble { min, max } => Some((min, max)),
+            _ => None,
+        });
+        let holes: Vec<usize> = falls
+            .filter_map(|(min, max)| {
+                let at = |p: Vec2| grid.cell_of(Vec3::new(p.x, 0.0, p.y));
+                Some((at(min + 0.1)?, at(max - 0.1)?))
+            })
+            .flat_map(|(a, b)| {
+                let w = grid.w;
+                (a / w..=b / w).flat_map(move |y| (a % w..=b % w).map(move |x| y * w + x))
+            })
+            .filter(|i| {
+                let c = grid.center(*i);
+                let floor = |x: f32, z: f32| sim.raycast(Vec3::new(c.x + x, 0.5, c.z + z), Vec3::NEG_Y, 1.5, None).is_some();
+                !(floor(0.0, 0.0) && floor(0.4, 0.0) && floor(-0.4, 0.0) && floor(0.0, 0.4) && floor(0.0, -0.4))
+            })
+            .collect();
+        let mut grid = (*grid).clone();
+        holes.into_iter().for_each(|i| grid.blocked[i] = true);
+        let grid = Arc::new(grid);
+        self.holed = Some((now, grid.clone()));
+        Some(grid)
+    }
+
+    /// The level's grid without what stands about on it (kept until a keg is gone).
+    fn still_grid(&mut self, lv: &super::mechanics::LevelState) -> Option<Arc<NavGrid>> {
         use super::mechanics::FeatureKind;
         let nav = lv.nav.as_ref()?;
         let blocks: Vec<(Vec3, f32)> = lv
@@ -568,13 +617,14 @@ fn steer(sim: &Sim, me: Vec3, want: Vec3, look: f32) -> Vec3 {
         let floor = |o: &Vec3| sim.raycast(me + d * look.min(1.0) + Vec3::Y * 0.5 + *o * 0.7, Vec3::NEG_Y, 1.5, None).is_some();
         [Vec3::ZERO, side, -side].iter().all(|o| clear(o) && floor(o))
     };
-    for k in [0.0f32, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8] {
-        let d = glam::Quat::from_rotation_y(k) * want;
-        if free(d) {
-            return d;
-        }
+    let way = |k: f32| glam::Quat::from_rotation_y(k) * want;
+    const TURNS: [f32; 11] = [0.0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8, 2.4, -2.4];
+    if let Some(d) = TURNS.into_iter().map(way).find(|d| free(*d)) {
+        return d;
     }
-    want
+    // Hemmed in: on at any rate, but not where there is no floor.
+    let floor = |d: &Vec3| sim.raycast(me + *d * look.min(1.0) + Vec3::Y * 0.5, Vec3::NEG_Y, 1.5, None).is_some();
+    TURNS.into_iter().map(way).find(floor).unwrap_or(want)
 }
 
 fn total_xp(level: u32, xp: f64) -> f64 {

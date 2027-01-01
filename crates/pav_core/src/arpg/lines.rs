@@ -67,6 +67,11 @@ pub fn book() -> Book {
     }
     for f in &d.families {
         b.add(format!("monster.{}.name", key_id(&f.key)), &f.name, Some("A kind of monster."));
+        if !f.hint.is_empty() {
+            let note =
+                "Said once, big, as the player first meets that monster: its name and how to fight it. At most 60 letters.";
+            b.add(format!("monster.{}.hint", key_id(&f.key)), &f.hint, Some(note));
+        }
     }
     for base in &d.bases {
         b.add(format!("item.{}.name", key_id(&base.key)), &base.name, Some("An item's base type."));
@@ -285,6 +290,11 @@ pub fn hero_full_name(c: &CharacterDef) -> String {
 
 pub fn family_name(f: &FamilyDef) -> String {
     data_line(&format!("monster.{}.name", key_id(&f.key)), &f.name)
+}
+
+/// What to say of it the first time a hero meets it (empty: nothing).
+pub fn family_hint(f: &FamilyDef) -> String {
+    if f.hint.is_empty() { String::new() } else { data_line(&format!("monster.{}.hint", key_id(&f.key)), &f.hint) }
 }
 
 pub fn monster_affix_name(key: &str, name: &str) -> String {
