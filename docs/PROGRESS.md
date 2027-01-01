@@ -44,8 +44,9 @@ The current state, kept to one page because every session reads it (Claude Code 
   benchmark agent, and the triggers listed there, each with a small plan when it fires.
 
 ## Open issues
-- Balance: the `campaign` bot is through levels 1-12 in 21-33 game minutes on six seeds (2027-01-01), falling
-  6 times on average (1 to 10); by the outer ways down, with their omens, in 37-52, falling 11 to 36 times.
+- Balance: the `campaign` bot is through levels 1-12 in 27-49 game minutes on nine seeds (2027-01-01), falling
+  7 to 28 times (12 on average), mostly on levels 7 and 10-12; by the outer ways down, with their omens, it
+  takes 37-52 and falls 11 to 36 times.
 - Older known issues and limits: "Known issues and limits" in `docs/HISTORY.md`.
 
 ## Keeping this page current

@@ -19,6 +19,8 @@ Astra again, on what came of round four: 19 findings, all reproduced, all held. 
 - **Rounds.** Versus goes on to its end and isn't over when somebody is deep; who left at the last moment isn't ranked; a
   player not heard of for half a second stands still instead of running on; a trial that is lost never shows full marks.
 - **Who falls to a guardian gets up before its door** (`LevelState::threshold`): each retry was 43 seconds through empty halls.
+  At the far end of the hall, and who was after them has given up: in the middle of it, with the chase still on, the
+  `campaign` bot fell half again as often.
 - **The screen.** A guest's map and names go by their own hero, not the first; a ring is compared with the ring it
   replaces, the lesser one (`hero::slot_among`); what one puts down stays down; on a phone the kegs are aimed at where
   they are the goal, and a find's name keeps to the screen.
@@ -33,8 +35,8 @@ held when checked; all are fixed, each with a test that fails without the fix.
 - **Stats that did nothing.** A level more of melee skills, or of all skills, did nothing for blows (`roll_damage` asked for
   it for spells only), and Thorns, on gear and in the tree, were read by nobody. A skill level does for a blow what it does
   for a spell; Thorns give a flat wound back to whoever strikes from close by, to the hero's credit. Two stats nobody
-  offered and nothing read (`dot_inc`, `minion_inc`) are gone. The `campaign` bot falls 6 times a game, not 10 (six
-  seeds, 21 to 33 minutes): its builds are worth what they say.
+  offered and nothing read (`dot_inc`, `minion_inc`) are gone. Luck is larger than what that
+  changes in the `campaign` bot's falls (6 on six seeds, 7 on nine, 12 after round five on the same nine).
 - **Friends.** What strikes out of a player's turn (a burning trail, a storm) had no weapon for anybody but the first
   (`Game::profile`); two presses that a late copy joined into one tick were one press (`players::joined`); each has a loot
   filter of their own; gold picked up by a friend on the same screen stays with the hero who stays; music follows

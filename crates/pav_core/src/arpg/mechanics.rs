@@ -259,12 +259,14 @@ impl LevelState {
         }
     }
 
-    /// The middle of the hall that leads to the exit's room.
+    /// The far end of the hall that leads to the exit's room: out of its guardian's sight.
     fn before_the_guardian(&self) -> Option<Vec3> {
         let l = &self.layout;
         let before = *l.path.get(l.path.len().checked_sub(2)?)?;
         let hall = l.corridors.iter().find(|c| c.rooms == (before, l.exit) || c.rooms == (l.exit, before))?;
-        let at = hall.rect.center();
+        let inner = hall.rect.shrink(1.0);
+        let from = l.rooms[before].rect.center();
+        let at = from.clamp(inner.min.min(inner.max), inner.max.max(inner.min));
         Some(Vec3::new(at.x, self.safe.y, at.y))
     }
 

@@ -1593,6 +1593,16 @@ impl Game {
                 a.iframes = 2.0;
                 refresh_hero(sim, self, true);
                 self.hero.potions = self.hero.potion_max;
+                // Who was after them has given up, unless another hero is there to fight.
+                let others: Vec<Vec3> = self.living_heroes(sim).into_iter().filter(|h| h.0 != hid).map(|h| h.1).collect();
+                let calm = |a: &Actor, at: Vec3| a.team == Team::Monster && others.iter().all(|o| o.distance(at) > 20.0);
+                for (id, a) in self.actors.iter_mut() {
+                    if let Some((at, _)) = feet_of(sim, *id).filter(|f| calm(a, f.0))
+                        && let Some(b) = a.brain.as_mut()
+                    {
+                        b.aggro = false;
+                    }
+                }
             }
         }
     }
