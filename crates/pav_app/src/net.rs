@@ -7,7 +7,8 @@
 //! - **The world is its inputs.** Every copy builds the same world from the round's seed and
 //!   steps it with the same inputs, tick by tick, so what travels is each tick's inputs
 //!   (`Tick`), a byte or two when nothing is new. The host says how its world stands now and
-//!   then (a hash), and a copy that differs logs it.
+//!   then (a hash). A copy that differs says so, and is sent the host's world as it is, in
+//!   pieces (a hundred kilobytes): it goes on from that, and they are one again in a second or two.
 //! - **Nothing waits for a lost packet.** The host sends every tick again until each guest has
 //!   it, and a guest every input again until the host has used it, over thirty times a second,
 //!   unreliably. Where that doesn't fit a packet, the newest ticks go in each, and the older ones a
@@ -37,6 +38,10 @@ pub const SEATS: usize = 4;
 const HASH_EVERY: u32 = 120;
 /// Ticks without a word from a player after which their hero does nothing (half a second).
 const SILENT: u32 = 30;
+/// A message that carries a piece of a world says so where others have the tick of a hash; the seconds between two
+/// worlds sent, at least.
+const WORLD: u32 = u32::MAX;
+const MENDED: f64 = 3.0;
 /// A guest this many ticks behind is sent what it lacks reliably.
 const FAR_BEHIND: u32 = 50;
 /// The newest ticks go out at once whatever else there is to send: each in three packets running.
@@ -116,6 +121,8 @@ struct Remote {
     caught_up: f64,
     /// Ticks in a row that nothing of theirs has come for.
     silent: u32,
+    /// Their world differs from this one: they want it.
+    astray: bool,
 }
 
 /// The host's side.
@@ -137,6 +144,9 @@ pub struct Host {
     pace: Pace,
     /// Where the next stretch of older ticks starts.
     sweep: u32,
+    /// The world as it was at a tick, packed, for whoever is astray; and when one was last made.
+    world: Option<(u32, Vec<u8>)>,
+    mended: f64,
 }
 
 impl Host {
@@ -145,7 +155,7 @@ impl Host {
         let remotes = (0..seats.len())
             .map(|k| Remote { here: Some(k) != me, cushion: 2.0, caught_up: -10.0, ..Default::default() })
             .collect();
-        Self { seats, me, remotes, ..Default::default() }
+        Self { seats, me, remotes, mended: -MENDED, ..Default::default() }
     }
 
     /// Whether a frame of `dt` seconds has a tick in it.
@@ -164,7 +174,7 @@ impl Host {
     pub fn message(&mut self, text: &str, from: u32) {
         let Some(k) = self.seats.iter().position(|s| *s == from) else { return };
         let mut r = Reader::new(text);
-        let (have, first, count) = (r.u32(), r.u32(), r.u8());
+        let (astray, have, first, count) = (r.u8() != 0, r.u32(), r.u32(), r.u8());
         let mut inputs = Vec::with_capacity(count as usize);
         let mut last = InputFrame::default();
         for _ in 0..count {
@@ -176,6 +186,7 @@ impl Host {
             return;
         }
         m.have = m.have.max(have.min(self.tick));
+        m.astray = astray;
         for (n, i) in inputs.into_iter().enumerate() {
             let n = first + n as u32;
             if n >= m.next && n < m.next + 600 {
@@ -244,6 +255,14 @@ impl Host {
                 show(sim);
             }
         }
+        // Somebody's world is another: they get this one.
+        if self.remotes.iter().any(|m| m.here && m.astray) && self.time - self.mended > MENDED && n > 0 {
+            self.mended = self.time;
+            match sim.state_bytes() {
+                Ok(b) => self.world = Some((self.tick, miniz_oxide::deflate::compress_to_vec(&b, 3))),
+                Err(e) => log::warn!("shared world: {e:#}"),
+            }
+        }
         // What everyone has is done with.
         let have = self.remotes.iter().filter(|m| m.here).map(|m| m.have).min().unwrap_or(self.tick);
         while self.log_from < have && !self.log.is_empty() {
@@ -310,6 +329,22 @@ impl Host {
     /// What goes out this frame: the ticks some guest still lacks, over thirty times a second.
     pub fn send(&mut self, dt: f64) -> Vec<Out> {
         let mut out = Vec::new();
+        if let Some((tick, world)) = self.world.take() {
+            let pieces = world.chunks(CATCH_UP);
+            let n = pieces.len() as u16;
+            for (k, piece) in pieces.enumerate() {
+                let mut w = Writer::default();
+                w.u32(WORLD);
+                w.u32(tick);
+                w.u16(k as u16);
+                w.u16(n);
+                w.bytes(piece);
+                let text = w.text();
+                let astray = self.remotes.iter_mut().zip(&self.seats).filter(|(m, _)| m.here && m.astray);
+                out.extend(astray.map(|(_, seat)| Out { to: Some(*seat), text: text.clone(), reliable: true }));
+            }
+            self.remotes.iter_mut().for_each(|m| m.astray = false);
+        }
         let here: Vec<(u32, u32, f64)> =
             self.remotes.iter().enumerate().filter(|(_, m)| m.here).map(|(k, m)| (self.seats[k], m.have, m.caught_up)).collect();
         for (seat, have, last) in &here {
@@ -362,8 +397,13 @@ pub struct Guest {
     slip: Vec3,
     unlike: u32,
     hashes: BTreeMap<u32, u64>,
-    /// This copy's world differs from the host's.
+    /// This copy's world differs from the host's: the host is told so, and sends its own.
     pub desync: bool,
+    /// The ticks run since that was seen, and what has come of the host's world (the tick it is of, its pieces).
+    since: VecDeque<(u32, Tick)>,
+    world: Option<(u32, Vec<Option<Vec<u8>>>)>,
+    /// For checks: times the world was taken from the host.
+    pub mended: u32,
     pace: Pace,
     /// For checks: times the hero ahead was taken from the world again.
     pub taken: u32,
@@ -389,6 +429,18 @@ impl Guest {
     pub fn message(&mut self, text: &str) {
         let mut r = Reader::new(text);
         let hash_at = r.u32();
+        if hash_at == WORLD {
+            let (tick, k, n) = (r.u32(), r.u16() as usize, r.u16() as usize);
+            if self.world.as_ref().is_none_or(|w| w.0 < tick) {
+                self.world = Some((tick, vec![None; n]));
+            }
+            if let Some((_, pieces)) = self.world.as_mut().filter(|w| r.ok && w.0 == tick)
+                && let Some(piece) = pieces.get_mut(k)
+            {
+                *piece = Some(r.rest());
+            }
+            return;
+        }
         let hash = if hash_at > 0 { r.u64() } else { 0 };
         let mut ticks = Vec::new();
         while r.ok && r.more() {
@@ -461,6 +513,7 @@ impl Guest {
         } else {
             self.cushion = (self.cushion - dt * 0.25).max(CUSHION.0);
         }
+        self.mend(sim);
         let id = self.me.and_then(|m| sim.character_of(self.seats[m]));
         let to = (self.play.floor() as u32).min(self.run + 24);
         let from = self.run;
@@ -469,6 +522,9 @@ impl Guest {
             apply(sim, &self.seats, &t);
             self.run += 1;
             self.used += self.me.map_or(0, |m| t.used[m] as u32);
+            if self.desync {
+                self.since.push_back((self.run - 1, t));
+            }
             if let Some(h) = self.hashes.remove(&self.run)
                 && h != sim.world_hash()
                 && !self.desync
@@ -500,6 +556,43 @@ impl Guest {
         self.made.extend(own.map(|e| (discriminant(e), self.time)));
         self.slip *= (-dt as f32 * 11.0).exp();
         self.play.fract() as f32
+    }
+
+    /// The host's world has come whole: it is this copy's from here on, with the ticks run since played on it.
+    fn mend(&mut self, sim: &mut Sim) {
+        let whole = |w: &&(u32, Vec<Option<Vec<u8>>>)| w.1.iter().all(Option::is_some) && self.have >= w.0;
+        if self.world.as_ref().filter(whole).is_none() {
+            return;
+        }
+        let (at, pieces) = self.world.take().unwrap();
+        // (One of before anything was wrong, or of ticks this copy no longer has.)
+        let first = self.since.front().map_or(self.run, |t| t.0);
+        if !self.desync || at < first {
+            return;
+        }
+        let packed: Vec<u8> = pieces.into_iter().flatten().flatten().collect();
+        let bytes = match miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, 64 << 20) {
+            Ok(b) => b,
+            Err(e) => return log::warn!("shared world: the host's world came broken ({e})"),
+        };
+        if let Err(e) = sim.load_bytes(&bytes) {
+            return log::warn!("shared world: {e:#}");
+        }
+        for (_, t) in self.since.iter().filter(|t| t.0 >= at) {
+            apply(sim, &self.seats, t);
+        }
+        // (Behind the host's world: what was to come before it has been.)
+        while self.run < at {
+            let Some(t) = self.waiting.remove(&self.run) else { break };
+            self.used += self.me.map_or(0, |m| t.used[m] as u32);
+            self.run += 1;
+        }
+        self.play = self.play.max(at as f64);
+        sim.drain_events();
+        (self.desync, self.hero) = (false, None);
+        self.since.clear();
+        self.mended += 1;
+        log::info!("shared world: one with the host's again, from tick {at}");
     }
 
     /// The player's hero, `fresh` inputs further on.
@@ -578,6 +671,7 @@ impl Guest {
         (0..self.pace.due(dt, SHARED))
             .map(|_| {
                 let mut w = Writer::default();
+                w.u8(self.desync as u8);
                 w.u32(self.have);
                 w.u32(from);
                 let at = w.len();
@@ -843,6 +937,63 @@ mod tests {
             guests[1].behind()
         );
         assert!(kbs < 66.0 * 4.0);
+    }
+
+    /// A copy whose world has become another, for whatever reason, is one with the host's again within seconds, and
+    /// the others don't notice.
+    #[test]
+    fn a_copy_that_went_astray_finds_back() {
+        for game in ["shardfall", "starter"] {
+            let seats = [0u32, 1, 2];
+            let mut host = Host::new(seats.to_vec(), Some(0));
+            let mut guests = [Guest::new(seats.to_vec(), Some(1)), Guest::new(seats.to_vec(), Some(2))];
+            let mut sims = [build(game, &seats), build(game, &seats), build(game, &seats)];
+            let mut net = Net::new(8);
+            let (mut hosts, mut wrong, mut right) = (BTreeMap::new(), 0, 0);
+            let mut hurt = false;
+            for f in 0..60 * 14 {
+                let now = f as f64 / 60.0;
+                if now > 4.0 && !std::mem::replace(&mut hurt, true) {
+                    // Something in this world is not as in the others.
+                    let id = sims[1].character_of(2).unwrap();
+                    let at = sims[1].state.entities.get(id).unwrap().pos;
+                    sims[1].set_position(id, at + Vec3::new(1.5, 0.0, 0.5));
+                }
+                for c in 0..3 {
+                    for (from, text) in net.arrived(now, c) {
+                        match c {
+                            0 => host.message(&text, seats[from]),
+                            _ => guests[c - 1].message(&text),
+                        }
+                    }
+                    let (sim, input) = (&mut sims[c], hands(c, now));
+                    let mut seen = Vec::new();
+                    let mut show = |sim: &mut Sim| seen.push((sim.state.tick, sim.world_hash()));
+                    match c {
+                        0 => host.frame(sim, 1.0 / 60.0, &input, &mut show),
+                        _ => guests[c - 1].frame(sim, 1.0 / 60.0, &input, &mut show, &mut Vec::new()),
+                    };
+                    match c {
+                        0 => hosts.extend(seen),
+                        1 if now > 9.0 => {
+                            let same = seen.iter().filter(|(t, h)| hosts.get(t) == Some(h)).count();
+                            (right, wrong) = (right + same, wrong + seen.len() - same);
+                        }
+                        _ => {}
+                    }
+                    let out = if c == 0 { host.send(1.0 / 60.0) } else { guests[c - 1].send(1.0 / 60.0) };
+                    for o in out {
+                        for (to, seat) in seats.iter().enumerate() {
+                            if if c == 0 { to != 0 && o.to.is_none_or(|t| t == *seat) } else { to == 0 } {
+                                net.send(now, c, to, &o);
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!([guests[0].mended, guests[1].mended], [1, 0], "{game}: once, and only who needed it");
+            assert!(wrong == 0 && right > 200, "{game}: {wrong} ticks of another world five seconds later, {right} of the host's");
+        }
     }
 
     /// Four players with every stick turning all the time is more than a packet holds of the ticks on their
