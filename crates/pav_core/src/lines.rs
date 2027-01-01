@@ -17,7 +17,7 @@
 //! The chosen language is process-wide, like the game's content caches. Gameplay never reads
 //! it: the simulation keeps ids and numbers, and text is made where it is shown.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
@@ -278,6 +278,19 @@ pub fn own_language() -> String {
 /// The language in use.
 pub fn language() -> String {
     with_state(|s| s.lang.clone())
+}
+
+/// Every letter that can come up: of the lines in the language in use, and of the names of the
+/// languages there are (`Languages`, in the settings).
+pub fn letters() -> BTreeSet<char> {
+    let names: String = available().iter().map(|l| language_name(l)).collect();
+    with_state(|s| {
+        let lines = s.table.values().flat_map(|l| match l {
+            Line::Text(t) => vec![t.as_str()],
+            Line::Plural(f) => f.values().map(|t| t.as_str()).collect(),
+        });
+        lines.flat_map(str::chars).chain(names.chars()).collect()
+    })
 }
 
 /// The game's own line book (for `pav lines` and the web page).

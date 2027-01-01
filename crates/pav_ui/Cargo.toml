@@ -14,5 +14,8 @@ serde.workspace = true
 web-time.workspace = true
 log.workspace = true
 
+[dev-dependencies]
+ab_glyph.workspace = true
+
 [lints]
 workspace = true

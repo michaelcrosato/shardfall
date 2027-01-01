@@ -534,8 +534,13 @@ pub fn hud(
         true => Rect::from_center_size(screen.center_top() + EVec2::new(0.0, 48.0), EVec2::new(470.0, 104.0)),
         false => Rect::NOTHING,
     };
-    for a in &g.actors {
-        if a.dead || a.team != Team::Monster || (!a.aggro && a.life >= 1.0) || (a.rarity == Rarity::Unique && g.boss.is_some()) {
+    // The names nearest the hero first: one that would run into another isn't written.
+    let me = g.actors.iter().find(|a| a.team == Team::Hero).map_or(Vec3::ZERO, |a| a.feet);
+    let mut named: Vec<Rect> = Vec::new();
+    let mut foes: Vec<_> = g.actors.iter().filter(|a| !a.dead && a.team == Team::Monster).collect();
+    foes.sort_by(|a, b| b.rarity.cmp(&a.rarity).then(a.feet.distance(me).total_cmp(&b.feet.distance(me))));
+    for a in foes {
+        if (!a.aggro && a.life >= 1.0) || (a.rarity == Rarity::Unique && g.boss.is_some()) {
             continue;
         }
         let Some(s) = proj.to_screen(a.feet + Vec3::Y * (a.height + 0.45)) else { continue };
@@ -558,14 +563,14 @@ pub fn hud(
             if !a.affixes.is_empty() {
                 name = t!("hud.monster_affixes", name = name, affixes = pav_core::arpg::lines::list_comma(&a.affixes));
             }
-            text(
-                &p,
-                r.center_top() - EVec2::new(0.0, 3.0),
-                Align2::CENTER_BOTTOM,
-                name,
-                FontId::proportional(12.0),
-                rgb(a.rarity.color(), 1.0),
-            );
+            let font = FontId::proportional(12.0);
+            let size = p.layout_no_wrap(name.clone(), font.clone(), Color32::WHITE).size();
+            let at = r.center_top() - EVec2::new(0.0, 3.0);
+            let place = Rect::from_min_size(at - EVec2::new(size.x * 0.5, size.y), size);
+            if !named.iter().any(|n| n.intersects(place)) {
+                named.push(place);
+                text(&p, at, Align2::CENTER_BOTTOM, name, font, rgb(a.rarity.color(), 1.0));
+            }
         }
         let ail = [[0.8, 0.1, 0.1], [1.0, 0.5, 0.1], [0.5, 0.8, 1.0], [0.8, 0.95, 1.0], [1.0, 0.95, 0.3], [0.5, 0.9, 0.2]];
         let mut x = r.left();

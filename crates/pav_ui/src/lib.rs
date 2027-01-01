@@ -18,6 +18,7 @@ pub mod screen;
 pub mod splash;
 pub mod tools;
 pub mod touch;
+pub mod traced;
 
 /// The input device the player is on: hints and the HUD follow it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

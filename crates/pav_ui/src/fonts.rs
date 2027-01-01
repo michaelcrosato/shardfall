@@ -7,8 +7,12 @@
 //! the rest stay behind it for any character it lacks. Titles (`title`) have a face of their
 //! own for Latin letters, and take the language's font for others.
 //!
-//! Native builds carry the fonts (`embedded`); the browser build carries them in the page and
-//! decodes only those the language needs (pav_app's `platform::font`). Every build has `BASE`.
+//! Native builds carry the fonts (`embedded`); a page carries the small ones and decodes only those
+//! the language needs (pav_app's `platform::font`). Letters no font of its own has (Chinese, Japanese,
+//! Korean, Amharic, a player's name in any script) the browser draws with the device's, and they are
+//! traced into one more font (`traced`). Every build has `BASE`.
+
+use std::collections::BTreeSet;
 
 use egui::{FontFamily, FontId};
 
@@ -16,6 +20,19 @@ use egui::{FontFamily, FontId};
 pub const TITLE: &str = "Cinzel";
 /// Always at hand (ASCII, built in): the last resort for a page that carries no fonts.
 const BASE: (&str, &[u8]) = ("Signs", include_bytes!("../../../assets/fonts/Signs.ttf"));
+
+/// The one made of the device's letters.
+const DEVICE: &str = "Device";
+
+/// A letter of a font's own script.
+fn sample(font: &str) -> char {
+    match font {
+        "NotoSansSC" | "NotoSansTC" | "NotoSansJP" => '\u{4E00}',
+        "NotoSansKR" => '\u{AC00}',
+        "NotoSansEthiopic" => '\u{1200}',
+        _ => 'a',
+    }
+}
 
 /// Every font a build or a page carries, by name (the file is `assets/fonts/<name>.ttf`).
 pub const FONTS: [&str; 10] = [
@@ -104,23 +121,53 @@ pub fn embedded(name: &str) -> Option<&'static [u8]> {
     })
 }
 
+/// Whether the fonts of our own have a letter (`scripts/fonts.py`, but for its big ones).
+fn ours(c: char) -> bool {
+    matches!(c as u32,
+        0..=0x052F | 0x1E00..=0x218F
+        | 0x0600..=0x06FF | 0x0750..=0x077F | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF
+        | 0x0900..=0x09FF | 0xA8E0..=0xA8FF)
+}
+
+/// Draws letters with the device's fonts: a font of them, or None where that can't be.
+pub type Draw<'a> = &'a dyn Fn(&BTreeSet<char>, &str) -> Option<Vec<u8>>;
+
 /// Sets egui's fonts for a language: its own script's font first, the others behind it. `get`
-/// gives a font's bytes by name (None: not available, skipped). Returns the fonts set.
-pub fn install(ctx: &egui::Context, lang: &str, names: &[String], get: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<&'static str> {
+/// gives a font's bytes by name (None: not at hand, skipped); `draw` makes one of the letters that no
+/// font of ours has. Returns the fonts set.
+pub fn install(
+    ctx: &egui::Context,
+    lang: &str,
+    names: &[String],
+    get: &dyn Fn(&str) -> Option<Vec<u8>>,
+    draw: Draw,
+) -> Vec<&'static str> {
     use egui::{FontData, FontDefinitions};
     let mut defs = FontDefinitions::empty();
     let mut text: Vec<String> = Vec::new();
     let mut set = Vec::new();
     for name in needed(lang, names) {
-        let Some(bytes) = get(name) else {
-            log::warn!("font {name} is missing: some letters may not show");
-            continue;
-        };
+        let Some(bytes) = get(name) else { continue };
         defs.font_data.insert(name.to_string(), std::sync::Arc::new(FontData::from_owned(bytes)));
         if name != TITLE {
             text.push(name.to_string());
         }
         set.push(name);
+    }
+    // What only a big font would have, where there is none.
+    let big = set.iter().any(|f| f.starts_with("NotoSans") && !ours(sample(f)));
+    let mut lacking = pav_core::lines::letters();
+    lacking.extend(names.iter().flat_map(|n| n.chars()));
+    lacking.retain(|c| !ours(*c) && !c.is_control());
+    if !big && !lacking.is_empty() {
+        match draw(&lacking, lang) {
+            Some(bytes) => {
+                defs.font_data.insert(DEVICE.to_string(), std::sync::Arc::new(FontData::from_owned(bytes)));
+                text.push(DEVICE.to_string());
+                set.push(DEVICE);
+            }
+            None => log::warn!("{} letters have no font: they may not show", lacking.len()),
+        }
     }
     defs.font_data.insert(BASE.0.to_string(), std::sync::Arc::new(FontData::from_static(BASE.1)));
     text.push(BASE.0.to_string());
@@ -141,5 +188,5 @@ pub fn install(ctx: &egui::Context, lang: &str, names: &[String], get: &dyn Fn(&
 /// Installs the fonts native builds carry.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn install_embedded(ctx: &egui::Context, lang: &str, names: &[String]) -> Vec<&'static str> {
-    install(ctx, lang, names, &|n| embedded(n).map(|b| b.to_vec()))
+    install(ctx, lang, names, &|n| embedded(n).map(|b| b.to_vec()), &|_, _| None)
 }

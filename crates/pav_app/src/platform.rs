@@ -102,6 +102,56 @@ pub fn font(name: &str) -> Option<Vec<u8>> {
     miniz_oxide::inflate::decompress_to_vec_zlib(&packed).ok()
 }
 
+/// A font of `letters` as the device draws them: on a canvas, with its own fonts, in the language's
+/// own shapes (a Chinese and a Japanese reader see one character written in two ways).
+#[cfg(target_arch = "wasm32")]
+pub fn drawn(letters: &std::collections::BTreeSet<char>, lang: &str) -> Option<Vec<u8>> {
+    use pav_ui::traced::{Cell, Drawn, font};
+    use wasm_bindgen::JsCast;
+    const CELL: Cell = Cell { em: 56.0, width: 72, height: 76, left: 7.0, base: 57.0 };
+    const ACROSS: usize = 16;
+    let start = web_time::Instant::now();
+    let page = web_sys::window()?.document()?;
+    let canvas: web_sys::HtmlCanvasElement = page.create_element("canvas").ok()?.dyn_into().ok()?;
+    canvas.set_attribute("lang", lang).ok()?;
+    let (w, h) = (CELL.width * ACROSS, CELL.height * ACROSS);
+    canvas.set_width(w as u32);
+    canvas.set_height(h as u32);
+    // (Drawn by the processor: each sheet is read back at once.)
+    let how = web_sys::ContextAttributes2d::new();
+    how.set_will_read_frequently(true);
+    let pen = canvas.get_context_with_context_options("2d", &how).ok()??;
+    let pen: web_sys::CanvasRenderingContext2d = pen.dyn_into().ok()?;
+    pen.set_font(&format!("600 {}px system-ui, sans-serif", CELL.em));
+    let letters: Vec<char> = letters.iter().copied().collect();
+    let mut out = Vec::with_capacity(letters.len());
+    for sheet in letters.chunks(ACROSS * ACROSS) {
+        pen.clear_rect(0.0, 0.0, w as f64, h as f64);
+        let corner = |i: usize| (i % ACROSS * CELL.width, i / ACROSS * CELL.height);
+        let mut advances = Vec::new();
+        for (i, c) in sheet.iter().enumerate() {
+            let (x, y) = corner(i);
+            let text = c.to_string();
+            // (No wider than its cell, or it would show in the next one.)
+            let most = (CELL.width as f32 - CELL.left) as f64;
+            pen.fill_text_with_max_width(&text, x as f64 + CELL.left as f64, y as f64 + CELL.base as f64, most).ok()?;
+            advances.push((pen.measure_text(&text).ok()?.width() as f32).min(most as f32));
+        }
+        let picture = pen.get_image_data(0.0, 0.0, w as f64, h as f64).ok()?.data();
+        for (i, (letter, advance)) in sheet.iter().zip(advances).enumerate() {
+            let (x, y) = corner(i);
+            let row = |r: usize| (0..CELL.width).map(move |c| ((y + r) * w + x + c) * 4 + 3);
+            let cover = (0..CELL.height).flat_map(row).map(|at| picture[at]).collect();
+            out.push(Drawn { letter: *letter, advance, cover });
+        }
+    }
+    let drew = start.elapsed().as_millis();
+    let bytes = font(&out, CELL);
+    let all = start.elapsed().as_millis();
+    log::info!("{} letters from the device: {} KB, drawn in {drew} ms, traced in {}", out.len(), bytes.len() / 1024, all - drew);
+    Some(bytes)
+}
+
 #[cfg(target_arch = "wasm32")]
 fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);

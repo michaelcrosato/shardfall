@@ -2348,6 +2348,7 @@ dependencies = [
 name = "pav_ui"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "egui",
  "egui-wgpu",
  "glam 0.33.11",
