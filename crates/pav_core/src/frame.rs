@@ -21,6 +21,8 @@ pub struct PuppetFrame {
     pub rig: Option<crate::rig::RigView>,
     /// Colour wash (hit flash, frozen, burning...) and its strength.
     pub tint: Option<([f32; 3], f32)>,
+    /// Leaning as a whole about its feet: a rider, with the vehicle it sits in.
+    pub lean: Option<Quat>,
 }
 
 #[derive(Clone, Debug)]

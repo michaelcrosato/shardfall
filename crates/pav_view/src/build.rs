@@ -823,6 +823,7 @@ pub fn between(was: Option<&RenderObject>, o: &RenderObject, alpha: f32) -> Rend
                 _ => b.rig.clone(),
             },
             tint: b.tint,
+            lean: b.lean.map(|q| a.lean.map_or(q, |was| was.slerp(q, alpha))),
         });
     }
     obj
@@ -1907,13 +1908,15 @@ fn emit_puppet(scene: &mut Scene, def: &PuppetDef, o: &RenderObject, p: &PuppetF
         return;
     }
     let (parts, span) = pav_core::puppet::pose_ex(def, &p.state, p.rig.as_ref(), feet, cam_fwd);
+    // (A seated rider leans as a whole with what they ride.)
+    let lean = |at: Vec3| p.lean.map_or(at, |q| feet + q * (at - feet));
     if let (false, Some((hand, tip))) = (def.weapon.asset.is_empty(), span) {
-        held_asset(scene, &def.weapon.asset, hand, tip, o.id.0);
+        held_asset(scene, &def.weapon.asset, lean(hand), lean(tip), o.id.0);
     }
     for part in parts {
         scene.sdfs.push(SdfInstance {
-            a: part.a,
-            b: part.b,
+            a: lean(part.a),
+            b: lean(part.b),
             ra: part.ra,
             rb: part.rb,
             color: v3(part.color).lerp(tint, wash),
@@ -1966,7 +1969,9 @@ pub fn emit_object(scene: &mut Scene, o: &RenderObject, ov: StyleOverride, now: 
     match v.sway {
         Sway::Grass => scene.meshes.push(grass_tuft(&v.shape, o.pos, o.rot, color, style, material)),
         sway => {
-            let flags = if sway == Sway::Leaves { rs::flags::SWAY } else { 0 };
+            // (The cutaway opens walls: what the player rides stays whole, as they do.)
+            let whole = if o.vehicle.is_some() { rs::flags::NO_CUT } else { 0 };
+            let flags = whole | if sway == Sway::Leaves { rs::flags::SWAY } else { 0 };
             emit_shape(
                 &mut scene.meshes,
                 &mut scene.sdfs,

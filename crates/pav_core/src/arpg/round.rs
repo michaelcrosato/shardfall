@@ -1,9 +1,10 @@
 //! Rounds on the AI Hub (Session Protocol v1, docs/AI_HUB.md): the game's side. A round
 //! starts every player on depth 1 with a fresh hero; every level is built from the round's
-//! seed and its depth alone, so each player's copy has the same levels. The app
+//! seed and its depth alone, so each player's copy has the same levels. The way is down: there
+//! is no portal home, whose trip would cost everyone in a shared world the clock. The app
 //! (`pav_app::round`) runs the round: the hub's clock, scores, ghosts and the shared world.
 
-use super::{Game, Place, hero::Hero};
+use super::{Game, hero::Hero};
 use crate::Sim;
 
 /// The characters by seat: each player's hero looks different.
@@ -20,13 +21,9 @@ pub(crate) fn build_round(sim: &mut Sim, character: &str) {
     super::world::build_level(sim, 1, Some(g));
 }
 
-/// How far a player got: the depth they are on and the monsters they slew.
+/// How far a player got: the deepest level they reached and the monsters they slew.
 pub fn standing(g: &Game) -> (u32, u64) {
-    let depth = match g.place {
-        Place::Level(n) => n,
-        _ => 0,
-    };
-    (depth, g.hero.kills)
+    (g.hero.max_depth, g.hero.kills)
 }
 
 /// A standing as a score the hub ranks: depth first, then kills.

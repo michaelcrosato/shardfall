@@ -159,6 +159,8 @@ pub struct View<'a> {
     pub map_hidden: bool,
     /// Unspent passive points (a badge on the bag).
     pub points: u32,
+    /// The find on offer (`GameUi::find_name`): the use button wears it while nothing is in reach.
+    pub find: Option<(String, Color32)>,
     /// A window or menu covers the game: only the corner buttons show.
     pub covered: bool,
     /// The player is new to a touch screen: what each hand does is written beside it, until it
@@ -677,27 +679,32 @@ impl Touch {
         p.circle_filled(b, 8.0 * k, Color32::from_black_alpha(200));
         p.text(b, Align2::CENTER_CENTER, format!("{}", h.potions), FontId::proportional(10.0 * k), Color32::WHITE);
         place(Control::Potion, pp, r);
-        // Use: only when something is in reach, named for what it does, next on the row.
-        if let Some(s) = g.near.and_then(|i| g.spots.get(i)) {
-            use pav_core::arpg::SpotKind as K;
-            let what = match s.kind {
-                K::Vendor => pav_core::t!("spot.button.trade"),
-                K::Stash => pav_core::t!("spot.button.stash"),
-                K::Portal => pav_core::t!("spot.button.travel"),
-                K::Exhibit => pav_core::t!("spot.button.examine"),
-                K::Exit => pav_core::t!("spot.button.descend"),
-                K::Gamble => pav_core::t!("spot.button.gamble"),
-                K::Alchemist => pav_core::t!("spot.button.brew"),
-                K::Chest => pav_core::t!("spot.button.chest"),
-                K::Hero => pav_core::t!("spot.button.hero"),
-                K::Gate => pav_core::t!("spot.button.gate"),
-            };
+        // Use: only when something is in reach or there is a find to wear, named for what it does,
+        // next on the row.
+        use pav_core::arpg::SpotKind as K;
+        let near = g.near.and_then(|i| g.spots.get(i)).map(|s| match s.kind {
+            K::Vendor => pav_core::t!("spot.button.trade"),
+            K::Stash => pav_core::t!("spot.button.stash"),
+            K::Portal => pav_core::t!("spot.button.travel"),
+            K::Exhibit => pav_core::t!("spot.button.examine"),
+            K::Exit => pav_core::t!("spot.button.descend"),
+            K::Gamble => pav_core::t!("spot.button.gamble"),
+            K::Alchemist => pav_core::t!("spot.button.brew"),
+            K::Chest => pav_core::t!("spot.button.chest"),
+            K::Hero => pav_core::t!("spot.button.hero"),
+            K::Gate => pav_core::t!("spot.button.gate"),
+        });
+        if let Some(what) = near.or_else(|| v.find.as_ref().map(|_| pav_core::t!("spot.button.wear"))) {
             let w = (pav_core::lines::width(&what) as f32 * 8.5 + 34.0) * k;
             let rect = Rect::from_center_size(pp + EVec2::new(-34.0 * k - w * 0.5, 0.0), EVec2::new(w, 38.0 * k));
             let alpha = if down(Control::Use).is_some() { 255 } else { 225 };
             p.rect_filled(rect, 19.0 * k, Color32::from_rgba_unmultiplied(255, 214, 140, alpha));
             p.text(rect.center(), Align2::CENTER_CENTER, what, FontId::proportional(15.0 * k), Color32::from_rgb(30, 22, 12));
             placed.push(Placed { control: Control::Use, rect, round: false, top: false });
+            if let Some((name, color)) = v.find.as_ref().filter(|_| g.near.is_none()) {
+                let at = rect.right_top() - EVec2::new(0.0, 6.0 * k);
+                crate::arpg_ui::text(p, at, Align2::RIGHT_BOTTOM, name, FontId::proportional(14.0 * k), *color);
+            }
         }
     }
 }

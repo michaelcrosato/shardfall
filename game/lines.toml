@@ -349,6 +349,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hud.map_key" = "{key:map}: map"
 "hud.mechanic" = "{name}: {hint}"
 "hud.sealed" = "The way down is sealed: slay {boss}"
+"hud.wear" = "{key:use}: wear {item}"
+"spot.button.wear" = "Wear"
 "hud.goal.exit" = "Find the way down"
 "hud.goal.town" = "Take the portal down to level {depth}"
 "bounty.goal" = "Bounty: {what}  {done}/{need}"
@@ -393,6 +395,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 
 # What can't be done, floating over the hero.
 "error.trial" = "There is no way out of a trial but through it"
+"error.round" = "No way home in a round: go down"
 "error.vendor_sell" = "Find a vendor to sell"
 "error.vendor_buy" = "Find a vendor to buy"
 "error.bag_full" = "Inventory full"
@@ -902,6 +905,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hud.level_up" = "Big, in the middle of the screen, when the hero gains a level."
 "hud.fell" = "Big, in the middle of the screen when the hero dies: seconds until they rise again."
 "hud.points" = "Above the experience bar: passive tree points to spend, and the key that opens the tree."
+"hud.wear" = "Over the skill bar: the hero has found something better than what they wear, and one press puts it on. {item} is its name, {key:use} the key to press."
+"spot.button.wear" = "On a touch screen, the button that puts on something better the hero has found (its name stands over the button). One word."
 "hud.goal.exit" = "Top left on a level, under its name: what to do. Every level has a way down to the next."
 "bounty.goal" = "Under the goal on a level: a small task with a reward. {what} is one of the bounty.* lines, {done} and {need} numbers: 'Bounty: slay 25 monsters  7/25'."
 "bounty.done" = "Banner when the task is finished; the reward drops at the hero's feet."

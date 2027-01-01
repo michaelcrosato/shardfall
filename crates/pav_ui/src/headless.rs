@@ -5,8 +5,11 @@
 
 use egui::{Pos2, Rect, Shape};
 use glam::Mat4;
+use pav_core::InputFrame;
+use pav_core::arpg::combat::Team;
 use pav_core::arpg::{GameCmd, GameFrame};
 use pav_core::frame::HudFrame;
+use pav_core::input::buttons;
 use serde::Serialize;
 
 use crate::Device;
@@ -45,6 +48,8 @@ pub struct Drawn {
     pub plaza: Option<&'static str>,
     /// The row of a `games` game's own menu that was clicked, and which way it was turned.
     pub choice: Option<(u8, i8)>,
+    /// What a tap on a touch control presses, for the caller to step with.
+    pub press: InputFrame,
 }
 
 /// What is on screen, as text.
@@ -241,8 +246,9 @@ impl Headless {
                     let covered = self.game.any_open();
                     let own = crate::touch::hook_buttons(hud_lines);
                     let look = hud_lines.screen.as_ref().is_some_and(|s| s.mouse_look);
-                    self.touch
-                        .draw(&ctx, &View { game, auto_attack: true, map_hidden, points, covered, hints: false, own, look });
+                    let find = game.and_then(|g| self.game.find_name(g));
+                    let view = View { game, auto_attack: true, map_hidden, points, find, covered, hints: false, own, look };
+                    self.touch.draw(&ctx, &view);
                 }
                 if self.title && hud_lines.plaza.is_some() {
                     crate::splash::Splash::shown().ui(&ctx, 0.0, self.device);
@@ -255,11 +261,39 @@ impl Headless {
             textures.append(std::mem::take(&mut out.textures_delta));
             output = Some(out);
         }
+        // A tap on the touch controls: a finger down and up there, as the window hears it.
+        let mut press = InputFrame::default();
+        if let Some(at) = input.click.filter(|_| touch) {
+            press = self.tap(&ctx, at, game, &mut commands);
+        }
         let output = output.unwrap();
         let reading = scaled(self.read(&output, screen, layers), zoom);
         let pixels_per_point = output.pixels_per_point;
         let primitives = ctx.tessellate(output.shapes, pixels_per_point);
-        Drawn { paint: Paint { primitives, textures, pixels_per_point }, reading, commands, plaza, choice }
+        Drawn { paint: Paint { primitives, textures, pixels_per_point }, reading, commands, plaza, choice, press }
+    }
+
+    fn tap(&mut self, ctx: &egui::Context, at: Pos2, game: Option<&GameFrame>, commands: &mut Vec<GameCmd>) -> InputFrame {
+        use crate::touch::Control as C;
+        self.touch.down(0, at, ctx.layer_id_at(at));
+        self.touch.up(0, at, false);
+        let hero = game.and_then(|g| Some((g, g.actors.iter().find(|a| a.team == Team::Hero)?.feet, 0.0)));
+        let it = self.touch.intent(hero, |v| glam::Vec2::new(v.x, -v.y), false);
+        for c in &it.ui {
+            match c {
+                C::Bag if self.game.any_open() => self.game.close_all(),
+                C::Bag => self.game.inventory = true,
+                C::Map => self.touch.swipes.restore(egui::Id::new("minimap")),
+                _ => {}
+            }
+        }
+        let mut press = InputFrame { held: it.held, pressed: it.pressed, aim: it.aim, ..Default::default() };
+        if let Some(g) = game.filter(|_| it.pressed & buttons::INTERACT != 0) {
+            commands.extend(self.game.interact(g));
+            press.held &= !buttons::INTERACT;
+            press.pressed &= !buttons::INTERACT;
+        }
+        press
     }
 
     /// What `out` shows: the windows' text (`layers`, from `window_layers`), and the rest as HUD.

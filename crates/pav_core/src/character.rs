@@ -387,6 +387,9 @@ pub struct Character {
     /// wanted one, and how far a knockback slides.
     #[serde(default)]
     pub slide: f32,
+    /// Belts and winds don't carry it (a boss).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub heavy: bool,
     /// Asleep: the character's step does nothing (no thinking, moving or animating) until its
     /// game clears this. For crowds nobody is near: a level's far monsters.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -521,12 +524,23 @@ pub fn tick(
     };
     let mut center = if ch.ahead { ent.pos } else { st.physics.bodies[body_h].translation() };
     if let Some(vid) = ch.riding {
-        // Seated: follow the vehicle (feet at its bottom), no movement of our own.
-        match st.entities.get(vid).map(|v| (v.pos, v.vehicle.as_ref().map(|x| x.def.size.y).unwrap_or(0.5), v.body)) {
-            Some((vpos, half_y, vbody)) => {
-                let seat = vpos + Vec3::Y * (ch.height() * 0.5 - half_y);
+        // Seated: along with the vehicle, no movement of our own.
+        let seat = st.entities.get(vid).and_then(|e| {
+            let v = e.vehicle.as_ref()?;
+            Some((v.rider_at(id, ch.height(), e.pos, e.rot), e.rot, v.sitting(id), e.body))
+        });
+        match seat {
+            Some((seat, rot, clip, vbody)) => {
                 ch.vel = vbody.and_then(|h| st.physics.bodies.get(h)).map(|b| b.linvel()).unwrap_or(Vec3::ZERO);
                 ch.grounded = true;
+                let f = rot * Vec3::Z;
+                ch.facing = f.x.atan2(f.z);
+                if let Some(clip) = clip {
+                    // Seen in its seat: sitting, as the vehicle turns and leans.
+                    ch.anim.facing = ch.facing;
+                    ch.anim.play_clip(crate::clips::find_cached(clip), crate::clips::QUICK, 1.0);
+                    ch.anim.update(puppet, &AnimInput { grounded: true, facing: ch.facing, ..Default::default() }, dt);
+                }
                 if let Some(b) = st.physics.bodies.get_mut(body_h) {
                     b.set_next_kinematic_translation(seat);
                 }
@@ -647,7 +661,13 @@ pub fn tick(
     for (_, z) in st.statics.zones_at(feet0 + Vec3::Y * 0.05) {
         match z.kind {
             ZoneKind::Water => ch.water_depth = ch.water_depth.max(z.max.y - feet0.y),
-            ZoneKind::Conveyor => conveyor += z.conveyor_velocity(),
+            // (Where two overlap the faster one carries, not both: their sum could outrun anyone.)
+            ZoneKind::Conveyor if !ch.heavy => {
+                let v = z.conveyor_velocity();
+                if v.length_squared() > conveyor.length_squared() {
+                    conveyor = v;
+                }
+            }
             ZoneKind::Bounce => bounce = bounce.max(z.speed),
             _ => {}
         }

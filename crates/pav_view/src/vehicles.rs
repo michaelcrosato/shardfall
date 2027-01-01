@@ -1,6 +1,7 @@
 //! Drawing vehicles: the body comes from the entity's visual; this adds the cabin, wheels and
-//! lights of a car (plus tyre smoke while it slides), or the cockpit, tail, rotors and skids of a
-//! helicopter.
+//! lights of a car (plus tyre smoke while it slides), the cockpit, tail, rotors and skids of a
+//! helicopter, or the bow, rails and motor of a boat (and its wake). Seats in the open
+//! (`VehicleDef::seats`) take the cabin's place.
 
 use glam::{Quat, Vec3};
 use pav_core::color::Color;
@@ -58,20 +59,36 @@ pub fn emit_vehicle(scene: &mut Scene, o: &RenderObject, v: &VehicleView, style:
     let accent = hex(&v.accent, "#2b2f3a");
     let mut lights = Vec::new();
     let mut part = |scene: &mut Scene, shape: Shape, pos: Vec3, r: Quat, color: Vec3, emissive: f32| {
-        emit_shape(&mut scene.meshes, &mut scene.sdfs, &mut lights, &shape, pos, r, color, emissive, style, group, 0, 0);
+        let whole = rs::flags::NO_CUT;
+        emit_shape(&mut scene.meshes, &mut scene.sdfs, &mut lights, &shape, pos, r, color, emissive, style, group, whole, 0);
     };
+    // Seats in the open: a cushion and a back each, and before the first a wheel on its column.
+    for (i, seat) in v.seats.iter().enumerate() {
+        let at = o.pos + rot * *seat;
+        part(scene, Shape::RoundedBox { half: Vec3::new(0.24, 0.05, 0.22), radius: 0.04 }, at - up * 0.06, rot, accent, 0.0);
+        let back = at - fwd * 0.27 + up * 0.22;
+        let tipped = rot * Quat::from_rotation_x(-0.18);
+        part(scene, Shape::RoundedBox { half: Vec3::new(0.24, 0.3, 0.05), radius: 0.04 }, back, tipped, accent, 0.0);
+        if i == 0 {
+            let tilt = rot * Quat::from_rotation_x(1.05);
+            let wheel = at + fwd * 0.43 + up * 0.3;
+            part(scene, Shape::Cylinder { half_height: 0.02, radius: 0.19 }, wheel, tilt, Vec3::splat(0.1), 0.0);
+        }
+    }
     match v.kind {
         VehicleKind::Car => {
-            // Cabin with dark glass, set back a little.
-            let cabin = o.pos + up * (h.y * 1.55) - fwd * (h.z * 0.12);
-            part(
-                scene,
-                Shape::RoundedBox { half: Vec3::new(h.x * 0.82, h.y * 0.7, h.z * 0.46), radius: h.y * 0.35 },
-                cabin,
-                rot,
-                accent,
-                0.0,
-            );
+            if v.seats.is_empty() {
+                // Cabin with dark glass, set back a little.
+                let cabin = o.pos + up * (h.y * 1.55) - fwd * (h.z * 0.12);
+                part(
+                    scene,
+                    Shape::RoundedBox { half: Vec3::new(h.x * 0.82, h.y * 0.7, h.z * 0.46), radius: h.y * 0.35 },
+                    cabin,
+                    rot,
+                    accent,
+                    0.0,
+                );
+            }
             // Wheels: cylinders turned onto the axle, spinning, front ones steering.
             let wr = (h.y * 1.1).max(0.25);
             for (i, (c, spin, steer)) in v.wheels.iter().enumerate() {
@@ -130,7 +147,7 @@ pub fn emit_vehicle(scene: &mut Scene, o: &RenderObject, v: &VehicleView, style:
                 color: body,
                 emissive: 0.0,
                 style,
-                flags: 0,
+                flags: rs::flags::NO_CUT,
                 group,
                 material: 0,
             });
@@ -154,7 +171,7 @@ pub fn emit_vehicle(scene: &mut Scene, o: &RenderObject, v: &VehicleView, style:
                 color: Vec3::splat(0.25),
                 emissive: 0.0,
                 style,
-                flags: 0,
+                flags: rs::flags::NO_CUT,
                 group,
                 material: 0,
             });
@@ -173,7 +190,7 @@ pub fn emit_vehicle(scene: &mut Scene, o: &RenderObject, v: &VehicleView, style:
                     color: accent,
                     emissive: 0.0,
                     style,
-                    flags: 0,
+                    flags: rs::flags::NO_CUT,
                     group,
                     material: 0,
                 });
@@ -187,7 +204,7 @@ pub fn emit_vehicle(scene: &mut Scene, o: &RenderObject, v: &VehicleView, style:
                         color: accent,
                         emissive: 0.0,
                         style,
-                        flags: 0,
+                        flags: rs::flags::NO_CUT,
                         group,
                         material: 0,
                     });
@@ -196,6 +213,60 @@ pub fn emit_vehicle(scene: &mut Scene, o: &RenderObject, v: &VehicleView, style:
             // Beacon.
             let blink = if v.driven && (v.rotor * 0.3).sin() > 0.6 { 0.5 } else { 0.1 };
             part(scene, Shape::Sphere { radius: 0.07 }, o.pos - up * (h.y * 0.9), rot, Vec3::new(1.0, 0.15, 0.1), blink);
+        }
+        VehicleKind::Boat => {
+            // The bow: the sides run together ahead of the hull, rising a little.
+            let stem = o.pos + fwd * (h.z * 1.42) + up * (h.y * 0.75);
+            let mut rail = |a: Vec3, b: Vec3, r: f32, color: Vec3| {
+                scene.sdfs.push(rs::SdfInstance {
+                    a,
+                    b,
+                    ra: r,
+                    rb: r,
+                    color,
+                    emissive: 0.0,
+                    style,
+                    flags: rs::flags::NO_CUT,
+                    group,
+                    material: 0,
+                });
+            };
+            for s in [-1.0f32, 1.0] {
+                let side = right * (s * h.x * 0.9);
+                for (y, r, c) in [(0.95, 0.07, accent), (0.35, 0.17, body), (-0.3, 0.17, body)] {
+                    let low = (0.95 - y) * 0.16;
+                    let (stern, mid) = (-fwd * (h.z * 0.95), fwd * (h.z * 0.82));
+                    let at = o.pos + side + up * (h.y * y);
+                    rail(at + stern, at + mid, r, c);
+                    rail(at + mid, stem - fwd * (h.z * low) - up * (h.y * (0.95 - y)), r, c);
+                }
+            }
+            // The foredeck's planks between them.
+            let deck = o.pos + fwd * (h.z * 1.0) + up * (h.y * 0.7);
+            part(scene, Shape::Box { half: Vec3::new(h.x * 0.55, 0.03, h.z * 0.18) }, deck, rot, accent, 0.0);
+            // The motor at the stern.
+            let motor = o.pos - fwd * (h.z * 1.06) + up * (h.y * 0.9);
+            part(scene, Shape::RoundedBox { half: Vec3::new(0.17, 0.2, 0.2), radius: 0.08 }, motor, rot, Vec3::splat(0.12), 0.0);
+            part(scene, Shape::Box { half: Vec3::new(0.05, 0.4, 0.08) }, motor - up * 0.5, rot, Vec3::splat(0.16), 0.0);
+            // The wake: foam thrown from the bow, and left behind.
+            if particles && v.way.abs() > 1.5 {
+                let fast = (v.way.abs() / 10.0).min(1.4);
+                for (at, out) in [
+                    (o.pos + fwd * (h.z * 0.95) + right * (h.x * 0.9), right),
+                    (o.pos + fwd * (h.z * 0.95) - right * (h.x * 0.9), -right),
+                    (o.pos - fwd * (h.z * 1.1), -fwd),
+                ] {
+                    let (mut b, _) = crate::fx::preset("fountain");
+                    b.pos = at - up * (h.y * 0.5);
+                    b.count = (fast * 2.5).ceil() as u32;
+                    b.size = (0.12, 0.45);
+                    b.life = (0.35, 0.8);
+                    b.vel = out * (1.2 * fast) + Vec3::Y * (1.1 * fast);
+                    b.color0 = glam::Vec4::new(0.95, 0.98, 1.0, 0.55);
+                    b.color1 = glam::Vec4::new(0.9, 0.96, 1.0, 0.0);
+                    scene.particles.push(b);
+                }
+            }
         }
     }
     scene.point_lights.extend(lights);

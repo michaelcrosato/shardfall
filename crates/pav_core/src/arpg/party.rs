@@ -31,6 +31,10 @@ pub struct PartyMember {
     /// This tick's input.
     #[serde(default)]
     pub input: InputFrame,
+    /// They share the first player's screen: no windows of their own, so their hero grows by
+    /// itself (`Hero::grow`), and what they pick up and don't wear goes to the first player.
+    #[serde(default)]
+    pub local: bool,
     /// Their bags as shown (`Game::inv_cache`), and how often they changed.
     #[serde(default)]
     pub inv_rev: u64,
@@ -140,6 +144,7 @@ impl Sim {
             id: None,
             respawn: 0.0,
             input: InputFrame::default(),
+            local: false,
             inv_rev: 0,
             inv_cache: None,
         });
@@ -168,16 +173,44 @@ impl Sim {
         self.state.game = Some(g);
     }
 
-    /// A party member at `level` (a local player joining a hero of that level), healed.
+    /// A party member who shares the first player's screen, at their hero's `level`: dressed for
+    /// it, their passives taken, healed.
     pub fn set_party_level(&mut self, seat: u32, level: u32) {
         self.note(|| Act::Level(seat, level));
         let Some(mut g) = self.state.game.take() else { return };
         if let Some(i) = g.party.iter().position(|m| m.seat == seat) {
-            g.party[i].hero.level = level.max(1);
-            g.party[i].hero.xp = 0.0;
+            let d = super::data::data();
+            let m = &mut g.party[i];
+            (m.local, m.hero.level, m.hero.xp) = (true, level.max(1), 0.0);
+            m.hero.gear_up(&d);
+            m.hero.grow(&d);
             g.with_member(self, i, |g, sim| refresh_hero(sim, g, true));
         }
         self.state.game = Some(g);
+    }
+}
+
+impl Game {
+    /// A player on the first player's screen, after their pickups: they wear what is better for
+    /// them and spend their points; the rest of what they found is the first player's.
+    pub(crate) fn look_after(&mut self, sim: &mut Sim, i: usize) {
+        let m = &mut self.party[i];
+        if !m.local || (m.hero.inventory.is_empty() && m.hero.points() == 0) {
+            return;
+        }
+        let changed = m.hero.grow(&super::data::data());
+        let mut moved = false;
+        while !self.hero.bag_full() && !self.party[i].hero.inventory.is_empty() {
+            let it = self.party[i].hero.inventory.remove(0);
+            self.hero.stow(it);
+            moved = true;
+        }
+        if moved {
+            self.inv_changed();
+        }
+        if changed {
+            self.with_member(sim, i, |g, sim| refresh_hero(sim, g, false));
+        }
     }
 }
 

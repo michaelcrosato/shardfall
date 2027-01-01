@@ -14,7 +14,7 @@ use crate::sim::Sim;
 impl Sim {
     /// Drives kinematic bodies to `pos`/`rot` over the next physics step (or moves visual-only
     /// entities directly).
-    fn drive(&mut self, id: EntityId, pos: Vec3, rot: Quat, dt: f32) {
+    fn carry(&mut self, id: EntityId, pos: Vec3, rot: Quat, dt: f32) {
         let Some(e) = self.state.entities.get_mut(id) else { return };
         match e.body.and_then(|h| self.state.physics.bodies.get_mut(h)) {
             Some(b) if !b.is_dynamic() => {
@@ -58,7 +58,7 @@ impl Sim {
                 Behavior::Move(mut m) => {
                     let (o, q) = *m.origin.get_or_insert((epos, erot));
                     let target = o + q * m.offset * m.amount(t);
-                    self.drive(id, target, q, dt);
+                    self.carry(id, target, q, dt);
                     if let Some(e) = self.state.entities.get_mut(id) {
                         e.behavior = Behavior::Move(m);
                     }
@@ -69,7 +69,7 @@ impl Sim {
                     let q = Quat::from_axis_angle(axis, r.angle(t));
                     let pivot = o + q0 * r.pivot;
                     let pos = pivot + q * (o - pivot);
-                    self.drive(id, pos, q * q0, dt);
+                    self.carry(id, pos, q * q0, dt);
                     if let Some(e) = self.state.entities.get_mut(id) {
                         e.behavior = Behavior::Rotate(r);
                     }

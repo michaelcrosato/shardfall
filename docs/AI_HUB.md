@@ -43,8 +43,9 @@ that is not the player's own shows "✕ Join"; Cross or Options there adds a her
 shared world's party, at the hero's level: Kestrel, Ysolde, then the Wanderer), and holding
 Options takes it out again. A game of the hook with `Game::SEATS` has the same with nothing to write. The camera frames the party and draws back as it spreads, and a
 player who strays too far is brought back beside the hero, so everyone stays in view. Local
-players fight, pick up gold and level up; trading and the hero's windows stay the hero's. In a
-session the hub's own modes play instead.
+players fight and level up; they have no windows, so their heroes are dressed for their level, spend
+their points and wear what is better by themselves, and the rest of what they find goes to the
+hero's bag. In a session the hub's own modes play instead.
 
 ## The player's settings
 In 52in1 the game finds the player's settings at `window.AIHubSettings` (the hub's companion
@@ -207,6 +208,8 @@ twice).
   plays. Before the start a copy only clears its frame: the card covers it, and the hub's test
   loads up to four copies on one machine, which must all be ready within 20 seconds.
 - **The end.** On `end` the game stops: no input, no sound, nothing sent.
+- **The way is down.** A round has no portal home and no way to town, which would take a whole party
+  out of the level; what counts is the deepest level reached.
 - **Logic apart from drawing.** The round (the hub's events, the player's input out, the world's
   ticks, reports) runs every frame and, in the browser, every 50 ms between frames too
   (`App::tick_round`), so a copy whose drawing falls behind keeps its round and its traffic on

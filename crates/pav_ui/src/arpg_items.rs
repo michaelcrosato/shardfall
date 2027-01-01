@@ -40,7 +40,14 @@ pub struct GameUi {
     chose: Option<(u8, Option<u64>)>,
     /// A tool for the app to open: the Pavilion Gate leads to the pavilion (`Tool::Tour`).
     pub tool: Option<crate::tools::Tool>,
+    /// The find on offer (`InvView::finds`): one press of the use button wears it while nothing is
+    /// in reach. And when each was first offered (egui's clock): one left alone goes away.
+    pub offer: Option<(u32, EquipSlot)>,
+    offered: std::collections::BTreeMap<u32, f64>,
 }
+
+/// Seconds a find is offered: until well after the fight it dropped in.
+const OFFER_TIME: f64 = 25.0;
 
 /// Where a picked item is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -478,8 +485,28 @@ impl GameUi {
             if matches!(s.kind, SpotKind::Vendor | SpotKind::Stash | SpotKind::Gamble) && self.panel.is_some() {
                 self.inventory = true;
             }
+            return None;
         }
-        None
+        self.offer.take().map(|(id, to)| GameCmd::EquipTo(id, to.index() as u8))
+    }
+
+    /// The name of the find on offer and its colour (the touch screen's use button wears it).
+    pub fn find_name(&self, g: &GameFrame) -> Option<(String, Color32)> {
+        let it = g.inv.as_ref()?.inventory.iter().find(|i| Some(i.id) == self.offer.map(|o| o.0))?;
+        Some((lines::item_name(&data(), it), rarity_color(it.rarity)))
+    }
+
+    /// The find to offer now: the best one not yet passed over, while the hero is free to put it on.
+    fn find(&mut self, ctx: &egui::Context, g: &GameFrame, inv: &InvView) -> Option<(u32, EquipSlot)> {
+        if g.trial.is_some() || g.near.is_some() || self.any_open() || g.hero.as_ref().is_none_or(|h| h.dead) {
+            return None;
+        }
+        let now = ctx.input(|i| i.time);
+        self.offered.retain(|id, _| inv.finds.iter().any(|f| f.0 == *id));
+        let fresh = |id: u32| self.offered.get(&id).is_none_or(|t| now - t < OFFER_TIME);
+        let f = inv.finds.iter().copied().find(|f| fresh(f.0))?;
+        self.offered.entry(f.0).or_insert(now);
+        Some(f)
     }
 
     /// Draws the windows and labels; returns the commands the player gave.
@@ -504,6 +531,15 @@ impl GameUi {
         // panel that closed or stopped asking never decides it.
         ctx.data_mut(|d| d.remove::<egui::Id>(egui::Id::new(crate::padnav::FOCUS)));
         let Some(inv) = g.inv.clone() else { return out };
+        self.offer = self.find(ctx, g, &inv);
+        if let Some((name, color)) = self.find_name(g).filter(|_| !self.touch) {
+            // Over the skill bar, and over the points to spend.
+            let up = if inv.points > 0 { 124.0 } else { 100.0 };
+            let at = ctx.content_rect().center_bottom() - EVec2::new(0.0, up);
+            if prompt_button(ctx, egui::Id::new("wear"), at, &pav_core::t_rich!("hud.wear", item = name), color) {
+                out.extend(self.interact(g));
+            }
+        }
         if self.inventory {
             self.inventory_window(ctx, &d, &inv, &mut out);
         }
@@ -728,7 +764,7 @@ impl GameUi {
                 egui::Grid::new("bag").spacing(EVec2::splat(4.0)).min_col_width(size).show(ui, |ui| {
                     for i in 0..pav_core::arpg::hero::INVENTORY_SIZE {
                         let it = inv.inventory.get(i);
-                        let better = it.is_some_and(|it| is_upgrade(d, inv, it));
+                        let better = it.is_some_and(|it| inv.finds.iter().any(|f| f.0 == it.id));
                         let resp = cell(ui, d, it, size, "", better);
                         if let Some(it) = it {
                             if touch && resp.clicked() {
@@ -850,7 +886,8 @@ impl GameUi {
                     for (i, it) in inv.vendor.iter().enumerate() {
                         let price = pav_core::arpg::cmd::buy_price(it);
                         ui.vertical(|ui| {
-                            let resp = cell(ui, d, Some(it), size, "", is_upgrade(d, inv, it));
+                            let resp =
+                                cell(ui, d, Some(it), size, "", pav_core::arpg::items::upgrade(&inv.equipment, it, d).is_some());
                             let afford = inv.gold >= price;
                             ui.label(RichText::new(format!("{price}")).small().color(if afford {
                                 Color32::from_rgb(255, 205, 70)
@@ -1181,13 +1218,21 @@ impl GameUi {
     }
 }
 
-/// An item that beats what's worn in its slot (by value of its stats: a rough guide).
-fn is_upgrade(d: &Data, inv: &InvView, it: &Item) -> bool {
-    let score = |i: &Item| i.score(d);
-    match worn_for(inv, d, it) {
-        Some(w) => score(it) > score(w) * 1.08,
-        None => true,
-    }
+/// A prompt that is a button too: the mouse clicks what the key or the pad's button does.
+fn prompt_button(ctx: &egui::Context, id: egui::Id, at: Pos2, text: &str, color: Color32) -> bool {
+    let p = ctx.layer_painter(egui::LayerId::background());
+    let style = crate::controls::current().1;
+    let w = crate::glyph::rich_width(&p, text, 15.0, &crate::controls::current_glyphs, style) + 16.0;
+    let rect = Rect::from_center_size(at, EVec2::new(w, 26.0));
+    let area = egui::Area::new(id).fixed_pos(rect.min).order(egui::Order::Background).interactable(true);
+    let shown = area.show(ctx, |ui| {
+        let (r, resp) = ui.allocate_exact_size(rect.size(), Sense::click());
+        let bg = if resp.hovered() { Color32::from_black_alpha(220) } else { Color32::from_black_alpha(120) };
+        ui.painter().rect_filled(r, 6.0, bg);
+        crate::arpg_ui::rich(ui.painter(), r.center(), Align2::CENTER_CENTER, text, 15.0, color);
+        resp.clicked()
+    });
+    shown.inner
 }
 
 fn character_window(ctx: &egui::Context, open: &mut bool, inv: &InvView, g: &GameFrame, touch: bool) {
@@ -1710,19 +1755,19 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
         });
     }
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("spot_labels")));
+    let intro = g.level.as_ref().is_some_and(|l| l.time < crate::arpg_ui::intro_time(touch));
     for (i, s) in g.spots.iter().enumerate() {
         let Some(at) = proj.to_screen(s.pos + Vec3::Y * 2.5) else { continue };
-        let name = spot_name(&s.name);
         let near = g.near == Some(i);
         let c = if near { Color32::from_rgb(255, 225, 150) } else { Color32::from_rgb(200, 190, 170) };
-        p.text(
-            at + EVec2::new(1.0, 1.0),
-            Align2::CENTER_CENTER,
-            &name,
-            FontId::proportional(15.0),
-            Color32::from_black_alpha(200),
-        );
-        p.text(at, Align2::CENTER_CENTER, &name, FontId::proportional(15.0), c);
+        let name = p.layout_no_wrap(spot_name(&s.name), FontId::proportional(15.0), c);
+        // (A place farther off is named once the level has been, and where its name fits.)
+        let rect = Rect::from_center_size(at, name.size());
+        if !near && (intro || !ctx.content_rect().contains_rect(rect)) {
+            continue;
+        }
+        p.galley_with_override_text_color(rect.min + EVec2::splat(1.0), name.clone(), Color32::from_black_alpha(200));
+        p.galley(rect.min, name, c);
         if near && !touch {
             let what = match s.kind {
                 SpotKind::Vendor => t!("spot.verb.trade"),
@@ -1736,32 +1781,9 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
                 SpotKind::Hero => t!("spot.verb.hero"),
                 SpotKind::Gate => t!("tools.gate.use"),
             };
-            // The prompt is a button too: the mouse clicks the place it stands by, as the key
-            // or the pad's button uses it.
             let text = pav_core::t_rich!("spot.hint", action = what);
-            let style = crate::controls::current().1;
-            let w = crate::glyph::rich_width(&p, &text, 15.0, &crate::controls::current_glyphs, style) + 16.0;
-            let rect = Rect::from_center_size(at + EVec2::new(0.0, 21.0), EVec2::new(w, 26.0));
-            egui::Area::new(egui::Id::new(("spot_use", i)))
-                .fixed_pos(rect.min)
-                .order(egui::Order::Background)
-                .interactable(true)
-                .show(ctx, |ui| {
-                    let (r, resp) = ui.allocate_exact_size(rect.size(), Sense::click());
-                    let bg = if resp.hovered() { Color32::from_black_alpha(220) } else { Color32::from_black_alpha(120) };
-                    ui.painter().rect_filled(r, 6.0, bg);
-                    crate::arpg_ui::rich(
-                        ui.painter(),
-                        r.center(),
-                        Align2::CENTER_CENTER,
-                        &text,
-                        15.0,
-                        Color32::from_white_alpha(235),
-                    );
-                    if resp.clicked() {
-                        *spot_clicked = true;
-                    }
-                });
+            let at = at + EVec2::new(0.0, 21.0);
+            *spot_clicked |= prompt_button(ctx, egui::Id::new(("spot_use", i)), at, &text, Color32::from_white_alpha(235));
         }
     }
 }

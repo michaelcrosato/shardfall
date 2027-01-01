@@ -373,7 +373,7 @@ fn the_boss_keeps_to_its_room() {
     // hero out stood against a wall wherever it lost them, with the exit sealed (level 7 stalled
     // the campaign bot that way, waiting by the exit).
     let mut sim = level_sim(7, 1);
-    let lv = level(&sim);
+    let lv = level(&sim).clone();
     let boss = lv.boss.unwrap();
     let lair = lv.layout.rooms[lv.layout.exit].rect;
     let start = lv.layout.rooms[0].rect.center();
@@ -386,6 +386,61 @@ fn the_boss_keeps_to_its_room() {
     let at = feet_of(&sim, boss);
     assert!(!game(&sim).actors[&boss].brain.as_ref().unwrap().aggro, "it let the hero go");
     assert!(lair.contains(glam::Vec2::new(at.x, at.z)), "it stays in its room: {at}");
+    // Met at the door it stays inside, and no wind takes it out of it.
+    let door = lv.layout.corridors.iter().find_map(|c| {
+        let c = c.rect.center();
+        ((c.x - lair.center().x).abs() + (c.y - lair.center().y).abs() < 30.0).then_some(c)
+    });
+    let door = door.expect("a corridor to its room");
+    for _ in 0..8 {
+        let by_the_door = Vec3::new(door.x, 0.05, door.y).lerp(feet_of(&sim, boss), 0.2);
+        put_hero(&mut sim, by_the_door);
+        sim.run(60, &InputFrame::default());
+        let at = feet_of(&sim, boss);
+        assert!(lair.shrink(-1.5).contains(glam::Vec2::new(at.x, at.z)), "it stays by its door: {at}");
+    }
+    // Out of it all the same (a leap), it is home once nobody is there to see.
+    sim.set_position(boss, Vec3::new(door.x, 0.05, door.y));
+    put_hero(&mut sim, Vec3::new(start.x, 0.05, start.y));
+    sim.run(5, &InputFrame::default());
+    let at = feet_of(&sim, boss);
+    assert!(lair.contains(glam::Vec2::new(at.x, at.z)), "it went home: {at}");
+}
+
+/// Where a room's wind and a corridor's overlap they blow as one: together they outran the hero,
+/// who could not walk in (level 5, seed 5).
+#[test]
+fn every_wind_can_be_walked_against() {
+    use pav_core::arpg::mechanics::FeatureKind;
+    let mut met = 0;
+    for seed in 1..=6 {
+        let mut sim = level_sim(5, seed);
+        let lv = level(&sim).clone();
+        let winds: Vec<_> = lv
+            .features
+            .iter()
+            .filter_map(|f| match f.kind {
+                FeatureKind::Wind { min, max, dir, .. } => Some((min, max, dir)),
+                _ => None,
+            })
+            .collect();
+        for (i, a) in winds.iter().enumerate() {
+            for b in &winds[i + 1..] {
+                let (min, max) = (a.0.max(b.0), a.1.min(b.1));
+                if max.x - min.x < 1.0 || max.y - min.y < 1.0 || a.2.dot(b.2) < 0.5 {
+                    continue;
+                }
+                met += 1;
+                let c = (min + max) * 0.5;
+                put_hero(&mut sim, Vec3::new(c.x, 0.05, c.y));
+                let (from, to) = (sim.player().unwrap().pos, glam::Vec2::new(-a.2.x, -a.2.z));
+                sim.run(30, &InputFrame { move_dir: to, ..Default::default() });
+                let went = sim.player().unwrap().pos - from;
+                assert!(went.dot(-a.2) > 0.5, "seed {seed} at {c}: {went}");
+            }
+        }
+    }
+    assert!(met > 0, "no two winds overlap");
 }
 
 #[test]

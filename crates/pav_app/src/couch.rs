@@ -6,8 +6,9 @@
 //! of the shared world, `pav_core::arpg::party`): monsters go for the nearest, kills count for
 //! whoever made them, travel takes everyone. The screen keeps everyone in view: the camera
 //! frames the party and draws back as it spreads, and a player who strays too far is brought
-//! back to the hero. Local players don't trade or open the hero's windows; they fight, loot gold
-//! and potions, and level up. Online rounds (52in1 sessions) have the hub's modes instead.
+//! back to the hero. Local players don't trade or open the hero's windows: they fight and level
+//! up, spend their points and wear what is better by themselves, and the rest of what they find is
+//! the hero's (`Game::look_after`). Online rounds (52in1 sessions) have the hub's modes instead.
 //!
 //! A game of the hook with seats for several (`Game::SEATS`) has it with nothing to write: a
 //! controller joins the next seat and plays as the first does (the camera frames everyone,

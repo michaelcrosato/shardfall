@@ -150,8 +150,10 @@ pub fn hint_bar(ctx: &egui::Context, prompts: &[pav_ui::glyph::Prompt], style: p
     let color = Color32::from_white_alpha(215);
     if in_play {
         let h = 18.0;
+        // (Over the mana orb where the window is too narrow for both side by side.)
+        let up = if screen.width() < 940.0 { 142.0 } else { 14.0 };
         for (i, prompt) in prompts.iter().rev().enumerate() {
-            let at = screen.right_bottom() - egui::vec2(14.0, 14.0 + i as f32 * (h + 8.0));
+            let at = screen.right_bottom() - egui::vec2(14.0, up + i as f32 * (h + 8.0));
             pav_ui::glyph::row(&p, at, egui::Align2::RIGHT_BOTTOM, std::slice::from_ref(prompt), h, style, color);
         }
     } else {

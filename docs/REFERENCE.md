@@ -46,7 +46,9 @@ crates/
               played ahead of a shared world),
               fxdef.rs (object lights / particle emitters / distortion, view-only),
               vehicle.rs (drift car on rapier's raycast vehicle with an automatic five-speed
-              gearbox, arcade helicopter: flight only, no weapons, damage or fuel),
+              gearbox, its body laid along the ground; arcade helicopter; boat; open seats whose
+              riders are seen; `Sim::drive`, `drive_to` and routes for rivals and traffic; no
+              weapons, damage or fuel),
               health.rs (shootable rapier objects: hp, score, boss phases/bar, finish),
               stealth.rs (guard sight cones with line of sight and an alert meter),
               zones.rs (trigger zones + labels), course.rs (timers, gates, checkpoints, pits,
@@ -391,9 +393,13 @@ shows; `docs/AI_HUB.md`, "The DualSense". Controller flows can be scripted and s
 see `PadScript` in input.rs).
 
 Same-screen co-op (couch.rs): up to three more controllers join with Cross or Options ("✕
-Join" in the bottom right), each playing a party hero (`Sim::add_party_hero`) with the game's
-pad layout (no trading); hold Options to leave. The camera frames the party; stragglers come
-back beside the hero. Pad scripts drive extra controllers with `pad=2`..`pad=4`.
+Join" in the bottom right), each playing a party hero (`Sim::join`) with the game's pad layout;
+hold Options to leave. They have no windows: their heroes spend their points and wear what is
+better by themselves, and the rest of what they find is the first player's. The camera frames the
+party; stragglers come back beside the hero. Pad scripts drive extra controllers with `pad=2`..`pad=4`.
+
+Better gear in the bag is offered over the skill bar (a touch screen: on its use button): the use
+button wears it while no place is in reach (`InvView::finds`, `GameUi::offer`).
 
 Touch (phones, tablets; the browser build): put a thumb down anywhere and drag to move (an
 invisible stick); attacks are automatic (the nearest foe in reach; a menu setting); the fan in
