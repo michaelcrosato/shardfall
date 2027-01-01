@@ -292,6 +292,11 @@ impl LevelState {
         self.features.iter().any(|f| matches!(f.kind, FeatureKind::Crumble { min, max } if Self::inside(min, max, p)))
     }
 
+    /// Whether a windway blows here.
+    pub fn in_wind(&self, p: Vec3) -> bool {
+        self.features.iter().any(|f| matches!(f.kind, FeatureKind::Wind { min, max, .. } if Self::inside(min, max, p)))
+    }
+
     /// The room a point is in (rooms only, not corridors).
     pub fn room_at(&self, p: Vec3) -> Option<usize> {
         let q = Vec2::new(p.x, p.z);

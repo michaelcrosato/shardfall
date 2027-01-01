@@ -164,8 +164,12 @@ impl Bot {
             })
             .min_by(|a, b| a.3.total_cmp(&b.3))
             .map(|(p, h, r, _)| (p, h, r));
-        // Crumbling floor: don't stop to fight, keep running.
-        let target = target.filter(|_| !lv.is_some_and(|l| l.on_crumble(me)));
+        // Crumbling floor: don't stop to fight, keep running. In a windway neither, but for what
+        // is right there: every cast is a metre lost to a headwind, for ever.
+        let target = target.filter(|(p, _, r)| {
+            let close = flat(*p - me).length() < r + 2.5;
+            !lv.is_some_and(|l| l.on_crumble(me) || (!close && l.in_wind(me)))
+        });
         let Some((t, h, r)) = target else {
             if let Some(f) = self.fetch_loot(sim, g, me, f) {
                 return f;

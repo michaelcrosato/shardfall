@@ -2070,9 +2070,9 @@ impl App {
                 }
             }
             if !touch_ui && !menu_open {
-                let map = game_frame.as_ref().is_some_and(|g| g.level.is_some());
                 if !title_up {
-                    ui::hint_bar(&ctx, &hint_prompts(device, game_frame.is_some(), map), pad_style, game_frame.is_some());
+                    let hints = hint_prompts(device, game_frame.as_deref(), round.is_some());
+                    ui::hint_bar(&ctx, &hints, pad_style, game_frame.is_some());
                 }
             }
         });
@@ -2956,22 +2956,28 @@ fn car_forward(frame: &pav_core::RenderFrame) -> Option<Vec2> {
 }
 
 /// The prompts along the bottom of the screen: the few things worth a reminder, as the device's
-/// glyphs (the HUD shows the skills', the potion's and anything in reach's). `map`: the place has
-/// one (a descent level).
-fn hint_prompts(device: Device, game: bool, map: bool) -> Vec<pav_ui::glyph::Prompt> {
+/// glyphs (the HUD shows the skills', the potion's and anything in reach's). Only what there is:
+/// a map on a level of the descent, no way to town from a trial (nor time for the bag on its
+/// stage), no menu in a `round` on 52in1.
+fn hint_prompts(device: Device, game: Option<&pav_core::arpg::GameFrame>, round: bool) -> Vec<pav_ui::glyph::Prompt> {
     use pav_ui::glyph::Prompt;
     let p = |action: &str, label: String| Prompt { glyphs: pav_ui::controls::glyphs(action, device), label };
-    let mut out = vec![p("menu", pav_core::t!("controls.menu"))];
-    if game {
+    let mut out = if round { Vec::new() } else { vec![p("menu", pav_core::t!("controls.menu"))] };
+    if let Some(g) = game {
+        if g.trial.as_ref().is_some_and(|t| t.stage) {
+            return out;
+        }
         out.push(p(
             "inventory",
             if device == Device::Gamepad { pav_core::t!("hint.hero") } else { pav_core::t!("hint.inventory") },
         ));
         if device != Device::Gamepad {
             out.push(p("tree", pav_core::t!("hint.passives")));
-            out.push(p("town", pav_core::t!("controls.town_portal")));
+            if g.trial.is_none() {
+                out.push(p("town", pav_core::t!("controls.town_portal")));
+            }
         }
-        if map {
+        if g.level.is_some() {
             out.push(p("map", pav_core::t!("controls.map")));
         }
     } else {
@@ -3055,14 +3061,19 @@ fn round_frame(
 mod tests {
     use super::*;
 
-    /// The map's prompt shows only where there is a map (a descent level), on every device.
+    /// A prompt shows only where there is what it names, on every device.
     #[test]
-    fn map_prompt_only_where_there_is_a_map() {
-        let map = pav_core::t!("controls.map");
+    fn the_prompts_name_only_what_there_is() {
+        let (map, town) = (pav_core::t!("controls.map"), pav_core::t!("controls.town_portal"));
+        let frame = |scene: &str| Sim::new(scene, 1).unwrap().frame().game.unwrap();
+        let (level, village, stage) = (frame("level/1"), frame("town"), frame("trial/pack"));
         for device in [Device::Gamepad, Device::KeyboardMouse] {
-            let has = |m| hint_prompts(device, true, m).iter().any(|p| p.label == map);
-            assert!(has(true), "{device:?} on a level");
-            assert!(!has(false), "{device:?} in town or the Proving Grounds");
+            let shown = |g, round| hint_prompts(device, Some(g), round).into_iter().map(|p| p.label).collect::<Vec<_>>();
+            assert!(shown(&level, false).contains(&map), "{device:?}");
+            assert!(!shown(&village, false).contains(&map), "{device:?}");
+            assert_eq!(shown(&stage, false), [pav_core::t!("controls.menu")], "{device:?}");
+            assert!(shown(&stage, true).is_empty(), "{device:?}: a round has no menu");
+            assert!(!shown(&stage, false).contains(&town));
         }
     }
 }
