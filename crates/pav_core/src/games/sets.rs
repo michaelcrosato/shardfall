@@ -72,6 +72,12 @@ impl Sim {
         // (One act, with all it does.)
         let inside = std::mem::replace(&mut self.inside, true);
         let (to, from) = (to as u16, self.state.world.current_room);
+        // Out of what they ride, first: it stays where it is, and sleeps with its place.
+        for p in self.players() {
+            if let Some(vid) = self.state.entities.get(p.id).and_then(|e| e.character.as_ref()).and_then(|c| c.riding) {
+                self.exit_vehicle(p.id, vid);
+            }
+        }
         if from != Some(to) {
             if let Some(from) = from {
                 let saved = std::mem::take(&mut self.state.world.saved_params);
@@ -107,9 +113,6 @@ impl Sim {
         self.state.focus = feet;
         for (n, p) in self.players().into_iter().enumerate() {
             let beside = Vec3::new([0.0, 1.1, -1.1, 0.0][n % 4], 0.0, [0.0, 0.0, 0.0, 1.1][n % 4]);
-            if let Some(vid) = self.state.entities.get(p.id).and_then(|e| e.character.as_ref()).and_then(|c| c.riding) {
-                self.exit_vehicle(p.id, vid);
-            }
             self.set_position(p.id, feet + beside);
             self.face(p.id, inward);
         }

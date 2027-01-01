@@ -483,11 +483,18 @@ fn a_car_wakes_as_it_fell_asleep() {
     let id = car(&mut sim, Vec3::new(0.0, 0.0, 10.0), 0.0, VehicleDef { mass: 555.0, ..Default::default() });
     let mass = |sim: &Sim| sim.state.physics.bodies[sim.state.entities.get(id).unwrap().body.unwrap()].mass();
     sim.add_set("shed", RoomDef::parse(include_str!("vehicle_room.toml")).unwrap());
+    // (Its player drives it through the door: they get out, and it stays.)
+    let me = sim.state.player.unwrap();
+    sim.enter_vehicle(me, id);
+    let parked = sim.state.entities.get(id).unwrap().pos;
     assert!(sim.enter_set("shed", ""));
     sim.run(30, &InputFrame::default());
     assert!(sim.state.entities.get(id).is_none(), "asleep with its yard");
+    assert_eq!(sim.player().unwrap().character.as_ref().unwrap().riding, None);
     assert!(sim.enter_set("yard", ""));
     sim.run(30, &InputFrame::default());
+    let now = sim.state.entities.get(id).unwrap().pos;
+    assert!(now.distance(parked) < 0.3, "where it was left: {parked} -> {now}");
     assert!((mass(&sim) - 555.0).abs() < 1.0, "{} kg", mass(&sim));
     let at = sim.state.entities.get(id).unwrap().pos;
     for _ in 0..90 {

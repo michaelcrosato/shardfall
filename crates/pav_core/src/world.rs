@@ -1020,8 +1020,9 @@ impl Sim {
             .filter(|e| {
                 !self.plays(e.id) && (sets || e.character.is_none() || e.ai.is_some()) && e.bomb.is_none() && e.lifetime.is_none()
             })
-            // A vehicle someone is driving goes where its driver goes.
-            .filter(|e| e.vehicle.as_ref().is_none_or(|v| v.driver.is_none()))
+            // A vehicle someone is driving goes where its driver goes. (In a game's places the players
+            // have got out, and whoever else drives sleeps with it.)
+            .filter(|e| sets || e.vehicle.as_ref().is_none_or(|v| v.driver.is_none()))
             .filter(|e| match area {
                 Some((lo, hi)) => {
                     let p = e.pos;
