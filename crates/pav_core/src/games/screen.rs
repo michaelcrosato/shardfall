@@ -54,8 +54,11 @@ pub struct Screen {
     /// A menu over the game. The pad, the keys, the mouse and a finger move through it as in
     /// the engine's own; what the player takes comes as `InputFrame::raw.choice` (1 the first).
     pub menu: Option<Menu>,
-    /// The camera, instead of the one that follows the player.
+    /// The camera, instead of the one that follows the player. From inside a character's head (`Camera::look`)
+    /// that one isn't seen, only its shadow.
     pub camera: Option<Camera>,
+    /// Models in view that go with the camera: what is in hand in first person (`hold`).
+    pub held: Vec<Held>,
     /// The mouse turns the view (`InputFrame::raw.look`) and is held and hidden, instead of
     /// pointing; on a touch screen a finger dragged on the right half does. A menu lets it go.
     pub mouse_look: bool,
@@ -297,10 +300,33 @@ pub struct Camera {
     pub cut: u32,
 }
 
+/// A model in view that goes with the camera (`Screen::hold`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Held {
+    pub asset: String,
+    /// Metres right of the eye, up and ahead.
+    pub at: Vec3,
+    /// Degrees: to the right, up, and over clockwise. Unturned, its front (+z) points ahead.
+    pub turn: Vec3,
+}
+
 impl Camera {
     /// From `eye` toward `at`, 60 degrees high.
     pub fn new(eye: Vec3, at: Vec3) -> Self {
         Self { eye, at, roll: 0.0, fov: 60.0, cut: 0 }
+    }
+
+    /// Through somebody's eyes, 75 degrees high: `yaw` (radians) from north (-z) to the right, `pitch` up. Keep
+    /// both in your state and turn them in `pre` by the mouse or the right stick (`Screen::mouse_look`):
+    /// `self.yaw += input.raw.look.x; self.pitch = (self.pitch - input.raw.look.y).clamp(-1.4, 1.4);`
+    pub fn look(eye: Vec3, yaw: f32, pitch: f32) -> Self {
+        let ahead = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos());
+        Self { fov: 75.0, ..Self::new(eye, eye + ahead) }
+    }
+
+    /// The direction it looks in: a shot is `sim.raycast(c.eye, c.ahead(), 60.0, None)`.
+    pub fn ahead(&self) -> Vec3 {
+        (self.at - self.eye).normalize_or(Vec3::NEG_Z)
     }
 
     pub fn toward(&self, o: &Camera, t: f32) -> Camera {
@@ -319,6 +345,14 @@ impl Camera {
 }
 
 impl Screen {
+    /// Holds a model in view, as in first person: `at` metres right of the eye, up and ahead, `turn`ed so many
+    /// degrees to the right, up, and over. Say it anew each tick; where it goes between two is drawn smoothly.
+    /// `s.hold("GAME/mygame/bow", Vec3::new(0.25, -0.22, 0.6), Vec3::new(-4.0, 2.0 + 20.0 * self.kick, 0.0))`.
+    /// A model with a `grip` is held by it, another by its origin. It goes into no wall and casts no shadow.
+    pub fn hold(&mut self, asset: impl Into<String>, at: Vec3, turn: Vec3) {
+        self.held.push(Held { asset: asset.into(), at, turn });
+    }
+
     /// What it says, as text: its words and bars, its buttons and its menu's rows by number.
     pub fn read(&self) -> Vec<String> {
         let mut out: Vec<String> = self

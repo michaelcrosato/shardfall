@@ -384,7 +384,7 @@ pub static TOOLS: &[Tool] = &[
         help: "A games/ game's HUD, outcome and status.",
         args: &[
             arg("bot", "boolean", "its bot plays until won or lost"),
-            arg("ticks", "integer", "bot run cap (3600)"),
+            arg("ticks", "integer", "the bot's cap (3600); without bot, so many with nothing pressed"),
             arg("seeds", "integer", "bot runs on seeds 1..N"),
             arg("choose", "integer", "take this row of its menu"),
             arg("take", "string", "take its buttons or spots, by id or label, in turn: 12,Build"),

@@ -3,7 +3,6 @@
 
 name = "Pairs"
 about = "Find every pair of runes before the looks run out."
-entrance = { at = [0, 0], facing = "south" }   # required by the format; nobody comes in
 player = false                                 # nobody walks: the player points and takes
 
 [game]

@@ -2,6 +2,7 @@
 //! projectiles and moving platforms.
 
 use glam::{Quat, Vec2, Vec3};
+use pav_core::ai::{Ai, AiDef};
 use pav_core::character::MovementModel;
 use pav_core::entity::{EmitterDef, Hazard, MoverDef, Pattern};
 use pav_core::input::buttons;
@@ -347,6 +348,35 @@ fn overlapping_characters_slide_apart() {
     let (from, away) = (feet(&sim), feet(&sim) - sim.feet(other).unwrap());
     go(&mut sim, Vec2::new(away.x, away.z).normalize(), 40);
     assert!(feet(&sim).distance(from) > 1.0, "and free to walk: {from} -> {}", feet(&sim));
+}
+
+/// A horde that wants one place presses in round it, nobody inside anybody; somebody in the way is walked
+/// round; and between two who stand shoulder to shoulder nobody gets.
+#[test]
+fn a_horde_presses_in_and_nobody_stands_in_anybody() {
+    let mut sim = lab();
+    let at = cell(15.0, 18.0);
+    put(&mut sim, at);
+    let horde: Vec<_> = (0..30)
+        .map(|i| {
+            let p = at + Vec3::new((i % 6) as f32 * 0.8 - 2.0, 0.1, 2.0 + (i / 6) as f32 * 0.8);
+            let after = Ai::new(AiDef::Follow { distance: 0.3 }, p, Vec::new(), 1.0, 0.0, 0.0);
+            sim.spawn_npc("n", p, 0.0, Default::default(), Some(after), None)
+        })
+        .collect();
+    let all: Vec<_> = horde.iter().copied().chain(sim.state.player).collect();
+    for tick in 0..240 {
+        go(&mut sim, Vec2::ZERO, 1);
+        let p: Vec<Vec3> = all.iter().map(|id| sim.feet(*id).unwrap()).collect();
+        for (i, a) in p.iter().enumerate() {
+            for b in &p[i + 1..] {
+                let d = Vec2::new(a.x - b.x, a.z - b.z).length();
+                assert!(d > 0.55 || (a.y - b.y).abs() > 1.0, "tick {tick}: {d} m apart");
+            }
+        }
+    }
+    let near = horde.iter().filter(|id| sim.feet(**id).unwrap().distance(feet(&sim)) < 2.2).count();
+    assert!(near >= 14, "{near} of 30 got near");
 }
 
 /// A character standing still costs no move, but falls when the ground under it goes, and

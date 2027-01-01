@@ -29,12 +29,24 @@ page never drew, or an error was logged.
 """
 import argparse
 import json
+import os
 import pathlib
 import sys
 import time
 
-from playwright.sync_api import TimeoutError as Late
-from playwright.sync_api import sync_playwright
+try:
+    from playwright.sync_api import TimeoutError as Late
+    from playwright.sync_api import sync_playwright
+except ModuleNotFoundError:
+    # A checkout's own Python may have it (.env.sh), sourced or not, and so may the checkout this is a worktree of.
+    here = pathlib.Path(__file__).resolve().parent.parent
+    git = here / ".git"
+    main = pathlib.Path(git.read_text().split(": ", 1)[1].strip()).parents[2] if git.is_file() else here
+    own = next((p for p in (d / ".cache/setup/venv/bin/python3" for d in (here, main)) if p.exists()), None)
+    if own and pathlib.Path(sys.prefix) != own.parent.parent:
+        os.execv(own, [str(own), "-P", *sys.argv])
+    sys.exit("page.py needs Playwright and its Chromium:\n"
+             "  python3 -m pip install --user playwright && python3 -m playwright install chromium")
 
 ANY = ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"]
 CARD = [*ANY, "--enable-features=Vulkan", "--use-angle=vulkan"]

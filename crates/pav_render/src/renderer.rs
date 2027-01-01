@@ -1265,11 +1265,13 @@ impl Renderer {
         // What each pass draws: every instance's sphere against the camera, the sun's map and the
         // faces of the shadow-casting lights.
         let sun_map = crate::cull::Frustum::new(light_vp);
-        let passes_of = |center: Vec3, radius: f32, casts: bool| -> u32 {
+        let passes_of = |center: Vec3, radius: f32, flags: u32| -> u32 {
+            let casts = flags & crate::scene::flags::NO_SHADOW == 0;
+            let seen = if flags & crate::scene::flags::ONLY_SHADOW == 0 { IN_SCENE } else { 0 };
             if self.draw_all {
-                return if casts { u32::MAX } else { IN_SCENE };
+                return if casts { !IN_SCENE | seen } else { seen };
             }
-            let mut bits = if sight.camera.sees(center, radius) { IN_SCENE } else { 0 };
+            let mut bits = if sight.camera.sees(center, radius) { seen } else { 0 };
             if casts {
                 if sun_map.sees(center, radius) && sight.shades(center, radius) {
                     bits |= IN_SUN;
@@ -1306,7 +1308,7 @@ impl Renderer {
                 }
             };
             let (center, radius) = crate::cull::mesh_sphere(m, sphere);
-            let passes = passes_of(center, radius, m.flags & no_shadow == 0);
+            let passes = passes_of(center, radius, m.flags);
             if passes != 0 {
                 picks.push(Pick { index: index as u32, slot, passes });
             }
@@ -1331,7 +1333,7 @@ impl Renderer {
             .enumerate()
             .filter_map(|(index, s)| {
                 let (center, radius) = crate::cull::sdf_sphere(s);
-                let passes = passes_of(center, radius, s.flags & no_shadow == 0);
+                let passes = passes_of(center, radius, s.flags);
                 (passes != 0).then_some(Pick { index: index as u32, slot: 0, passes })
             })
             .collect();

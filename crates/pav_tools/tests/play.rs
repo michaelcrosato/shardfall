@@ -27,6 +27,9 @@ fn play_reports_and_drives_a_game() {
     assert_eq!(sweep["wins"], "3/3", "{sweep}");
     assert!(sweep.to_string().len() < 400, "{sweep}");
     assert_eq!(call(&mut s, "play", json!({})).unwrap()["status"]["time"], 0.0, "a sweep leaves the session alone");
+    // Without the bot, the time passes with nothing pressed.
+    let mut idle = Session::new("starter", 1).unwrap();
+    assert_eq!(call(&mut idle, "play", json!({"ticks": 90})).unwrap()["time"], 1.5);
 
     let r = call(&mut s, "play", json!({"bot": true})).unwrap();
     assert_eq!(r["outcome"], "won", "{r}");

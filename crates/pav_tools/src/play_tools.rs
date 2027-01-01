@@ -136,6 +136,14 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         s.keep_events();
         s.sync_camera();
         played = Some(round2(t as f64 / hz));
+    } else if a.contains_key("ticks") {
+        // (So many, with nothing pressed: what happens to somebody who does nothing.)
+        let on = |s: &mut Session| {
+            s.sim.step(&pav_core::InputFrame::default());
+            s.keep_events();
+        };
+        (0..ticks).for_each(|_| on(s));
+        s.sync_camera();
     }
     // Several: how each stands.
     let scores = (s.sim.players().len() > 1).then(|| s.sim.scores());

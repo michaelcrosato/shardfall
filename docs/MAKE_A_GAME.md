@@ -79,7 +79,6 @@ printf 'load scene=starter\ninput move=[1,0] ticks=60\nplay\ncapture out=out/b.p
   the level: `pav params`). The player's hands are empty; `"bombs.weapon" = "bombs"` gives the
   engine's own.
 - `[game]`: your rules' numbers, free-form; your `build` reads them (`def.game`).
-- `entrance` is required by the format, and not used with a `player` marker or `player = false`.
 
 To see a whole level from above: `camera preset=top`, `set path=camera.distance value=30`, `capture`.
 
@@ -155,9 +154,17 @@ s.camera = Some(Camera { fov: 70.0, ..Camera::new(eye, looked_at) }); // instead
   can't be taken. A bot takes one alike: `input.raw.taken = 2`.
 - A click on nothing in particular: `input.just(buttons::PRIMARY)`, with `input.aim` the point of the ground.
 - `sim.pop(at, "+2", "#ffd25a")`: a word that floats up and fades. `sim.say("Wave 3")`: centre top for a while.
-- `s.mouse_look = true`: first person, the mouse turns `raw.look`. `s.own_menu = true` hands you Esc and
-  Options as `raw.menu`. `input.raw` also has the sticks and triggers as pushed. `move_dir` is already
-  turned by your camera.
+- **First person:** keep `yaw` and `pitch`, turn them in `pre` (`self.yaw += input.raw.look.x; self.pitch =
+  (self.pitch - input.raw.look.y).clamp(-1.4, 1.4)`), and in `screen`:
+  ```rust
+  s.mouse_look = true;                                        // the mouse, the right stick, or a finger on the right half
+  s.camera = Some(Camera::look(eye, self.yaw, self.pitch));   // eye: sim.feet(player) + Vec3::Y * 1.6
+  s.hold("LIB/core/sword", Vec3::new(0.3, -0.25, 0.6), Vec3::new(-8.0, 20.0 + 60.0 * self.swing, 10.0)); // in view
+  ```
+  One's own body isn't seen, only its shadow. A shot: `sim.raycast(c.eye, c.ahead(), 60.0, None)`.
+- **Over the shoulder:** the same yaw and pitch, `s.camera = Some(sim.over_shoulder(player, yaw, pitch, 2.6, 0.6))`.
+- `s.own_menu = true` hands you Esc and Options as `raw.menu`. `input.raw` also has the sticks and triggers as
+  pushed. `move_dir` is already turned by your camera.
 - **Start again, next level:** `sim.play_scene(None)` or `sim.play_scene(Some("2"))` in `pre` or
   `post` builds `<key>` or `<key>/2` at the end of the tick; what `keep` returns goes with it.
 - **Another place beside the level** (a cellar, a shop): `sim.add_set("cellar", def)` in `build`, then
@@ -181,7 +188,7 @@ s.camera = Some(Camera { fov: 70.0, ..Camera::new(eye, looked_at) }); // instead
 | Music | the level's `[sound] music = "depths"` (`sound/music.toml`), or your own `[music.NAME]` in `SOUNDS`: bars of notes, parts that come in by `intensity` |
 | Colours | `Color::hex("#7fe3ff")`, `Color::mix(a, b, 0.5)` gives hex for a screen or a look |
 | Looks | the level's `[view]`; `pav look` lists looks and filters |
-| Animation | characters animate by themselves; motion clips: `pav assets shelf=clip`, then `clips = ["SET/Clip"]` on an `[[npc]]` |
+| Animation | characters animate by themselves. One of 437 motion clips (`pav assets kind=clip find=wave`): `sim.play_clip(id, "SET/Clip", Motion::Once)`, `Gesture` (arms only, it walks on), `Loop`, `Hold` (stays down); it says how long it takes. In the level: `clips = ["SET/Clip"]` on an `[[npc]]` |
 
 ## Several players in one world
 `const SEATS: u32 = 4`, and your rules go over `sim.players()` (each one's `seat`, character `id` and

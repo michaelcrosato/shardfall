@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::character::{self, Action, BombParams, Character, MovementParams, RADIUS};
 use crate::choice_enum;
+use crate::clips::Motion;
 use crate::color::Color;
 use crate::course::Courses;
 use crate::entity::{Behavior, BodyKind, Bomb, Entities, Entity, EntityId, Spawn};
@@ -719,6 +720,40 @@ impl Sim {
             }
         }
         true
+    }
+
+    /// Plays a motion clip ("SET/Clip"; `pav assets shelf=clip`) on a character, over how it moves by itself
+    /// and in place of a performance of the level's (`[[npc]] clips`). Returns how long the clip takes
+    /// (seconds); None without such a character or clip (a warning says which). For `pre` and `post`.
+    pub fn play_clip(&mut self, id: EntityId, clip: &str, how: Motion) -> Option<f32> {
+        let c = crate::clips::find_cached(clip);
+        if c == 0 {
+            let names = crate::clips::library().names();
+            log::warn!("play_clip: {}", crate::issue::unknown("clip", clip, names.iter().map(String::as_str)));
+            return None;
+        }
+        let Some(e) = self.state.entities.get_mut(id).filter(|e| e.character.is_some()) else {
+            log::warn!("play_clip {clip}: {id:?} is no character");
+            return None;
+        };
+        if let Some(ai) = e.ai.as_mut() {
+            ai.perform = None;
+        }
+        let anim = &mut e.character.as_mut()?.anim;
+        anim.set_action(crate::moves::MoveId::NONE, 0.0, 0.0, 1.0);
+        if how == Motion::Loop {
+            anim.play_clip(c, how.flags(), 1.0)
+        } else {
+            anim.replay_clip(c, how.flags(), 1.0)
+        }
+        crate::clips::with(c, |c| c.dur)
+    }
+
+    /// Ends what `play_clip` plays: the character moves by itself again.
+    pub fn stop_clip(&mut self, id: EntityId) {
+        if let Some(ch) = self.state.entities.get_mut(id).and_then(|e| e.character.as_mut()) {
+            ch.anim.stop_clip();
+        }
     }
 
     /// Moves an entity (teleport), resetting its velocity. For characters `pos` is the feet.

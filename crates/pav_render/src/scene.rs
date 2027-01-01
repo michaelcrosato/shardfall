@@ -57,6 +57,8 @@ pub mod flags {
     pub const SWAY: u32 = 128;
     /// Bends like grass: far in gusts, and away from the wind's pusher (the player).
     pub const GRASS: u32 = 256;
+    /// Not seen, only its shadow (one's own body, from inside its head).
+    pub const ONLY_SHADOW: u32 = 512;
 }
 
 /// Wind for swaying foliage and grass (vertex shader).
