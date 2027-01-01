@@ -7,7 +7,7 @@ use pav_core::games::{GAMES, Outcome};
 use serde_json::json;
 
 use crate::session::Session;
-use crate::tools::{Args, Output, get_bool, get_u64};
+use crate::tools::{Args, Output, get_bool, get_str, get_u64};
 
 /// As many players as `n` in one world (`Game::SEATS`).
 fn fill(sim: &mut Sim, n: u64) -> Result<()> {
@@ -28,7 +28,8 @@ fn fill(sim: &mut Sim, n: u64) -> Result<()> {
 
 /// `play`: the running game's HUD, outcome and state; `choose=N` takes a row of its menu;
 /// `bot=true` lets its bot play on; `seeds=N` plays fresh runs on seeds 1..N with the bot and leaves the session alone;
-/// `players=N` has so many in one world, each played by the bot.
+/// `players=N` has so many in one world, each played by the bot; `set=KEY` (or `KEY/marker`) goes to
+/// another place of it (`Sim::enter_set`).
 pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
     let keys = || GAMES.iter().map(|g| g.key).collect::<Vec<_>>().join(", ");
     let Some(key) = s.sim.play().map(|g| g.key()) else {
@@ -83,6 +84,15 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         s.sync_camera();
     }
     fill(&mut s.sim, get_u64(a, "players", 1)?)?;
+    if let Some(to) = get_str(a, "set") {
+        let (key, at) = to.split_once('/').unwrap_or((to, ""));
+        if !s.sim.enter_set(key, at) {
+            let sets: Vec<_> = s.sim.state.world.rooms.iter().map(|r| r.key.as_str()).collect();
+            bail!("set={to}: this game's places are {}", sets.join(", "));
+        }
+        s.keep_events();
+        s.sync_camera();
+    }
     let mut played = None;
     if bot {
         let (_, t) = s.sim.run_bot(ticks);
@@ -95,6 +105,7 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
     let g = s.sim.play().expect("the game is still running");
     Ok(Output::Json(json!({
         "game": key,
+        "set": s.sim.set(),
         "outcome": g.outcome(),
         "scores": scores,
         "bot_seconds": played,

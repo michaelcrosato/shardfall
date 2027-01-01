@@ -23,11 +23,10 @@ examples, not starting points. Start from the **starter game**.
 - **Use:** this page; `crates/pav_core/src/games/` (the hook and the starter, about 600
   lines); `rooms/_template.toml` (the level format: search it for a field); `docs/REFERENCE.md`
   "Tools" (search for a tool); `pav help`.
-- **`AGENTS.md`** is the rulebook for the engine and Shardfall: its "Key rules" apply to your game
-  (below), its workflow (`docs/HISTORY.md`, `docs/PROGRESS.md`, pull requests, escalations) does
-  not. Follow your own task's instructions for commits and delivery.
+- **`AGENTS.md`**: its "Key rules" apply to your game (below), its workflow (journal, pull requests,
+  escalations) doesn't: follow your own task's instructions for commits and delivery.
 - **Skip:** `docs/HISTORY.md`, the asset-store plans, Shardfall's code and data (`arpg/`, `game/`),
-  `pavilion-lite/`. If you need engine source to use the engine, say so in your feedback (below).
+  `pavilion-lite/`.
 
 ## Quick start
 ```sh
@@ -39,8 +38,7 @@ printf 'load scene=starter\ninput move=[1,0] ticks=60\nplay\ncapture out=out/a.p
 cargo test -p pav_core --test games                    # the starter's tests
 cargo run -p pav_app -- --scene starter                # the window (WASD; needs a display)
 ```
-`START_HERE.md` has the Linux packages to install. Look at captures with your image tool, small
-ones. With MCP (`.mcp.json`), the same tools are `mcp__shardfall__*`.
+`START_HERE.md` has the Linux packages to install. Look at captures, small ones. With MCP (`.mcp.json`), the same tools are `mcp__shardfall__*`.
 
 **The edit loop.** `pav` reads your level file at every `load`, so the map and its `[game]` numbers
 need no rebuild. A change to Rust code rebuilds `pav` (about 2 minutes on 4 cores) and a test binary:
@@ -63,8 +61,7 @@ batch code edits, and put balance numbers in `[game]`.
 
 ## The level: a room file
 A level is a room file (`rooms/_template.toml` documents every field; the pavilion's
-`rooms/*.toml` are working examples). Rooms built this way stand alone, with no wing or
-corridor. In a room file:
+`rooms/*.toml` are working examples):
 - `[layout]`: an ASCII map per floor (`[[layout.layer]]`, 1 cell = 1 m; column = x east,
   row = z south) and a `legend` per character: floor and wall `blocks` (heights, colours,
   `destructible`, `crumble`, `ghost`), ladders, `prop`s, `label`s, `grass`, trigger `zone`s
@@ -140,6 +137,10 @@ s.mouse_look = true;                                                  // first p
   tick, by mouse or right stick) and the pointer. `move_dir` is already turned by your camera.
 - **Start again, next level:** `sim.play_scene(None)` or `sim.play_scene(Some("2"))` in `pre` or
   `post` builds `<key>` or `<key>/2` at the end of the tick; what `keep` returns goes with it.
+- **Another place beside the level** (a cellar, a shop, a story's scene): `sim.add_set("cellar", def)`
+  (a `RoomDef` of its own file) in `build`, then `sim.enter_set("cellar", "door")` in your rules: everybody
+  goes to that marker, under its own camera, light, sound and `[params]`. Only the place you are in
+  (`sim.set()`) is simulated and drawn; the others keep their state. `play set=cellar` looks at it.
 - `play` prints the screen as text and `play choose=1` takes a row; `ui click=[x,y]` clicks one.
 - Nothing of the engine's is over it but the pause menu (Esc). A touch screen has a stick and the
   buttons your `prompts` name, or `s.touch = vec![("bomb".into(), "Fire".into())]`.
@@ -165,7 +166,6 @@ each one's own character answering at once, and more controllers join on one scr
 | Vehicles | `vehicle = { kind = "car" }` (`"boat"`, `"helicopter"`; `seats`, `route`: `rooms/harbour.toml`) on an `[[object]]`, or `sim.spawn_vehicle`; E gets in. `sim.drive(id, Controls { .. })` is your own steering, `sim.drive_to(id, point, pace)` a rival's |
 | Shots | `sim.state.projectiles.spawn(Projectile { pos, vel, radius, life, color, knockback, gravity, owner, team, damage })`: plain structs, stopped by walls; `Team::Enemy` shots hit characters (a `Hit` event), `Team::Player` shots hit things with `health` |
 | Pathfinding | `nav::NavGrid::for_room(sim)` (the level's walkable grid, up and down steps and ramps too; `build_from` for another storey); `grid.path(from, to)` (None: no way; `path_near` goes as far as one can); `grid.flow(goal, reach)` steers many chasers at once; `grid.walkable(p)` |
-| Randomness | `sim.state.rng` only (`range`, `below`, `f32`): seeded, so a seed always plays the same |
 | Messages | `sim.say("text")`: centre top for a few seconds |
 | Effects | push `SimEvent`s from `pre`/`post`: `Coin`, `Pickup`, `Hit`, `Explosion`, `Shot`, `Jump`, `Land`...: they are seen and heard |
 | Sounds | `events.push(SimEvent::sound("name", pos))` plays one of `sound/sounds.toml` or of your `SOUNDS` (`[sound.NAME]`, the same format). `audio_capture sound=NAME picture=out/s.png` shows it |
@@ -187,8 +187,8 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 - **Touch:** automate what is low skill there (attack the nearest foe) without changing play on a pad.
 
 ## Rules that keep it working
-- **Same inputs and seed, same game.** Random numbers come from `sim.state.rng`; never read the
-  clock; never let `HashMap`/`HashSet` iteration order reach game state (`BTreeMap`, or sort).
+- **Same inputs and seed, same game.** Random numbers come from `sim.state.rng` (`range`, `below`,
+  `f32`); never read the clock; never let `HashMap`/`HashSet` iteration order reach game state (`BTreeMap`, or sort).
 - **All game state lives in your struct or in entities**, and your struct is `Clone` + serde
   (snapshots are clones; files and the replay hash are its CBOR). A cache that follows from
   the level (a nav grid) is `#[serde(skip)]` and rebuilt when missing.
@@ -213,8 +213,7 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 | Does it still pass? | `cargo test -p pav_core --test <key>`, `cargo clippy -p pav_core --all-targets -- -D warnings`, `cargo fmt --all` |
 
 ## Ship it
-- **Window:** `cargo run -p pav_app -- --scene <key>` (Linux; `xvfb-run -a` without a display).
-  F5 restarts the game (Esc opens the menu).
+- **Window:** `cargo run -p pav_app -- --scene <key>` (`xvfb-run -a` without a display); F5 restarts.
 - **Windows `.exe`:** `scripts/build-windows.sh` (after `scripts/setup-linux.sh`).
 - **Browser, one file:** `scripts/build-web.sh --single-file --scene <key> --title "My Game"
   --out out/mygame.html` (`--quick` while testing): about 14 MB, runs from `file://` in Chrome or
@@ -226,14 +225,13 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
   `scripts/hub-check.sh out/mygame.html` plays them in the hub's own harness.
 
 ## Limits today
-- No split screen: several players on one screen share its camera.
+- Several players on one screen share its camera (no split screen).
 - Drawing from game state without an entity (`pav_view::assets::emit_asset`) means code outside
   `pav_core`.
 - Your game compiles into the engine crate (`pav_core/src/games/`), beside Shardfall.
 
 ## Report back
-When you hand the game back, add a short **engine feedback** section, written for an engine
-agent who has never seen your work: what you used, the engine source you had to read and
-why, what you wrote that the engine should have had (with the file), wrong or missing docs,
-and the one change that would have helped most. The maintainers log it in
-`docs/FEEDBACK.md`, and what keeps coming back becomes engine work.
+When you hand the game back, add a short **engine feedback** section for an engine agent who has
+never seen your work: what you used, the engine source you had to read and why, what you wrote that
+the engine should have had (with the file), wrong or missing docs, and the one change that would have
+helped most. What keeps coming back becomes engine work (`docs/FEEDBACK.md`).

@@ -475,3 +475,24 @@ fn a_ferry_goes_its_round() {
     sim.run(120, &InputFrame::default());
     assert!(sim.state.entities.get(id).unwrap().vehicle.as_ref().unwrap().speed.abs() < 4.0, "it waits for its driver");
 }
+
+/// A room that sleeps and wakes (its player went elsewhere) gives back the same car: its weight, its wheels.
+#[test]
+fn a_car_wakes_as_it_fell_asleep() {
+    let mut sim = yard(false);
+    let id = car(&mut sim, Vec3::new(0.0, 0.0, 10.0), 0.0, VehicleDef { mass: 555.0, ..Default::default() });
+    let mass = |sim: &Sim| sim.state.physics.bodies[sim.state.entities.get(id).unwrap().body.unwrap()].mass();
+    sim.add_set("shed", RoomDef::parse(include_str!("vehicle_room.toml")).unwrap());
+    assert!(sim.enter_set("shed", ""));
+    sim.run(30, &InputFrame::default());
+    assert!(sim.state.entities.get(id).is_none(), "asleep with its yard");
+    assert!(sim.enter_set("yard", ""));
+    sim.run(30, &InputFrame::default());
+    assert!((mass(&sim) - 555.0).abs() < 1.0, "{} kg", mass(&sim));
+    let at = sim.state.entities.get(id).unwrap().pos;
+    for _ in 0..90 {
+        sim.drive(id, Controls { throttle: 1.0, ..Default::default() });
+        sim.run(1, &InputFrame::default());
+    }
+    assert!(sim.state.entities.get(id).unwrap().pos.distance(at) > 4.0, "and it drives");
+}

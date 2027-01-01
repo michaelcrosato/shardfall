@@ -2,6 +2,7 @@
 //! starter can be lost, and a game's state survives snapshot files, rewind and replays like
 //! the rest of the simulation. Copy these tests for a new game.
 
+use glam::Vec3;
 use pav_core::games::{GAMES, Outcome};
 use pav_core::{InputFrame, Sim, SimState};
 
@@ -154,6 +155,84 @@ fn everyone_stays_who_is_there() {
     sim.step_all(&[(2, again)]);
     assert_eq!((sim.outcome(), seats(&sim)), (Outcome::Playing, vec![0, 1, 2]), "any of them plays again, with all");
     assert_eq!(sim.run_bot(60 * 60).0, Outcome::Won);
+}
+
+/// A second place beside the level: everybody goes, only that place is there, and both keep what
+/// happened in them.
+#[test]
+fn a_game_goes_between_its_places() {
+    let cellar = r##"name = "Cellar"
+entrance = { at = [3, 5], facing = "south" }
+[params]
+"movement.speed" = 2.5
+[layout]
+origin = [-3.0, 0.0, -3.0]
+[[layout.layer]]
+map = """
+########
+#......#
+#.D....#
+#......#
+#......#
+###..###
+"""
+[layout.legend."."]
+blocks = [{ y0 = -0.5, y1 = 0, color = "#555555" }]
+[layout.legend."D"]
+marker = "door"
+blocks = [{ y0 = -0.5, y1 = 0, color = "#555555" }]
+[layout.legend."#"]
+blocks = [{ y0 = -0.5, y1 = 2, color = "#777777" }]
+[[object]]
+name = "barrel"
+pos = [5.5, 0.5, 3.5]
+shape = { type = "box", half = [0.3, 0.3, 0.3] }
+body = "dynamic"
+"##;
+    let mut sim = Sim::new("starter", 3).unwrap();
+    sim.add_set("cellar", pav_core::room::RoomDef::parse(cellar).unwrap());
+    sim.join(1, "");
+    sim.run(60, &InputFrame::default());
+    let ids = |sim: &Sim| sim.state.entities.iter().map(|e| e.id).collect::<Vec<_>>();
+    let players: Vec<_> = sim.players().iter().map(|p| p.id).collect();
+    let (above, speed) = (ids(&sim), sim.config.movement.speed);
+    assert_eq!(sim.set(), "starter");
+    assert!(!sim.enter_set("attic", ""), "no such place");
+
+    assert!(sim.enter_set("cellar", "door"));
+    sim.run(30, &InputFrame::default());
+    let door = pav_core::scenes::markers(&sim, "door")[0];
+    for id in &players {
+        let at = sim.feet(*id).unwrap();
+        assert!(at.distance(door) < 1.3 && at.y.abs() < 0.1, "everybody stands by the door: {at}");
+    }
+    assert_eq!((sim.set(), sim.config.movement.speed), ("cellar", 2.5));
+    assert!(ids(&sim).iter().all(|id| players.contains(id) || !above.contains(id)), "nothing of the level is here");
+    assert_eq!(sim.frame().scenery.unwrap().key, "cellar", "its camera and light hold");
+    // Something happens here: a thing is pushed, another put down.
+    let barrel = sim.state.entities.find("barrel").unwrap().id;
+    let moved = door + Vec3::new(2.0, 0.4, 2.0);
+    sim.set_position(barrel, moved);
+    let coin = sim.spawn(pav_core::entity::Spawn::new("coin", door + Vec3::Y));
+    // (Long enough for a snapshot: what a test puts there by hand is not in the recorded history.)
+    sim.run(90, &InputFrame::default());
+    let moved = sim.state.entities.get(barrel).unwrap().pos;
+    let (tick, hash) = (sim.state.tick, sim.state_hash());
+
+    assert!(sim.enter_set("starter", ""));
+    sim.run(30, &InputFrame::default());
+    assert_eq!((ids(&sim), sim.config.movement.speed), (above.clone(), speed), "the level as it was left");
+    assert!(sim.enter_set("cellar", ""));
+    sim.run(1, &InputFrame::default());
+    let at = sim.state.entities.get(barrel).expect("the barrel is still here").pos;
+    assert!(Vec3::new(at.x - moved.x, 0.0, at.z - moved.z).length() < 0.1, "where it was pushed: {at}");
+    assert!(sim.state.entities.get(coin).is_some());
+    // Time goes back over the doors and on through them again, exactly.
+    let (end, last) = (sim.state.tick, sim.state_hash());
+    assert!(sim.rewind_to(tick));
+    assert_eq!((sim.set(), sim.state_hash()), ("cellar", hash));
+    assert!(sim.rewind_to(end));
+    assert_eq!((sim.set(), sim.state_hash()), ("cellar", last));
 }
 
 #[test]

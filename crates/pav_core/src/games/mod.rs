@@ -21,6 +21,7 @@ use crate::sim::Sim;
 
 pub mod players;
 pub mod screen;
+pub mod sets;
 pub mod starter;
 
 pub use screen::Screen;

@@ -97,6 +97,9 @@ impl Default for CameraRig {
     }
 }
 
+/// Farther than this in a frame, what the camera follows has gone elsewhere (m).
+pub const FAR: f32 = 24.0;
+
 impl CameraRig {
     pub fn new(params: CameraParams) -> Self {
         Self { params, target: Vec3::ZERO, initialized: false, blend: None, max_reach: f32::INFINITY, own: None }
@@ -126,7 +129,9 @@ impl CameraRig {
                 self.blend = None;
             }
         }
-        if !self.initialized || self.params.follow_lag <= 0.0 {
+        // (A jump across the map is a cut, not a flight.)
+        let far = self.target.distance_squared(focus) > FAR * FAR;
+        if !self.initialized || far || self.params.follow_lag <= 0.0 {
             self.target = focus;
             self.initialized = true;
             return;

@@ -355,6 +355,26 @@ pub struct VehicleView {
 const SEAT_HEIGHT: f32 = 0.5;
 
 impl Vehicle {
+    /// Makes a body this vehicle's: its weight, and how it may turn (when it is made, and when its
+    /// room wakes).
+    pub(crate) fn fit(&mut self, ph: &mut crate::physics::PhysicsState, body: RigidBodyHandle) {
+        for c in ph.bodies.get(body).map(|b| b.colliders().to_vec()).unwrap_or_default() {
+            if let Some(c) = ph.colliders.get_mut(c) {
+                c.set_mass(self.def.mass.max(1.0));
+            }
+        }
+        if let Some(b) = ph.bodies.get_mut(body) {
+            // Arcade handling: physics only turns them about up (no flipping), and how they lie is
+            // the controller's; helicopters and boats turn by their controller alone.
+            b.set_enabled_rotations(false, self.def.kind == VehicleKind::Car, false, true);
+            b.set_angular_damping(2.0);
+            b.set_linear_damping(0.05);
+        }
+        if let Some(c) = &mut self.car {
+            c.chassis = body;
+        }
+    }
+
     /// Which seat `who` has (0 drives).
     pub fn seat_of(&self, who: EntityId) -> Option<usize> {
         if self.driver == Some(who) {
@@ -451,19 +471,6 @@ impl Sim {
         sp.region = region;
         let id = self.spawn(sp);
         let Some(body) = self.state.entities.get(id).and_then(|e| e.body) else { return id };
-        let ph = &mut self.state.physics;
-        for c in ph.bodies.get(body).map(|b| b.colliders().to_vec()).unwrap_or_default() {
-            if let Some(c) = ph.colliders.get_mut(c) {
-                c.set_mass(def.mass.max(1.0));
-            }
-        }
-        if let Some(b) = ph.bodies.get_mut(body) {
-            // Arcade handling: physics only turns them about up (no flipping), and how they lie is
-            // the controller's; helicopters and boats turn by their controller alone.
-            b.set_enabled_rotations(false, def.kind == VehicleKind::Car, false, true);
-            b.set_angular_damping(2.0);
-            b.set_linear_damping(0.05);
-        }
         let car = (def.kind == VehicleKind::Car).then(|| {
             let mut c = DynamicRayCastVehicleController::new(body);
             c.index_forward_axis = 2;
@@ -510,6 +517,10 @@ impl Sim {
                 afloat: false,
                 gearbox: Gearbox::default(),
             }));
+        }
+        let st = &mut self.state;
+        if let Some(v) = st.entities.get_mut(id).and_then(|e| e.vehicle.as_mut()) {
+            v.fit(&mut st.physics, body);
         }
         id
     }

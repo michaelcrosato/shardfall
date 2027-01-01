@@ -83,6 +83,7 @@ pub async fn request_device_async(adapter: &wgpu::Adapter) -> Result<(wgpu::Devi
 }
 
 /// A device without a window, for captures and tests.
+#[derive(Clone)]
 pub struct Headless {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
@@ -103,24 +104,20 @@ impl Headless {
         result
     }
 
+    /// One device for the whole process, whoever asks: NVIDIA's driver crashes now and then when
+    /// several threads (tests, tools) make and drop instances or devices at the same moment, and a
+    /// device takes a tenth of a second to open.
     fn with_backend(backend: BackendChoice) -> Result<Self> {
-        // One instance for the process: drivers crash now and then when tests or tools on
-        // several threads make and drop instances at the same moment.
-        static INSTANCES: std::sync::Mutex<Vec<(BackendChoice, wgpu::Instance)>> = std::sync::Mutex::new(Vec::new());
-        let instance = {
-            let mut all = INSTANCES.lock().unwrap_or_else(|e| e.into_inner());
-            match all.iter().find(|(b, _)| *b == backend) {
-                Some((_, i)) => i.clone(),
-                None => {
-                    let i = create_instance(backend);
-                    all.push((backend, i.clone()));
-                    i
-                }
-            }
-        };
-        let adapter = request_adapter(&instance, None)?;
+        static OPEN: std::sync::Mutex<Vec<(BackendChoice, Headless)>> = std::sync::Mutex::new(Vec::new());
+        let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, h)) = open.iter().find(|(b, _)| *b == backend) {
+            return Ok(h.clone());
+        }
+        let adapter = request_adapter(&create_instance(backend), None)?;
         let (device, queue) = request_device(&adapter)?;
         device.on_uncaptured_error(std::sync::Arc::new(|e| log::error!("GPU error: {e}")));
-        Ok(Self { adapter, device, queue })
+        let h = Self { adapter, device, queue };
+        open.push((backend, h.clone()));
+        Ok(h)
     }
 }

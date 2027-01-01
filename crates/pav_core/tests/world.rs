@@ -111,6 +111,26 @@ fn saved_objects_roundtrip() {
     assert!(text.contains("map = '''"), "maps are kept as written");
 }
 
+/// What is written in a room's own coordinates comes back in them, wherever the room stands and
+/// however it is turned: the ferry's route, and where the boats lie.
+#[test]
+fn a_saved_harbour_keeps_its_routes() {
+    let src = pav_core::room::load_sources(None).into_iter().find(|s| s.key == "harbour").unwrap();
+    let was = pav_core::room::RoomDef::parse(&src.text).unwrap();
+    let mut sim = Sim::new("world/harbour", 1).unwrap();
+    sim.run(2, &InputFrame::default());
+    let id = sim.state.world.current_room.expect("in the harbour");
+    assert!(sim.state.world.rooms[id as usize].place.origin.length() > 20.0, "it stands on its wing");
+    let text = pav_core::world::rewrite_room_objects(&src.text, &sim.room_objects(id));
+    let def = pav_core::room::RoomDef::parse(&text).expect("still a valid room");
+    let ferry = |d: &pav_core::room::RoomDef| d.objects.iter().find(|o| o.name == "ferry").unwrap().clone();
+    let (a, b) = (ferry(&was).vehicle.unwrap(), ferry(&def).vehicle.unwrap());
+    assert_eq!((a.route.len(), &a.seats, a.pace), (b.route.len(), &b.seats, b.pace));
+    for (p, q) in a.route.iter().zip(&b.route) {
+        assert!(p.distance(*q) < 1e-2, "{p} -> {q}");
+    }
+}
+
 /// Back to the plaza from far out in the wilderness (the pause menu's The Pavilion, the town's
 /// gate): the hub is asleep there, and `arrive_at` wakes it before the player lands, so they
 /// stand in front of the rift with its station in reach rather than falling through the floor.
