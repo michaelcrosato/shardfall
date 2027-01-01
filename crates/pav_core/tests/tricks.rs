@@ -308,3 +308,37 @@ fn a_brood_is_called_in_sight_of_a_hero() {
     sim.run(90, &InputFrame::default());
     assert!(brood(&sim) >= 3);
 }
+
+/// A brood whose mother stands by a wall is born on this side of it, and one that is in a wall after all gets out.
+#[test]
+fn nobody_stays_in_a_wall() {
+    let mut sim = Sim::new("level/12", 11).unwrap();
+    sim.run(5, &InputFrame::default());
+    // Round every start there is a wall within a few metres: wherever one is asked for, there is room.
+    let me = sim.feet(hero(&sim)).unwrap();
+    for i in 0..64 {
+        let a = i as f32 * 0.7;
+        let want = me + Vec3::new(a.cos(), 0.0, a.sin()) * (1.0 + i as f32 * 0.2);
+        let at = sim.room_beside(me, want);
+        assert!(at == me || sim.raycast(me + Vec3::Y * 0.9, at - me, (at - me).length(), None).is_none(), "behind a wall: {at}");
+        for way in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            assert!(sim.raycast(at + Vec3::Y * 0.9, way, 0.25, None).is_none(), "against a wall: {at}");
+        }
+    }
+    // Put into a pillar or a wall, it comes out.
+    let wall = (1..60).map(|i| me + Vec3::X * i as f32 * 0.5).find(|p| sim.room_beside(me, *p) != *p).expect("a wall");
+    let stuck = spawn(&mut sim, "ghoul", wall);
+    sim.set_position(stuck, wall + Vec3::X * 0.3);
+    sim.state.game.as_mut().unwrap().actors.get_mut(&stuck).unwrap().brain.as_mut().unwrap().aggro = true;
+    let hero = hero(&sim);
+    for _ in 0..180 {
+        // (Nobody is to die of this.)
+        for id in [hero, stuck] {
+            let a = sim.state.game.as_mut().unwrap().actors.get_mut(&id).unwrap();
+            (a.sheet.life_max, a.life) = (1.0e5, 1.0e5);
+        }
+        sim.run(1, &InputFrame::default());
+    }
+    let ch = sim.state.entities.get(stuck).unwrap().character.as_ref().unwrap();
+    assert!(ch.air_time < 0.5 && ch.grounded, "falls for {} s", ch.air_time);
+}

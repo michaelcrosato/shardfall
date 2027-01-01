@@ -1239,6 +1239,25 @@ impl Sim {
         Camera { fov: 65.0, ..Camera::new(eye, eye + ahead * (back + 6.0)) }
     }
 
+    /// Where a body has room, as near to `feet` as there is a place: standing free of walls, on a floor, and seen
+    /// from `from` (so not behind one). `from` itself where nothing else is.
+    pub fn room_beside(&self, from: Vec3, feet: Vec3) -> Vec3 {
+        let walls = QueryFilter::default().exclude_sensors().groups(crate::physics::WALLS);
+        let qp = self.state.physics.query_filtered(walls);
+        let body = SharedShape::capsule_y(0.5, crate::character::RADIUS);
+        let fits = |p: Vec3| {
+            let middle = p + Vec3::Y * (0.5 + crate::character::RADIUS + 0.1);
+            let way = p - from;
+            let seen = way.length() < 1e-3
+                || qp.cast_ray(&Ray::new(from + Vec3::Y * 0.9, way.normalize()), way.length(), true).is_none();
+            seen && qp.intersect_shape(Pose::from_translation(middle), body.as_ref()).next().is_none()
+                && qp.cast_ray(&Ray::new(middle, Vec3::NEG_Y), 2.2, true).is_some()
+        };
+        let round = (0..5).flat_map(|k| (0..8).map(move |i| (k as f32 * 0.5, i as f32 * std::f32::consts::FRAC_PI_4)));
+        let places = round.map(|(r, a)| feet + Vec3::new(a.cos(), 0.0, a.sin()) * r);
+        places.into_iter().find(|p| fits(*p)).unwrap_or(from)
+    }
+
     /// Casts a ray against everything except the player (and `exclude`).
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max: f32, exclude: Option<EntityId>) -> Option<RayHit> {
         let mut filter = QueryFilter::default().exclude_sensors();

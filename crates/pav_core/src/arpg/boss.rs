@@ -286,7 +286,7 @@ impl Game {
                     let pack = self.actors[&id].pack;
                     for i in 0..s.count {
                         let ang = i as f32 / s.count.max(1) as f32 * std::f32::consts::TAU;
-                        let at = feet + Vec3::new(ang.cos(), 0.0, ang.sin()) * 3.0;
+                        let at = sim.room_beside(feet, feet + Vec3::new(ang.cos(), 0.0, ang.sin()) * 3.0);
                         if let Some(m) = super::spawn_spec_into(sim, self, &spec, level, Rarity::Normal, at, pack) {
                             if let Some(x) = self.actors.get_mut(&m) {
                                 x.master = Some(id);
@@ -330,7 +330,7 @@ impl Game {
         };
         for i in 0..n.min(10 - alive as u32) {
             let ang = i as f32 / n.max(1) as f32 * std::f32::consts::TAU + sim.state.rng.range(0.0, 0.6);
-            let at = feet + Vec3::new(ang.cos(), 0.0, ang.sin()) * 2.0;
+            let at = sim.room_beside(feet, feet + Vec3::new(ang.cos(), 0.0, ang.sin()) * 2.0);
             if let Some(id) = super::spawn_spec_into(sim, self, &spec, level, Rarity::Normal, at, pack) {
                 if let Some(x) = self.actors.get_mut(&id) {
                     x.master = Some(master);

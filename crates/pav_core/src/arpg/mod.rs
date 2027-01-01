@@ -792,6 +792,14 @@ impl Game {
             if asleep {
                 continue;
             }
+            // One in a wall (born or thrown there) falls for ever and stays where it is: out beside it.
+            let falls = sim.state.entities.get(id).and_then(|e| e.character.as_ref()).map_or(0.0, |c| c.air_time);
+            if falls > 1.2 && feet.y > -1.5 && !self.actors[&id].dead {
+                let open = self.level.as_ref().and_then(|l| l.nav.as_ref()).and_then(|n| Some(n.center(n.nearest_open(feet)?)));
+                let home = self.actors[&id].brain.as_ref().unwrap().home;
+                sim.set_position(id, open.unwrap_or(home) + Vec3::Y * 0.05);
+                continue;
+            }
             let target = nearest(feet);
             let hero = target.map(|k| heroes[k]);
             let flow = target.and_then(|k| flows[k].clone());
