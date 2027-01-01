@@ -25,7 +25,8 @@ shows it. Every one was run again here before anything was changed, and all 20 h
   first was the hardest. It now goes 2,270, 2,200, 1,650, 2,710, and the Cinder Wyrm strikes a third
   less hard. On seeds 1-3 the bot's level 4 went from 6-10 game minutes to 3-5, level 12 from 11-40 to
   5-7; all twelve take it 34-86 minutes by the luck of its finds (seeds 1-5). It had stood in a headwind
-  on level 11 for hours, stopping to throw fireballs; it walks on now. The trials longer than a moment
+  on level 11 for hours, stopping to throw fireballs, and between the stones round a portal; it walks on
+  now, the stones stand open on four sides, and `campaign` stops and says where it is `stuck`. The trials longer than a moment
   dress their hero for the level (`Hero::gear_up`): both boss trials went from 0 of 3 to 5 of 5 for the
   bot.
 - **Screens.** The interface shrinks with a low window and scrolls at the larger menu sizes; a phone's

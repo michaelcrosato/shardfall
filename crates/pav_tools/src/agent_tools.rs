@@ -260,9 +260,24 @@ pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
     let t0 = std::time::Instant::now();
     let total = (secs * hz) as u64;
     let wall = a.get("wall").and_then(|v| v.as_f64()).unwrap_or(300.0);
+    // Getting nowhere: when something was last slain or hurt, or the hero got anywhere.
+    let mut stuck = None;
+    let mut last = (s.sim.state.tick, glam::Vec3::ZERO, 0, f32::MAX);
     for i in 0..total {
         if i % 600 == 0 && t0.elapsed().as_secs_f64() > wall {
             break;
+        }
+        if i % 60 == 0 {
+            let g = s.sim.state.game.as_ref().unwrap();
+            let at = g.hero_id.and_then(|h| s.sim.feet(h)).unwrap_or(last.1);
+            let life: f32 = g.actors.values().filter(|a| a.team == pav_core::arpg::combat::Team::Monster).map(|a| a.life).sum();
+            let now = (s.sim.state.tick, at, g.hero.kills + g.hero.deaths as u64, life);
+            if at.distance(last.1) > 5.0 || now.2 != last.2 || life < last.3 - 1.0 {
+                last = now;
+            } else if (now.0 - last.0) as f64 > 90.0 * hz {
+                stuck = Some(at);
+                break;
+            }
         }
         let f = bot.input(&s.sim);
         s.sim.step(&f);
@@ -291,8 +306,15 @@ pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
     s.sync_camera();
     let g = s.sim.state.game.as_ref().unwrap();
     let lv = g.level.as_ref();
+    let stuck = stuck.map(|p| {
+        json!({
+            "at": [round3(p.x), round3(p.z)],
+            "why": "90 s with nothing slain, hurt or reached: `see` and `levelmap nav=true` show it now; `snapshot_save` keeps it",
+        })
+    });
     Ok(Output::Json(json!({
         "levels": rows,
+        "stuck": stuck,
         "now": {
             "place": g.place.name(),
             "rooms_seen": lv.map(|l| l.seen.iter().filter(|x| **x).count()),

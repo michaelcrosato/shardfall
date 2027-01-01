@@ -225,8 +225,8 @@ contract. This is an authoring/preview stage; gameplay spawning of these rigs is
 - Building and judging content: `see` is a screenshot with numbered marks on monsters, the
   hero, townsfolk, loot, spots and level pieces plus a legend (talk about "mark 7" and know
   it's a rare Frost Ghoul at 40%); `campaign from=1 to=12 wall=300` lets the bot play down
-  through the levels and reports each (time, deaths, kills, levels gained): run it after data
-  changes; `turntable family=ghoul def={"parts":[{"kind":"wings"}],"shirt":"#3050a0"}` authors
+  through the levels and reports each (time, deaths, kills, levels gained; `stuck` says where it
+  got nowhere for 90 s, and stops): run it after data changes; `turntable family=ghoul def={"parts":[{"kind":"wings"}],"shirt":"#3050a0"}` authors
   a creature as JSON over any family/boss/genome (or `{"body":"quadruped",...}` for a new one)
   and reports its anatomy; `theme_swatch depths=13-20` shows palettes; `levelmap nav=true`
   shows what the AI thinks is walkable and its planned way out. Game data lives in `game/*.toml`

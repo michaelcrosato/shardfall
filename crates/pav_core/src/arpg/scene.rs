@@ -313,14 +313,15 @@ pub(crate) fn build_arena_with(sim: &mut Sim, game: Option<Game>) {
     }
 }
 
-/// A shimmering portal: a ring of standing stones around a glowing pool.
+/// A shimmering portal: standing stones around a glowing pool, two at each corner, so that
+/// whoever arrives on it walks off on any side.
 pub(crate) fn portal(sim: &mut Sim, at: Vec3) -> EntityId {
     let st = &mut sim.state;
     let stone = Color::hex("#4a4650");
-    for k in 0..10 {
-        let a = k as f32 / 10.0 * std::f32::consts::TAU;
-        let c = at + Vec3::new(a.cos(), 0.0, a.sin()) * 1.9;
-        let h = if k % 2 == 0 { 1.5 } else { 1.0 };
+    for k in 0..8 {
+        let a = 45.0 + (k / 2) as f32 * 90.0 + if k % 2 == 0 { -15.0 } else { 15.0 };
+        let c = at + Vec3::new(a.to_radians().cos(), 0.0, a.to_radians().sin()) * 2.05;
+        let h = if k % 2 == 0 { 1.6 } else { 1.05 };
         st.statics.add(
             &mut st.physics,
             Block::new(c + Vec3::new(-0.22, 0.0, -0.22), c + Vec3::new(0.22, h, 0.22), stone)

@@ -470,7 +470,9 @@ impl Bot {
             self.stuck.0 = me;
         }
         if self.stats.ticks < self.stuck.1 {
-            dir = Vec3::new(-dir.z, 0.0, dir.x);
+            // (To one side, and the next time to the other.)
+            let side = if (self.stats.ticks / 60).is_multiple_of(2) { 1.0 } else { -1.0 };
+            dir = Vec3::new(-dir.z, 0.0, dir.x) * side;
         }
         f.move_dir = Vec2::new(dir.x, dir.z);
         f
