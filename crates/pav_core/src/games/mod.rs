@@ -59,8 +59,8 @@ pub trait Game: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
     const SOUNDS: &'static str = "";
 
     /// The game's own models: the text of `<key>.models.json` (`include_str!`), an object of props in the
-    /// library's format by name (`docs/ASSET_STUDIO.md`; `name` and `format` may be left out). They are
-    /// `GAME/<key>/<name>` in a level (`asset = `) and for `sim.spawn_prop`, and in every build.
+    /// library's format by name (`asset_edit action=schema`; `name`, `format` and `unit` cm go without
+    /// saying). They are `GAME/<key>/<name>` in a level (`asset = `) and for `sim.put`, in every build.
     const MODELS: &'static str = "";
 
     /// How many can play together in one world, online on 52in1. With more than one the rules
@@ -221,6 +221,7 @@ pub(crate) fn model(key: &str, name: &str) -> Option<Result<String, String>> {
     if let Some(m) = model.as_object_mut() {
         m.entry("name").or_insert_with(|| name.into());
         m.entry("format").or_insert_with(|| 2.into());
+        m.entry("unit").or_insert_with(|| "cm".into());
     }
     Some(Ok(model.to_string()))
 }

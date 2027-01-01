@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, anyhow, ensure};
-use glam::{Quat, Vec3};
+use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -104,8 +104,7 @@ pub fn build(sim: &mut Sim, _rest: Option<&str>) -> Result<()> {
     }
     let mut stones = Vec::new();
     for (at, rune) in places.into_iter().zip(runes) {
-        sim.spawn_prop("GAME/pairs/stone", at, Quat::IDENTITY, 1.0, false, None)
-            .map_err(|e| anyhow!("pairs.models.json: {e}"))?;
+        sim.put("GAME/pairs/stone", at, 0.0)?;
         let (shape, color) = RUNES[rune];
         let mut gem = Visual::new(shape, Color::hex(color));
         gem.emissive = 0.35;

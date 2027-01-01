@@ -45,7 +45,7 @@ pub(crate) const fn arg(name: &'static str, kind: &'static str, help: &'static s
 pub static FAMILIES: &[(&str, &[&str])] = &[
     ("Run a scene", &["scenes", "load", "step", "status", "input", "player", "entities", "npcs", "spawn", "despawn", "teleport"]),
     ("Look", &["capture", "filmstrip", "camera", "camera_bench", "see", "ui", "look", "gpu"]),
-    ("Check", &["play", "bench", "feel", "course", "record_save", "replay", "rewind", "snapshot_save", "snapshot_load"]),
+    ("Check", &["play", "api", "bench", "feel", "course", "record_save", "replay", "rewind", "snapshot_save", "snapshot_load"]),
     ("Tune", &["params", "set"]),
     ("Levels as data", &["rooms", "room", "goto", "room_check", "room_reload", "room_reset", "stream", "signal", "guide"]),
     ("Sound and words", &["audio_capture", "lines"]),

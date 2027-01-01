@@ -14,9 +14,10 @@ The current state, kept to one page because every session reads it (Claude Code 
   outside auditors found: exact replays with a party, levels that work for everyone in it, fair
   rounds, a smoother campaign, skills that come when asked for (2027-01-01); a rule's edit playable
   in 6 seconds, and a session that survives a game's panic.
-- **Games on the engine** (`docs/MAKE_A_GAME.md`, the starter): HUD, menus, camera, input, sounds,
-  saves and 52in1 rounds are data a game returns (`pav_core::games`); 28 built so far, their
-  feedback in `docs/FEEDBACK.md`.
+- **Games on the engine** (`docs/MAKE_A_GAME.md`; two templates, `starter` and `pairs`): HUD, buttons,
+  menus, camera, models, sounds, saves and 52in1 rounds are data a game returns (`pav_core::games`);
+  29 built so far, their feedback in `docs/FEEDBACK.md`. What an agent waits for is measured: a rule's
+  edit 6 s, a page 9 s, a browser check 7 s, twenty bot games 1 s (2027-01-01).
 - **Data and tools:** moves and clips from open libraries with the Animation, Object and Creature
   Studios (`docs/*_STUDIO.md`); the asset store (`docs/AGENT_ASSET_STORE.md`: 72 core props, 18
   materials, 437 clips); looks, water, volumetric light; three playable characters.

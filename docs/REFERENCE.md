@@ -40,8 +40,9 @@ crates/
               doors; A* paths, the nearest reachable place, flow fields),
               games/ (the hook a new game implements, `Game`, and `GAMES`, the list that
               makes each one a scene; screen.rs: its HUD, menus and camera as data; players.rs:
-              several in one world; sets.rs: several places beside each other; starter.rs +
-              starter.toml + starter.hub.json, the template: docs/MAKE_A_GAME.md),
+              several in one world; sets.rs: several places beside each other; the two
+              templates, starter.rs (somebody walks; + starter.toml, starter.hub.json) and pairs.rs
+              (the player points; + pairs.toml, pairs.models.json): docs/MAKE_A_GAME.md),
               arpg/ (Shardfall: `Game` in mod.rs, world.rs builds levels, scene.rs the town and
               arena, trials.rs the short challenges, bounty.rs, ahead.rs a player's own hero
               played ahead of a shared world),
@@ -112,7 +113,9 @@ crates/
               screens (touch.rs: finger routing, invisible stick, button fan, auto-attack,
               swipe-to-dismiss), the plaza (plaza.rs: station names, the welcome, the card of
               the station the player is at, the Language window), the splash (splash.rs), the
-              tools panel (tools.rs: the pause menu's), and headless.rs (the same UI on a
+              tools panel (tools.rs: the pause menu's), a hook game's own screen (screen.rs, and
+              pointing.rs: its buttons and spots, found under a mouse or a finger and gone
+              through with the pad), and headless.rs (the same UI on a
               windowless context: a text reading by window, clicks, and an egui-wgpu overlay
               painted over captures).
 anim/         animation data, embedded and hot-reloadable (`anim_reload`): moves.toml (the moves table)
@@ -195,11 +198,14 @@ contract. This is an authoring/preview stage; gameplay spawning of these rigs is
   census only); `check=<asset.json> compare=true` measures a translation again and returns
   source-over-translation views. `up= yaw= scale= place=` bring a model into the engine's frame
   (a translation records them in `source.norm` for `check`).
-- Games on the hook (`pav_core::games`, `docs/MAKE_A_GAME.md`; scene `starter`): `play` gives
-  the running game's HUD lines, outcome and `status`; `play bot=true` lets its bot play on
-  (`ticks=`, default 60 s); `play bot=true seeds=10` plays fresh runs on seeds 1..10 and leaves
-  the session alone: `wins`, one `[seed, outcome, seconds]` row each, and the state of every
-  run not won.
+- Games on the hook (`pav_core::games`, `docs/MAKE_A_GAME.md`; scenes `starter`, `pairs`): `play` gives
+  the running game's screen, outcome and `status`; `play bot=true` lets its bot play on
+  (`ticks=`, default 60 s); `play bot=true seeds=10` plays fresh runs on seeds 1..10, as many at once as
+  there are processors, and leaves the session alone: `wins`, one `[seed, outcome, seconds]` row each, and
+  the state of every run not won. `play choose=1` takes a row of its menu, `play take=12,Build` its buttons
+  and spots by number or label; `ui click=[x,y]` clicks what is there, a button or the world.
+- `api` tells what a game can call: `api find="spawn prop"` searches the signatures and documentation of
+  the engine's interface (`api_tools.rs`, `MODULES`) in the source as it is, `api name=SimEvent` gives one whole.
 - Shardfall (scenes `town`, `arena`): `game` is the status, `autoplay seconds=30` lets a bot
   fight, `loot_roll level=40 count=5000` summarises loot tables without playing, `give
   unique=skyfall equip=true` hands over gear, `inventory` describes everything worn/carried,
@@ -309,13 +315,16 @@ contract. This is an authoring/preview stage; gameplay spawning of these rigs is
 - Look at captures with your image-reading tool; prefer small sizes (e.g. `width=640 height=360`).
 
 ## Browser and phones
-Headless Chromium can run the browser build (WebGPU on SwiftShader): launch with
-`--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader`
-(other flag sets show a blank canvas). `?room=NAME&seed=N` picks the start room.
-Phones: emulate one in headless Chromium with Playwright (`viewport 844x390, isMobile, hasTouch,
-deviceScaleFactor: 1`; Chrome's DPR emulation leaves the canvas at CSS size) and drive it with
-CDP `Input.dispatchTouchEvent`; SwiftShader frames take about a second, so send a tap's start and
-end back to back.
+`python3 -P scripts/page.py PAGE.html wait=2 key=KeyD:1 click=640,360 read shot fps` opens a page in headless
+Chromium on the graphics card (60 frames a second; without a card in software, a frame a second), plays
+it with mouse, keys, a controller (`pad=Cross`, `stick=1,0:0.5`) or, with `--phone`, a finger (`tap=`, `drag=`),
+and answers in JSON: the words on the screen with their places, pictures, the first frame's time, the
+console's errors, requests to the network. `--help` lists every step. Write no browser script of your
+own: what it lacks belongs in it. `?room=NAME&seed=N` picks the start room (`--query`).
+By hand: `--enable-unsafe-webgpu --ignore-gpu-blocklist --enable-features=Vulkan --use-angle=vulkan` draws on
+the card, `--use-vulkan=swiftshader --use-angle=swiftshader` without one (other flag sets show a blank
+canvas). A phone is `viewport 844x390, isMobile, hasTouch, deviceScaleFactor: 1` (Chrome's DPR emulation
+leaves the canvas at CSS size), driven with CDP `Input.dispatchTouchEvent`.
 From WSL2 you can launch the Windows build directly: `./target/x86_64-pc-windows-gnu/dist/shardfall.exe`.
 
 ## Controls

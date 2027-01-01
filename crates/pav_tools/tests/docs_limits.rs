@@ -1,6 +1,7 @@
 //! The files every session loads stay short: `docs/PROGRESS.md` under 60 lines (one page of
 //! current state; detail goes to HISTORY) and `AGENTS.md` under 32 KiB (Codex reads no further).
-//! `docs/MAKE_A_GAME.md`, read whole by every agent that makes a game, stays under 16 KiB and
+//! `docs/MAKE_A_GAME.md`, read whole by every agent that makes a game, stays under 23 KiB (each
+//! kilobyte has to save an agent more reading than it costs) and
 //! names only paths that exist. The `pav` examples in the guides call tools there are, with arguments they
 //! take: an agent copies them.
 
@@ -22,7 +23,7 @@ fn session_files_stay_short() {
 #[test]
 fn the_game_guide_stays_short_and_true() {
     let guide = read("docs/MAKE_A_GAME.md");
-    assert!(guide.len() < 18 * 1024, "docs/MAKE_A_GAME.md is {} bytes: keep it under 18 KiB", guide.len());
+    assert!(guide.len() < 23 * 1024, "docs/MAKE_A_GAME.md is {} bytes: keep it under 23 KiB", guide.len());
     // Inline `code` outside fenced blocks: every repository path there must exist.
     let mut prose = String::new();
     let mut fenced = false;

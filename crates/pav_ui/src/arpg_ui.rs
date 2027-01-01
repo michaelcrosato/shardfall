@@ -705,6 +705,9 @@ fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, 
         let touch = swipes.is_some();
         let under = if g.trial.is_some() && g.boss.is_some() {
             boss_bar_at(screen, touch, true) + 50.0 * k
+        } else if touch && g.trial.is_some() {
+            // (Under its goal, clock and count: lower on a phone held upright.)
+            if screen.width() > screen.height() { 104.0 * k } else { 190.0 * k }
         } else if touch {
             screen.height() * 0.2
         } else if g.level.is_some() {

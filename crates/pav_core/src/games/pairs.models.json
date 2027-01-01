@@ -3,7 +3,6 @@
     "category": "dungeon",
     "description": "A round, worn stepping stone with a chiselled rim.",
     "tags": ["stone", "slab", "tile"],
-    "unit": "cm",
     "materials": {
       "stone": { "base": "MAT/pillar_stone", "color": "#8d99ae" },
       "rim": { "color": "#6f7a91" }
