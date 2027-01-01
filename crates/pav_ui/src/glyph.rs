@@ -445,7 +445,7 @@ pub fn width_all(p: &Painter, glyphs: &[Glyph], h: f32, style: PadStyle) -> f32 
 /// A line's shadow, so that it reads over ice as over stone. (`Painter::galley`'s colour is only for text
 /// laid out without one: given the black of a shadow, it drew the line twice in white.)
 fn shade(p: &Painter, at: Pos2, line: &std::sync::Arc<egui::Galley>) {
-    for off in [vec2(1.2, 1.2), vec2(0.0, 1.3), vec2(-0.8, 0.6)] {
+    for off in [vec2(1.2, 1.2), vec2(0.0, 1.3), vec2(-0.9, 0.6), vec2(1.1, -0.6), vec2(-0.8, -0.8)] {
         p.galley_with_override_text_color(at + off, line.clone(), Color32::from_black_alpha(170));
     }
 }

@@ -66,9 +66,13 @@ fn short(v: f32) -> String {
 /// HUD text: a dark edge under it, so it reads on a lit floor and through a spell's glow.
 pub(crate) fn text(p: &egui::Painter, at: Pos2, align: Align2, text: impl ToString, font: FontId, color: Color32) -> Rect {
     let text = text.to_string();
-    let edge = Color32::from_black_alpha((color.a() as f32 * 0.75) as u8);
     let d = (font.size * 0.07).clamp(1.0, 2.5);
-    for off in [EVec2::new(d, d), EVec2::new(0.0, d), EVec2::new(-d * 0.6, d * 0.4)] {
+    // (Small letters have it all round: on ice, or under a torch, the floor is as bright as they are.)
+    let small = font.size < 17.0;
+    let edge = Color32::from_black_alpha((color.a() as f32 * if small { 0.8 } else { 0.75 }) as u8);
+    let round = [EVec2::new(d, -d * 0.5), EVec2::new(-d * 0.7, -d * 0.7)];
+    let below = [EVec2::new(d, d), EVec2::new(0.0, d), EVec2::new(-d * 0.6, d * 0.4)];
+    for off in below.into_iter().chain(round.into_iter().filter(|_| small)) {
         p.text(at + off, align, &text, font.clone(), edge);
     }
     p.text(at, align, text, font, color)
@@ -952,6 +956,26 @@ fn place_marks(p: &egui::Painter, piles: &[Vec3], proj: &Projector, inner: Rect,
     }
 }
 
+/// A soft dark patch in the top left corner, gone by `size`.
+fn corner_shade(p: &egui::Painter, size: EVec2) {
+    let mut m = egui::Mesh::default();
+    let (across, down) = ([(0.0, 1.0), (0.8, 0.9), (1.3, 0.0)], [(0.0, 1.0), (0.8, 0.9), (1.35, 0.0)]);
+    for (y, b) in down {
+        for (x, a) in across {
+            let at = p.clip_rect().min + EVec2::new(size.x * x, size.y * y);
+            m.colored_vertex(at, Color32::from_black_alpha((125.0 * a * b) as u8));
+        }
+    }
+    for row in 0..2u32 {
+        for col in 0..2u32 {
+            let i = row * 3 + col;
+            m.add_triangle(i, i + 1, i + 3);
+            m.add_triangle(i + 1, i + 4, i + 3);
+        }
+    }
+    p.add(m);
+}
+
 /// Seconds a level's intro banner is up.
 pub(crate) fn intro_time(touch: bool) -> f32 {
     if touch { 9.0 } else { 6.0 }
@@ -975,6 +999,9 @@ fn level_hud(
     // Where, and what to do there (on touch screens the place is under the bars and the
     // mechanics are in the banner).
     if !touch {
+        // (A little dark behind it: ice and sand are as bright as the letters.)
+        let rows = 2 + l.mechanics.len() + l.omen.is_some() as usize;
+        corner_shade(p, EVec2::new(340.0, 72.0 + rows as f32 * 18.0));
         let tint = if l.endless { Color32::from_rgb(214, 190, 255) } else { GOLD };
         text(p, Pos2::new(18.0, 14.0), Align2::LEFT_TOP, &l.name, crate::fonts::title(21.0), tint);
         text(p, Pos2::new(19.0, 42.0), Align2::LEFT_TOP, &l.label, FontId::proportional(13.0), Color32::from_white_alpha(170));
@@ -1013,7 +1040,7 @@ fn level_hud(
         if a > 0.0 {
             for (i, (name, hint)) in l.mechanics.iter().enumerate() {
                 let at = Pos2::new(37.0, y + 24.0 + i as f32 * 18.0);
-                let color = Color32::from_white_alpha((190.0 * a) as u8);
+                let color = Color32::from_white_alpha((215.0 * a) as u8);
                 text(p, at, Align2::LEFT_TOP, t!("hud.mechanic", name = name, hint = hint), FontId::proportional(13.0), color);
             }
         }
