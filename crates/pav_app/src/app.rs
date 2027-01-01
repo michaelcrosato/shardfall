@@ -2346,6 +2346,7 @@ impl App {
 
     fn panel_action(&mut self, a: PanelAction) {
         let Some(host) = &self.host else { return };
+        #[cfg(not(target_arch = "wasm32"))]
         let dir = boot::exe_dir();
         match a {
             PanelAction::Reset => self.reset(),
@@ -2353,6 +2354,12 @@ impl App {
                 c.paused = true;
                 c.scrub = Some(t);
             }),
+            // (A browser has no files; nor does its page carry what writes a whole world out.)
+            #[cfg(target_arch = "wasm32")]
+            PanelAction::SaveSnapshot | PanelAction::LoadSnapshot | PanelAction::SaveReplay => {
+                self.toast("only where there are files: not in a browser")
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             PanelAction::SaveSnapshot => {
                 let path = dir.join("snapshots").join("quicksave.snap");
                 let r = host.query(move |sim| sim.save_state(&path).map(|_| path.display().to_string()));
@@ -2362,6 +2369,7 @@ impl App {
                     None => self.toast("snapshot timed out"),
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             PanelAction::LoadSnapshot => {
                 let path = dir.join("snapshots").join("quicksave.snap");
                 let r = host.query(move |sim| sim.load_state(&path));
@@ -2371,6 +2379,7 @@ impl App {
                     None => self.toast("load timed out"),
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             PanelAction::SaveReplay => {
                 let path = dir.join("replays").join("last.replay.json");
                 let r = host.query(move |sim| -> Result<String> {
@@ -2430,7 +2439,11 @@ impl App {
             let mut session = pav_tools::Session::from_live(live, rig, view, None);
             session.look = look;
             session.feedback = feedback;
-            let result = pav_tools::tools::call(&mut session, command.tool, &command.args)
+            #[cfg(not(target_arch = "wasm32"))]
+            let out = pav_tools::tools::call(&mut session, command.tool, &command.args);
+            #[cfg(target_arch = "wasm32")]
+            let out = pav_tools::tools::call_studio(&mut session, command.tool, &command.args);
+            let result = out
                 .map(|out| match out {
                     pav_tools::Output::Json(v) => v,
                     pav_tools::Output::Image { meta, .. } => meta,

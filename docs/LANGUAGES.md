@@ -41,12 +41,12 @@ broken block or line shows the original English line; it never stops the game.
 ## Drawing
 - **Fonts.** egui draws the lines. Its own font has the Latin alphabet, so `assets/fonts` carries
   Noto fonts cut down to each script's common characters (`scripts/fonts.py`: Latin with
-  Vietnamese, Hausa and Yoruba letters, Cyrillic, Greek, Arabic, Devanagari, Bengali, Ethiopic,
+  Vietnamese, Turkish, Hausa and Yoruba, Greek, Cyrillic, Arabic, Devanagari, Bengali, Ethiopic,
   and Chinese, Japanese and Korean). A language's own font goes first, so a whole line shapes as
-  one run (egui shapes with harfrust: Arabic letters join, Devanagari and Bengali letters are
-  built). Native builds carry them; the page carries them zlib-compressed and the game decodes
-  only the ones its language needs (`pav_ui::fonts`, `pav_app::lang`). Players' names from the
-  hub bring the fonts their scripts need.
+  one run. Native builds embed them. A page carries only the small ones (Latin, Arabic, Devanagari,
+  Bengali: 0.5 MB) and loads what its language needs; the letters of the others, and of players'
+  names in any script, the browser draws with the device's own fonts (`pav_app::platform::drawn`)
+  and `pav_ui::traced` traces them into one more font: 1,350 Chinese characters take 0.4 s, once.
 - **Right to left.** In Arabic and Urdu `t!` lays a line out for egui's shaper (numbers and Latin
   names kept reading left to right inside it, `lines::for_rtl_shaper`), and the plaza's cards,
   menus and tool tiles mirror (`pav_ui::directed`, `pav_ui::text_job`).

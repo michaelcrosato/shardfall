@@ -231,7 +231,10 @@ def main():
         f'<script type="module">\n{glue}\nwindow.gameGlue({init[1]});\n</script>\n'
     )
     if a.fonts:
-        for font in sorted(f for f in a.fonts.glob("*.ttf") if f.stem != "Signs"):  # (Signs is in the program)
+        # Signs is in the program, and the letters of the big ones come from the player's device (pav_ui::traced):
+        # three megabytes that everybody would load and few would see.
+        left_out = {"Signs", "NotoSansSC", "NotoSansTC", "NotoSansJP", "NotoSansKR", "NotoSansEthiopic"}
+        for font in sorted(f for f in a.fonts.glob("*.ttf") if f.stem not in left_out):
             data = base64.b64encode(zlib.compress(font.read_bytes(), 9)).decode()
             tail += f'<script id="font-{font.stem}" type="application/octet-stream">{data}</script>\n'
     page = replace_one(page, r"</body>", lambda m: tail + "</body>", "</body>")

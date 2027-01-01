@@ -33,7 +33,7 @@ egui-winit = { workspace = true, features = ["clipboard"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "Location", "UrlSearchParams", "console", "Storage", "MediaQueryList", "Navigator", "Node", "Event", "EventTarget"] }
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "Location", "UrlSearchParams", "console", "Storage", "MediaQueryList", "Navigator", "Node", "Event", "EventTarget", "HtmlCanvasElement", "CanvasRenderingContext2d", "ImageData", "TextMetrics", "ContextAttributes2d"] }
 miniz_oxide.workspace = true
 
 [target.'cfg(windows)'.dependencies]

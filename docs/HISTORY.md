@@ -5,6 +5,19 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## A page a third lighter — 2026-12-31
+Everybody who opens Shardfall on 52in1 waited for 12.0 MB. Two things in it were for hardly anybody:
+- **The agents' toolbox.** The Animation Studio in the page asked for its edits through the tools' registry
+  (`tools::call`), and naming that registry linked every tool an agent has: importers, snapshots, reports,
+  the whole world's serializers. A page now names the studios' own six (`tools::call_studio`), and has no buttons
+  that write files: 22.3 MB of code became 15.3.
+- **Chinese, Japanese and Korean fonts**, 4.5 MB of them, where 52in1 asks for the device's own (Languages v1:
+  "don't bundle large fonts"). egui sets text from font files only, so the browser draws the letters that are
+  lacking on a canvas and `pav_ui::traced` traces them into a font (marching squares, straight lines, 250 lines of
+  Rust). Names in any script get their letters the same way.
+The corner's prompts are readable on ice (their shadow was drawn in white), and in a crowd only names that don't run
+into each other are written.
+
 ## New foes, each with a question — 2026-12-31
 Ten families of monsters differed in speed, reach and life, and all had one answer: more blows. Five new
 ones each ask for something else (`arpg/tricks.rs`).

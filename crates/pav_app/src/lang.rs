@@ -40,7 +40,7 @@ pub fn init(asked: &str, prefs: &crate::save::Prefs) -> String {
 pub fn install_fonts(ctx: &egui::Context, names: &[String]) {
     let lang = lines::language();
     #[cfg(target_arch = "wasm32")]
-    let set = pav_ui::fonts::install(ctx, &lang, names, &crate::platform::font);
+    let set = pav_ui::fonts::install(ctx, &lang, names, &crate::platform::font, &crate::platform::drawn);
     #[cfg(not(target_arch = "wasm32"))]
     let set = pav_ui::fonts::install_embedded(ctx, &lang, names);
     log::info!("fonts for {lang}: {}", set.join(", "));

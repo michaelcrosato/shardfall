@@ -442,6 +442,14 @@ pub fn width_all(p: &Painter, glyphs: &[Glyph], h: f32, style: PadStyle) -> f32 
     glyphs.iter().map(|g| width(p, g, h, style)).sum::<f32>() + h * 0.15 * glyphs.len().saturating_sub(1) as f32
 }
 
+/// A line's shadow, so that it reads over ice as over stone. (`Painter::galley`'s colour is only for text
+/// laid out without one: given the black of a shadow, it drew the line twice in white.)
+fn shade(p: &Painter, at: Pos2, line: &std::sync::Arc<egui::Galley>) {
+    for off in [vec2(1.2, 1.2), vec2(0.0, 1.3), vec2(-0.8, 0.6)] {
+        p.galley_with_override_text_color(at + off, line.clone(), Color32::from_black_alpha(170));
+    }
+}
+
 /// One prompt: what to press, and what it does.
 #[derive(Clone, Debug)]
 pub struct Prompt {
@@ -474,7 +482,7 @@ pub fn row(p: &Painter, at: Pos2, align: Align2, prompts: &[Prompt], h: f32, sty
         if g.size().x > 0.0 {
             x += gap;
             let tl = pos2(x, y - g.size().y * 0.5);
-            p.galley(tl + vec2(1.0, 1.0), g.clone(), Color32::from_black_alpha(200));
+            shade(p, tl, &g);
             p.galley(tl, g.clone(), color);
             x += g.size().x;
         }
@@ -615,7 +623,7 @@ pub fn rich(
         match pc {
             Piece::Text(g) => {
                 let tl = pos2(x, y - g.size().y * 0.5);
-                p.galley(tl + vec2(1.0, 1.0), g.clone(), Color32::from_black_alpha(200));
+                shade(p, tl, &g);
                 p.galley(tl, g.clone(), color);
                 x += g.size().x;
             }

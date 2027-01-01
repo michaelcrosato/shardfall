@@ -1032,6 +1032,25 @@ fn run(session: &mut Session, name: &str, args: &Args) -> Result<Output> {
         "material_preview" => crate::material_tools::t_material_preview,
         _ => find(name).unwrap_or(original).run,
     };
+    perform(session, name, args, run)
+}
+
+/// The studios' own tools: what a window in a browser can ask for. (Naming `TOOLS` there would put
+/// every tool an agent has into the page, a fifth of it.)
+pub fn call_studio(session: &mut Session, name: &str, args: &Args) -> Result<Output> {
+    let run = match name {
+        "anim_edit" => crate::animation_tools::t_anim_edit,
+        "anim_preview" => crate::preview_tools::t_anim_preview,
+        "asset_edit" => crate::asset_tools::t_asset_edit,
+        "asset_preview" => crate::asset_preview_tools::t_asset_preview,
+        "creature_edit" => crate::creature_tools::t_creature_edit,
+        "creature_preview" => crate::creature_preview_tools::t_creature_preview,
+        _ => bail!("\"{name}\" is not a studio's tool"),
+    };
+    perform(session, name, args, run)
+}
+
+fn perform(session: &mut Session, name: &str, args: &Args, run: fn(&mut Session, &Args) -> Result<Output>) -> Result<Output> {
     // Headless sessions also adopt completions. A live app polls on its frame loop; this
     // hook covers an agent's immediate status/capture after completion without a frame gap.
     crate::creature_tools::poll(session);
