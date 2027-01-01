@@ -410,7 +410,7 @@ impl Sim {
 
     /// Asks for the running game to be built anew at the end of this tick: from its start
     /// (None), or as the scene `<key>/<rest>`, its next level. What it keeps (`Game::keep`) goes
-    /// with it. For a game's `pre` and `post`.
+    /// with it, and so does everyone who plays. For a game's `pre` and `post`.
     pub fn play_scene(&mut self, rest: Option<&str>) {
         self.state.play_next = Some(rest.unwrap_or_default().to_string());
     }
@@ -428,6 +428,7 @@ impl Sim {
         if let (Some(g), Some(kept)) = (&mut fresh.state.play, kept) {
             g.restore(&kept);
         }
+        fresh.bring_players(&self.state.players);
         self.arrive(fresh, scene);
         events.push(SimEvent::Travel { place: u32::MAX });
     }

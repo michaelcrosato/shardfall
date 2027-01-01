@@ -135,6 +135,27 @@ fn copies_of_a_shared_world_stay_one() {
     assert_eq!(a.state_hash(), Sim::replay(&a.recording).unwrap().state_hash());
 }
 
+/// Nobody gets lost: a taken seat, one that was never there, the last one, and a game played
+/// again leave everyone who plays, and the game, where they are.
+#[test]
+fn everyone_stays_who_is_there() {
+    let mut sim = Sim::new("starter", 2).unwrap();
+    let seats = |sim: &Sim| sim.players().iter().map(|p| p.seat).collect::<Vec<_>>();
+    sim.join(0, "");
+    sim.leave(3);
+    sim.leave(0);
+    assert!(sim.play().is_some() && seats(&sim) == [0], "the last one stays");
+    (1..3).for_each(|seat| sim.join(seat, ""));
+    sim.join(2, "");
+    assert_eq!(seats(&sim), [0, 1, 2]);
+    assert_eq!(sim.run_bot(60 * 60).0, Outcome::Won);
+    let mut again = InputFrame::default();
+    again.raw.choice = 1;
+    sim.step_all(&[(2, again)]);
+    assert_eq!((sim.outcome(), seats(&sim)), (Outcome::Playing, vec![0, 1, 2]), "any of them plays again, with all");
+    assert_eq!(sim.run_bot(60 * 60).0, Outcome::Won);
+}
+
 #[test]
 fn game_keys_name_one_scene_each() {
     let names = pav_core::scenes::names();

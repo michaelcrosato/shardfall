@@ -113,9 +113,13 @@ impl Sim {
         if self.state.game.is_some() {
             return self.join_party(seat, character);
         }
-        let taken = self.players().iter().any(|p| p.seat == seat);
-        let Some(mut g) = self.state.play.take().filter(|_| !taken) else { return };
-        let id = if self.players().len() < g.seats() as usize { g.join(self, seat) } else { None };
+        let playing = self.players();
+        let open = self.play().is_some_and(|g| playing.len() < g.seats() as usize);
+        if !open || playing.iter().any(|p| p.seat == seat) {
+            return;
+        }
+        let Some(mut g) = self.state.play.take() else { return };
+        let id = g.join(self, seat);
         self.state.play = Some(g);
         if let Some(id) = id {
             self.state.players.others.push(Player { seat, id, input: InputFrame::default() });
@@ -138,9 +142,20 @@ impl Sim {
         } else {
             p.others.iter().position(|o| o.seat == seat).map(|i| p.others.remove(i).id)
         };
-        if let (Some(id), Some(mut g)) = (gone, self.state.play.take()) {
+        let Some(id) = gone else { return };
+        if let Some(mut g) = self.state.play.take() {
             g.leave(self, seat, id);
             self.state.play = Some(g);
+        }
+    }
+
+    /// Everyone who plays in `from` comes along to this freshly built scene of the same game.
+    pub(crate) fn bring_players(&mut self, from: &Players) {
+        let p = &mut self.state.players;
+        (p.first, p.first_input, p.versus) = (from.first, carried(&from.first_input), from.versus);
+        for o in &from.others {
+            self.join(o.seat, "");
+            self.steer(o.seat, carried(&o.input));
         }
     }
 
