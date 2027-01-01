@@ -226,8 +226,8 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     steps = a.steps or ["wait=3", "read", "shot", "fps"]
     result = play(a, steps, SOFT if a.soft else CARD)
-    if "error" in result and not a.soft:
-        # No graphics card here (or none the browser can use).
+    if "error" in result and not a.soft and not any("FAIL" in e or "TOML" in e for e in result["log"]):
+        # No graphics card here (or none the browser can use), rather than a game that can't start.
         result = {**play(a, steps, SOFT), "drawn": "without a graphics card: slowly"}
     print(json.dumps(result, ensure_ascii=False))
     sys.exit("error" in result or any(e.startswith("error") for e in result["log"]))

@@ -15,6 +15,28 @@ pub enum ParamValue {
     Text(String),
 }
 
+/// Settings by path, as a file has them: `"light.sun_intensity" = 0.1`, or in tables (`[view.light]`,
+/// sun_intensity = 0.1).
+pub fn tables<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, ParamValue>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Value(ParamValue),
+        Table(BTreeMap<String, Entry>),
+    }
+    fn flat(at: &str, table: BTreeMap<String, Entry>, out: &mut BTreeMap<String, ParamValue>) {
+        for (key, entry) in table {
+            match entry {
+                Entry::Value(v) => drop(out.insert(format!("{at}{key}"), v)),
+                Entry::Table(t) => flat(&format!("{at}{key}."), t, out),
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    flat("", BTreeMap::deserialize(d)?, &mut out);
+    Ok(out)
+}
+
 impl ParamValue {
     pub fn as_f64(&self) -> Option<f64> {
         match self {

@@ -102,6 +102,24 @@ pub fn t_play(s: &mut Session, a: &Args) -> Result<Output> {
         s.keep_events();
         s.sync_camera();
     }
+    let wanted = a.get("take").map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned));
+    for want in wanted.iter().flat_map(|w| w.split(',')).map(str::trim).filter(|w| !w.is_empty()) {
+        let screen = s.sim.play().map(|g| g.screen(&s.sim)).unwrap_or_default();
+        let (id, low) = (want.parse::<u16>().ok(), want.to_lowercase());
+        let is = |b: &&games::screen::Button| Some(b.id) == id || b.label.to_lowercase() == low;
+        let part = |b: &&games::screen::Button| id.is_none() && b.label.to_lowercase().contains(&low);
+        let Some(b) = screen.buttons.iter().find(is).or_else(|| screen.buttons.iter().find(part)) else {
+            bail!("take={want}: nothing like it to take now (`play` lists the buttons and spots there are)");
+        };
+        if b.shut {
+            bail!("take={want}: [{}] {} can't be taken now", b.id, b.label);
+        }
+        let mut f = pav_core::InputFrame::default();
+        f.raw.taken = b.id;
+        s.sim.step(&f);
+        s.keep_events();
+        s.sync_camera();
+    }
     fill(&mut s.sim, get_u64(a, "players", 1)?, versus)?;
     if let Some(to) = get_str(a, "set") {
         let (key, at) = to.split_once('/').unwrap_or((to, ""));

@@ -154,6 +154,9 @@ pub struct SimState {
     /// The scene that game asked for (`Sim::play_scene`): built at the end of the tick.
     #[serde(default)]
     pub play_next: Option<String>,
+    /// Words rising over the world of a game on the hook (`Sim::pop`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pops: Vec<crate::games::screen::Pop>,
     /// Who plays besides the first player, in a game of several (`games::players`).
     #[serde(default)]
     pub players: crate::games::players::Players,
@@ -242,6 +245,7 @@ impl Sim {
                 world: World::default(),
                 courses: Courses::default(),
                 projectiles: Projectiles::default(),
+                pops: Vec::new(),
                 feel: FeelMeter::default(),
                 signals: Vec::new(),
                 crumbles: Vec::new(),
@@ -1040,6 +1044,8 @@ impl Sim {
         }
         self.spend_inputs();
         self.state.tick += 1;
+        let (now, dt) = (self.state.tick, self.dt());
+        self.state.pops.retain(|p| (now - p.tick) as f32 * dt < crate::games::screen::Pop::LASTS);
         if !self.replaying {
             self.events.extend(events);
         }

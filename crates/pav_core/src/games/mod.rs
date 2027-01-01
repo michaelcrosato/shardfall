@@ -19,6 +19,7 @@ use crate::frame::{Ambience, SimEvent};
 use crate::input::InputFrame;
 use crate::sim::Sim;
 
+pub mod pairs;
 pub mod players;
 pub mod screen;
 pub mod sets;
@@ -27,8 +28,10 @@ pub mod starter;
 pub use screen::Screen;
 
 /// Every game the engine knows. `load scene=<key>` (or `<key>/<rest>`) builds it.
-pub static GAMES: &[Entry] =
-    &[entry::<starter::Starter>("Starter: collect every shard while slimes chase you (the template to copy).", starter::build)];
+pub static GAMES: &[Entry] = &[
+    entry::<starter::Starter>("Starter: collect every shard while slimes chase you (the template to copy).", starter::build),
+    entry::<pairs::Pairs>("Pairs: turn over stones two at a time (the template where nobody walks).", pairs::build),
+];
 
 /// Still playing, won or lost.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -521,7 +524,11 @@ impl Sim {
     /// The running game's own screen and score, for the frame.
     pub(crate) fn play_screen(&self) -> (Option<std::sync::Arc<Screen>>, Option<(f64, String)>) {
         let Some(g) = self.play() else { return (None, None) };
-        let s = g.screen(self);
+        let mut s = g.screen(self);
+        s.points |= !self.walks();
+        for p in &self.state.pops {
+            p.show(&mut s, (self.state.tick - p.tick) as f32 * self.dt());
+        }
         ((s != Screen::default()).then(|| s.into()), g.score(self))
     }
 

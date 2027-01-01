@@ -22,15 +22,25 @@ pub struct Projector {
 
 impl Projector {
     pub fn to_screen(&self, p: Vec3) -> Option<Pos2> {
+        let at = self.anywhere(p)?;
+        let out = EVec2::new(at.x / self.size.x - 0.5, at.y / self.size.y - 0.5) * 2.0;
+        (out.x.abs() <= 1.2 && out.y.abs() <= 1.2).then_some(at)
+    }
+
+    /// The same for a point out of the picture (None behind the camera).
+    pub fn anywhere(&self, p: Vec3) -> Option<Pos2> {
         let c = self.vp * p.extend(1.0);
-        if c.w <= 0.01 {
-            return None;
-        }
-        let n = c.truncate() / c.w;
-        if n.x.abs() > 1.2 || n.y.abs() > 1.2 {
-            return None;
-        }
+        let n = (c.w > 0.01).then(|| c.truncate() / c.w)?;
         Some(Pos2::new((n.x * 0.5 + 0.5) * self.size.x, (0.5 - n.y * 0.5) * self.size.y))
+    }
+
+    /// The point of the world at height `y` under a place of the screen.
+    pub fn ground(&self, at: Pos2, y: f32) -> Option<Vec3> {
+        let back = self.vp.inverse();
+        let n = glam::Vec2::new(at.x / self.size.x * 2.0 - 1.0, 1.0 - at.y / self.size.y * 2.0);
+        let (a, b) = (back.project_point3(n.extend(0.2)), back.project_point3(n.extend(0.8)));
+        let t = (y - a.y) / (b.y - a.y);
+        (t.is_finite()).then(|| a + (b - a) * t)
     }
 }
 

@@ -240,6 +240,8 @@ pub fn room_rows(device: Device) -> Vec<(Vec<pav_ui::glyph::Glyph>, String)> {
 
 #[derive(Default)]
 pub struct Pad {
+    /// The D-pad: right and up.
+    pub dpad: Vec2,
     pub left: Vec2,
     pub right: Vec2,
     pub held: u32,
@@ -692,6 +694,8 @@ impl Input {
             pad.rotate = if self.game { 0.0 } else { (is(PadButton::R1) as i32 - is(PadButton::L1) as i32) as f32 };
             // In the game the D-pad is potion / use / map / panels, not zoom.
             pad.zoom = if self.game { 0.0 } else { (is(PadButton::Down) as i32 - is(PadButton::Up) as i32) as f32 };
+            let way = |a: PadButton, b: PadButton| (is(a) as i32 - is(b) as i32) as f32;
+            pad.dpad = Vec2::new(way(PadButton::Right, PadButton::Left), way(PadButton::Up, PadButton::Down));
             pad.cross_held = is(PadButton::Cross);
             pad.square_held = is(PadButton::Square);
             pad.triangle_held = is(PadButton::Triangle);

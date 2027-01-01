@@ -18,6 +18,22 @@
 //! }
 //! // In `pre`: `match input.raw.choice { 1 => self.paused = false, 2 => self.restart(sim), _ => {} }`
 //! ```
+//!
+//! What can be clicked is a button, on the screen or over a thing of the world, or a spot on the
+//! ground. The mouse, a finger, the pad, a key and the `bot` all take it alike: its number comes
+//! as `input.raw.taken`, and as `raw.over` while it is pointed at.
+//!
+//! ```ignore
+//! s.button(1, Anchor::BottomCenter, 0.0, -24.0, 210.0, 50.0, "Send the wave").about("+12 gold").key("jump");
+//! for (i, at) in self.places.iter().enumerate() {
+//!     s.spot(100 + i as u16, *at, 1.2);
+//! }
+//! if let Some(i) = self.chosen {
+//!     s.button_at(2, self.places[i], 0.0, -90.0, 150.0, 60.0, "Bow 50g").shut(self.gold < 50).first();
+//!     s.ring(self.places[i], self.reach).color("#ffffff66");
+//! }
+//! // In `pre`: `match input.raw.taken { 1 => self.send(), 2 => self.build(sim), n @ 100.. => self.chosen = Some(n as usize - 100), _ => {} }`
+//! ```
 
 use std::borrow::Cow;
 
@@ -28,6 +44,12 @@ use serde::Serialize;
 pub struct Screen {
     /// The HUD, drawn in this order (`hud()`'s lines and `prompts()` are drawn as well).
     pub items: Vec<Item>,
+    /// What can be taken, drawn over the items (`button`, `button_at`, `spot`).
+    pub buttons: Vec<Button>,
+    /// Nobody walks: the player points. The pad's stick and D-pad go from one button to the next and
+    /// Cross takes it, a tap is a click there, and a touch screen has no stick. So it is by itself in a
+    /// level with `player = false`.
+    pub points: bool,
     /// A menu over the game. The pad, the keys, the mouse and a finger move through it as in
     /// the engine's own; what the player takes comes as `InputFrame::raw.choice` (1 the first).
     pub menu: Option<Menu>,
@@ -45,7 +67,34 @@ pub struct Screen {
     pub own_menu: bool,
 }
 
-/// Where from: a corner, a side's middle or the centre. Offsets go right and down.
+/// A word that rises from a point of the world and fades (`Sim::pop`).
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub struct Pop {
+    pub at: Vec3,
+    pub text: String,
+    pub color: String,
+    pub tick: u64,
+}
+
+impl Pop {
+    /// Seconds one is seen.
+    pub const LASTS: f32 = 0.9;
+
+    /// Puts it on the screen as it is `age` seconds after it came.
+    pub(crate) fn show(&self, s: &mut Screen, age: f32) {
+        let gone = (age / Self::LASTS).clamp(0.0, 1.0);
+        let seen = ((1.0 - gone * gone * gone) * 255.0) as u8;
+        // (Up quickly at first, and a little larger as it comes.)
+        let up = 1.1 * (1.0 - (1.0 - gone).powi(2));
+        let size = 20.0 * (1.0 + 0.35 * (1.0 - age / 0.12).max(0.0));
+        let color = format!("{}{seen:02x}", self.color.get(..7).unwrap_or("#ffffff"));
+        s.label(self.at + Vec3::Y * up, size, self.text.as_str()).color(color);
+    }
+}
+
+/// Where from: a corner, a side's middle or the centre. Offsets go right and down. Text, bars and boxes
+/// grow away from it (at `TopRight` their top right corner is there); circles, arcs, lines and polygons are
+/// drawn round the point, and a button's point is its middle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Anchor {
     TopLeft,
@@ -123,6 +172,59 @@ pub enum Draw {
     Arrow {
         size: f32,
     },
+    /// A circle on the ground round a point of the world: how far something reaches (metres).
+    Ring {
+        reach: f32,
+        width: f32,
+    },
+}
+
+/// Something the player can take. Its `id` (not 0) comes as `raw.taken`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Button {
+    pub id: u16,
+    pub place: Place,
+    /// Its middle from there (points, right and down).
+    pub off: (f32, f32),
+    pub w: f32,
+    pub h: f32,
+    /// A round spot on the ground this far across its middle (metres), instead of a box.
+    pub ground: Option<f32>,
+    pub label: String,
+    /// A smaller line under it ("" for none).
+    pub about: String,
+    /// Of its edge.
+    pub color: Cow<'static, str>,
+    /// An action that takes it as well ("jump", "interact"...: `pav_ui::controls`), shown on it as the
+    /// player's device has it ("" for none).
+    pub key: Cow<'static, str>,
+    /// Shown, but can't be taken now.
+    pub shut: bool,
+    /// The pad goes to it when it appears.
+    pub first: bool,
+}
+
+impl Button {
+    pub fn about(&mut self, line: impl Into<String>) -> &mut Self {
+        self.about = line.into();
+        self
+    }
+    pub fn color(&mut self, hex: impl Into<Cow<'static, str>>) -> &mut Self {
+        self.color = hex.into();
+        self
+    }
+    pub fn key(&mut self, action: impl Into<Cow<'static, str>>) -> &mut Self {
+        self.key = action.into();
+        self
+    }
+    pub fn shut(&mut self, shut: bool) -> &mut Self {
+        self.shut = shut;
+        self
+    }
+    pub fn first(&mut self) -> &mut Self {
+        self.first = true;
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -205,7 +307,7 @@ impl Camera {
 }
 
 impl Screen {
-    /// What it says, as text: its words and bars, and its menu's rows by number.
+    /// What it says, as text: its words and bars, its buttons and its menu's rows by number.
     pub fn read(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .items
@@ -216,6 +318,15 @@ impl Screen {
                 _ => None,
             })
             .collect();
+        let shut = |b: &Button| if b.shut { " (shut)" } else { "" };
+        out.extend(self.buttons.iter().filter(|b| b.ground.is_none()).map(|b| {
+            let about = if b.about.is_empty() { String::new() } else { format!(": {}", b.about) };
+            format!("[{}] {}{about}{}", b.id, b.label, shut(b))
+        }));
+        let spots: Vec<_> = self.buttons.iter().filter(|b| b.ground.is_some()).map(|b| format!("{}{}", b.id, shut(b))).collect();
+        if !spots.is_empty() {
+            out.push(format!("spots: {}", spots.join(" ")));
+        }
         if let Some(m) = &self.menu {
             out.push(format!("menu: {}", m.title));
             out.extend(m.items.iter().enumerate().map(|(n, c)| {
@@ -243,6 +354,50 @@ impl Screen {
     /// Text over a point of the world: a name, a number that floats up.
     pub fn label(&mut self, at: Vec3, size: f32, text: impl Into<String>) -> &mut Item {
         self.add(Place::World(at), Draw::Text { text: text.into(), size, title: false })
+    }
+
+    /// Something to take, with its middle at an offset from an anchor (a button at the screen's edge
+    /// stays whole).
+    #[allow(clippy::too_many_arguments)]
+    pub fn button(&mut self, id: u16, from: Anchor, x: f32, y: f32, w: f32, h: f32, label: impl Into<String>) -> &mut Button {
+        self.take(id, Place::Screen(from, 0.0, 0.0), (x, y), (w, h), label.into())
+    }
+
+    /// The same beside a point of the world (its middle this far right of and below that).
+    #[allow(clippy::too_many_arguments)]
+    pub fn button_at(&mut self, id: u16, at: Vec3, x: f32, y: f32, w: f32, h: f32, label: impl Into<String>) -> &mut Button {
+        self.take(id, Place::World(at), (x, y), (w, h), label.into())
+    }
+
+    /// A place on the ground to take, this far (m) from its middle to its edge.
+    pub fn spot(&mut self, id: u16, at: Vec3, reach: f32) -> &mut Button {
+        let b = self.take(id, Place::World(at), (0.0, 0.0), (0.0, 0.0), String::new());
+        b.ground = Some(reach);
+        b
+    }
+
+    fn take(&mut self, id: u16, place: Place, off: (f32, f32), (w, h): (f32, f32), label: String) -> &mut Button {
+        debug_assert!(id != 0, "a button's id is 1 or more: 0 is none");
+        self.buttons.push(Button {
+            id,
+            place,
+            off,
+            w,
+            h,
+            ground: None,
+            label,
+            about: String::new(),
+            color: "#c9a45a".into(),
+            key: "".into(),
+            shut: false,
+            first: false,
+        });
+        self.buttons.last_mut().unwrap()
+    }
+
+    /// How far something reaches: a circle on the ground (metres).
+    pub fn ring(&mut self, at: Vec3, reach: f32) -> &mut Item {
+        self.add(Place::World(at), Draw::Ring { reach, width: 2.5 })
     }
 
     /// Where to go: a ring on the place, or an arrow toward it while it is out of view.

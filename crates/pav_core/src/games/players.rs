@@ -13,7 +13,7 @@
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
-use crate::entity::EntityId;
+use crate::entity::{BodyKind, EntityId, Spawn};
 use crate::history::Act;
 use crate::input::InputFrame;
 use crate::sim::Sim;
@@ -178,6 +178,9 @@ impl Sim {
     /// A character for a player who joins: beside where the first one starts, in the colour of
     /// their seat. What `Game::join` does by default.
     pub fn spawn_beside(&mut self, seat: u32) -> EntityId {
+        if !self.walks() {
+            return self.spawn_pointer(&format!("player {seat}"));
+        }
         let n = self.state.players.others.len();
         let start = self.state.spawn;
         // The first open spot round the start (a wall may stand on one side).
@@ -192,6 +195,17 @@ impl Sim {
             self.wear_seat(first, self.state.players.first);
         }
         id
+    }
+
+    /// Whether the player has a character: in a level with `player = false` they only point and take.
+    pub fn walks(&self) -> bool {
+        self.player().is_none_or(|p| p.character.is_some())
+    }
+
+    /// Somebody who plays without a character: a place at the start, which nothing meets and nobody sees.
+    pub(crate) fn spawn_pointer(&mut self, name: &str) -> EntityId {
+        let at = self.state.spawn;
+        self.spawn(Spawn::new(name, at).body(BodyKind::None))
     }
 
     fn wear_seat(&mut self, id: EntityId, seat: u32) {

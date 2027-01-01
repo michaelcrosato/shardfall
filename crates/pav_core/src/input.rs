@@ -90,6 +90,10 @@ pub struct Raw {
     /// with a value was turned (-1 or 1; 0 taken).
     pub choice: u8,
     pub turn: i8,
+    /// The button of the game's own screen that was taken (`screen::Button::id`; 0 none), and the one the
+    /// pointer or the pad is on.
+    pub taken: u16,
+    pub over: u16,
 }
 
 impl Raw {
@@ -104,7 +108,7 @@ impl InputFrame {
         self.pressed = 0;
         self.cmd = None;
         self.raw.look = Vec2::ZERO;
-        (self.raw.menu, self.raw.choice, self.raw.turn) = (false, 0, 0);
+        (self.raw.menu, self.raw.choice, self.raw.turn, self.raw.taken) = (false, 0, 0, 0);
     }
     /// This one, with what was pressed in `before` as well, which no tick has had yet: where frames
     /// come faster than ticks, a press in one of them isn't lost to the next.
@@ -115,6 +119,9 @@ impl InputFrame {
         self.raw.menu |= before.raw.menu;
         if self.raw.choice == 0 {
             (self.raw.choice, self.raw.turn) = (before.raw.choice, before.raw.turn);
+        }
+        if self.raw.taken == 0 {
+            self.raw.taken = before.raw.taken;
         }
         self
     }

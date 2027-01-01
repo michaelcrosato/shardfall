@@ -283,3 +283,62 @@ fn a_game_says_what_is_wrong_with_its_level() {
     assert!(none.contains("lives = 0"), "{none}");
     assert!(pav_core::Sim::new("starter", 1).is_ok(), "and the game itself is as it was");
 }
+
+/// The template where nobody walks: no character, the buttons and spots on the screen are all there is to
+/// do, and everything else of a game holds as well (its bot, its end, the recording).
+#[test]
+fn a_game_where_the_player_only_points() {
+    for run in sweep("pairs", 1..=12, 60 * 60, |_| Ok(())).unwrap() {
+        assert_eq!(run.outcome, Outcome::Won, "seed {}", run.seed);
+    }
+    let mut sim = Sim::new("pairs", 4).unwrap();
+    assert!(!sim.walks() && sim.player().unwrap().character.is_none());
+    let screen = |sim: &mut Sim| sim.frame().hud.screen.unwrap();
+    assert!(screen(&mut sim).points, "the pad goes from one to the next, and a finger is no stick");
+    let take = |sim: &mut Sim, id: u16| {
+        let mut f = InputFrame::default();
+        f.raw.taken = id;
+        sim.step(&f);
+    };
+    // Whoever remembers nothing runs out of looks.
+    let mut next = 0;
+    while sim.outcome() == Outcome::Playing {
+        let spots: Vec<u16> = screen(&mut sim).buttons.iter().filter(|b| b.ground.is_some()).map(|b| b.id).collect();
+        take(&mut sim, spots[next % spots.len()]);
+        next += 1;
+        sim.run(6, &InputFrame::default());
+        assert!(next < 2000);
+    }
+    assert_eq!(sim.outcome(), Outcome::Lost);
+    assert_eq!(screen(&mut sim).read().last().unwrap(), "1. Try again");
+    assert_eq!(Sim::replay(&sim.recording).unwrap().state_hash(), sim.state_hash());
+}
+
+/// A new game's player has empty hands: the engine's bombs are its demo's, and a level can ask for them.
+#[test]
+fn nobody_throws_bombs_in_a_game_that_did_not_ask() {
+    use pav_core::input::buttons::USE;
+    let things = |weapon: &str| {
+        let mut sim = Sim::new("starter", 1).unwrap();
+        if !weapon.is_empty() {
+            let v = pav_core::params::ParamValue::Text(weapon.into());
+            pav_core::params::set(&mut pav_core::world::ConfigRoot(&mut sim.config), "bombs.weapon", v).unwrap();
+        }
+        sim.step(&InputFrame { pressed: USE, held: USE, ..Default::default() });
+        sim.run(3, &InputFrame::default());
+        sim.state.entities.iter().filter(|e| e.name == "bomb").count()
+    };
+    assert_eq!((things(""), things("bombs")), (0, 1));
+}
+
+/// Settings in a level read as paths or as tables, which is how TOML is mostly written.
+#[test]
+fn a_levels_settings_can_be_tables() {
+    let room = |view: &str| {
+        let text = format!("name = \"x\"\nentrance = {{ at = [0, 0], facing = \"south\" }}\n{view}\n[layout]\n");
+        pav_core::room::RoomDef::parse(&text).unwrap().view
+    };
+    let paths = room("[view]\nbloom = 0.5\n\"light.sun_elevation\" = 38.0");
+    assert_eq!(room("[view]\nbloom = 0.5\n[view.light]\nsun_elevation = 38.0"), paths);
+    assert_eq!(paths.len(), 2);
+}

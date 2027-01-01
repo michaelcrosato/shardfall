@@ -387,6 +387,7 @@ pub static TOOLS: &[Tool] = &[
             arg("ticks", "integer", "bot run cap (3600)"),
             arg("seeds", "integer", "bot runs on seeds 1..N"),
             arg("choose", "integer", "take this row of its menu"),
+            arg("take", "string", "take its buttons or spots, by id or label, in turn: 12,Build"),
             arg("players", "integer", "so many in one world, each by the bot"),
             arg("versus", "boolean", "they play against each other"),
             arg("set", "string", "go to this place of it, or place/marker"),
