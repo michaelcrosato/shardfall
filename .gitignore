@@ -1,6 +1,6 @@
 /target
 *.log
-/out
+out/
 .vercel
 .env*
 /.cache
