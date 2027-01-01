@@ -6,6 +6,7 @@ use glam::{Vec2, Vec3};
 use pav_core::arpg::combat::{Rarity, Team};
 use pav_core::arpg::data::data;
 use pav_core::arpg::items::{EquipSlot, RollSpec, roll_item, unique_item};
+use pav_core::arpg::worth::Worth;
 use pav_core::arpg::{GameCmd, Place, SpotKind};
 use pav_core::input::buttons;
 use pav_core::{InputFrame, Sim};
@@ -325,7 +326,7 @@ fn a_ring_takes_the_place_of_the_lesser() {
         h.equipment[EquipSlot::Ring1.index()] = Some(left.clone());
         h.equipment[EquipSlot::Ring2.index()] = Some(right.clone());
         h.inventory = vec![new.clone()];
-        assert_eq!(slot_among(&h.equipment, &d, &new), goes);
+        assert_eq!(slot_among(&h.equipment, &d, &new, &Worth::to(&h, &d)), goes);
         h.equip(&d, 103, None).unwrap();
         assert!(h.inventory.iter().any(|i| i.id == 102) && h.equipment.iter().flatten().any(|i| i.id == 101));
     }
@@ -342,13 +343,44 @@ fn what_is_shown_as_better_goes_where_it_is_better() {
     h.equipment[EquipSlot::Ring1.index()] = Some(ring(101, "gold_ring"));
     h.equipment[EquipSlot::Ring2.index()] = Some(ring(102, "iron_ring"));
     let new = ring(103, "copper_ring");
-    let to = slot_among(&h.equipment, &d, &new);
-    assert!(upgrade(&h.equipment, &new, &d).is_none_or(|u| u.0 == to));
+    let w = Worth::to(&h, &d);
+    let to = slot_among(&h.equipment, &d, &new, &w);
+    assert!(upgrade(&h.equipment, &new, &d, &w).is_none_or(|u| u.0 == to));
     assert_eq!(to, EquipSlot::Ring2, "not the better one's place");
     // A shield takes a two-handed weapon off: it has to be worth that as well.
     h.equipment[EquipSlot::Weapon.index()] = Some(plain_item(104, "sledge", 10, Rarity::Normal));
     h.equipment[EquipSlot::Offhand.index()] = None;
     let shield = plain_item(105, "kite_shield", 10, Rarity::Normal);
     assert_eq!(also_off(&h.equipment, &d, &shield, EquipSlot::Offhand), Some(EquipSlot::Weapon));
-    assert!(upgrade(&h.equipment, &shield, &d).is_none());
+    assert!(upgrade(&h.equipment, &shield, &d, &Worth::to(&h, &d)).is_none());
+}
+
+/// The bot goes to town with a full bag and comes back with an empty one, in what was best of it: also when that
+/// takes both hands' things off and there is no room for them.
+#[test]
+fn the_bot_empties_its_bag_in_town() {
+    let mut sim = Sim::new("level/2", 5).unwrap();
+    let d = data();
+    let g = sim.state.game.as_mut().unwrap();
+    (g.hero.level, g.hero.max_depth, g.hero.gold) = (8, 2, 0);
+    g.hero.equipment[EquipSlot::Offhand.index()] = Some(plain_item(4000, "kite_shield", 1, Rarity::Normal));
+    for k in 0..pav_core::arpg::hero::INVENTORY_SIZE as u32 {
+        let base = if k == 30 { "sledge" } else { "rusted_sword" };
+        g.hero.inventory.push(plain_item(5000 + k, base, if k == 30 { 30 } else { 1 }, Rarity::Normal));
+    }
+    let mut bot = pav_core::arpg::bot::Bot::default();
+    bot.shops = true;
+    let mut seen_town = false;
+    for _ in 0..60 * 60 {
+        let f = bot.input(&sim);
+        sim.step(&f);
+        seen_town |= game(&sim).place == Place::Town;
+        if seen_town && game(&sim).place != Place::Town {
+            break;
+        }
+    }
+    let g = game(&sim);
+    assert_eq!(g.place, Place::Level(2), "back where it was");
+    assert!(g.hero.inventory.is_empty() && g.hero.stash.is_empty(), "{} left", g.hero.inventory.len());
+    assert_eq!(g.hero.worn(EquipSlot::Weapon).unwrap().base_def(&d).unwrap().key, "sledge");
 }

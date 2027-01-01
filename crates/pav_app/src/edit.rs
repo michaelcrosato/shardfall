@@ -247,29 +247,38 @@ impl Editor {
 }
 
 /// Writes the room's current objects into its file (in the rooms directory, created next to
-/// the executable if there is none). Returns the path written.
-pub fn save_room(host: &SimHost, room_id: u16) -> anyhow::Result<std::path::PathBuf> {
+/// the executable if there is none; a browser hands the file over as a download). Returns what was written.
+pub fn save_room(host: &SimHost, room_id: u16) -> anyhow::Result<String> {
     let (key, objects) = host
         .query(move |sim| {
             let key = sim.state.world.rooms.get(room_id as usize).map(|r| r.key.clone()).unwrap_or_default();
             (key, sim.room_objects(room_id))
         })
         .ok_or_else(|| anyhow::anyhow!("simulation did not answer"))?;
-    let dir = pav_core::room::rooms_dir().unwrap_or_else(|| crate::boot::exe_dir().join("rooms"));
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{key}.toml"));
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(_) => pav_core::room::load_sources(None)
-            .into_iter()
-            .find(|s| s.key == key)
-            .map(|s| s.text)
-            .ok_or_else(|| anyhow::anyhow!("no source for room '{key}'"))?,
+    let whole = |text: &str| -> anyhow::Result<String> {
+        let out = pav_core::world::rewrite_room_objects(text, &objects);
+        pav_core::room::RoomDef::parse(&out).map_err(|e| anyhow::anyhow!("refusing to save an invalid room: {e}"))?;
+        Ok(out)
     };
-    let out = pav_core::world::rewrite_room_objects(&text, &objects);
-    pav_core::room::RoomDef::parse(&out).map_err(|e| anyhow::anyhow!("refusing to save an invalid room: {e}"))?;
-    std::fs::write(&path, out)?;
-    Ok(path)
+    let own = || {
+        let mut all = pav_core::room::load_sources(None).into_iter();
+        all.find(|s| s.key == key).map(|s| s.text).ok_or_else(|| anyhow::anyhow!("no source for room '{key}'"))
+    };
+    #[cfg(target_arch = "wasm32")]
+    {
+        let name = format!("{key}.toml");
+        crate::platform::hand_over(&name, &whole(&own()?)?).ok_or_else(|| anyhow::anyhow!("the browser takes no download"))?;
+        Ok(format!("{name} (a download: it goes into rooms/ beside the game)"))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let dir = pav_core::room::rooms_dir().unwrap_or_else(|| crate::boot::exe_dir().join("rooms"));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{key}.toml"));
+        let text = std::fs::read_to_string(&path).or_else(|_| own())?;
+        std::fs::write(&path, whole(&text)?)?;
+        Ok(path.display().to_string())
+    }
 }
 
 /// Props can be selected while paused, including visual-only props. Physics query bounds

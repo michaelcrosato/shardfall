@@ -71,7 +71,7 @@
     ["hub:moment", "wind-ride reach 11 Ride the winds past the lava to the light"],
     ["hub:moment", "last-breath dodge 10 One wound ends it: dodge every blow"],
     ["hub:moment", "crossfire dodge 10 Don't get hit by the spitters"],
-    ["hub:moment", "wards destroy 14 Smash the two ward totems"],
+    ["hub:moment", "wards destroy 15 Smash the two ward totems"],
     ["hub:moment", "rift-pick find 12 One rift leads to the light: find it"],
     ["hub:moment", "scarab catch 14 Catch the gilded scarab"],
     ["hub:moment", "gravecaller defeat 15 Fell the gravecaller, then its dead"],

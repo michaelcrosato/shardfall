@@ -392,6 +392,11 @@ pub fn boss_name(b: &BossDef) -> String {
     if b.key.starts_with("gen:") { b.name.clone() } else { data_line(&format!("boss.{}.name", key_id(&b.key)), &b.name) }
 }
 
+/// The same where there is room for little: a grown boss's made-up name alone.
+pub fn boss_called(b: &BossDef) -> String {
+    if b.called.is_empty() { boss_name(b) } else { b.called.clone() }
+}
+
 pub fn boss_title(b: &BossDef) -> String {
     if b.key.starts_with("gen:") { b.title.clone() } else { data_line(&format!("boss.{}.title", key_id(&b.key)), &b.title) }
 }
@@ -405,9 +410,9 @@ pub fn boss_say(b: &BossDef, i: usize, say: &str) -> String {
     if b.key.starts_with("gen:") { say.to_string() } else { data_line(&format!("boss.{}.say.{i}", key_id(&b.key)), say) }
 }
 
-/// A boss's name by key (a designed key or "gen:<seed>").
+/// What a boss is called, by key (a designed key or "gen:<seed>").
 pub fn boss_name_of(d: &Data, key: &str, level: u32) -> String {
-    super::boss::boss_def(d, key, level).map(|b| boss_name(&b)).unwrap_or_else(|| key.to_string())
+    super::boss::boss_def(d, key, level).map(|b| boss_called(&b)).unwrap_or_else(|| key.to_string())
 }
 
 pub fn theme_name(key: &str, name: &str) -> String {

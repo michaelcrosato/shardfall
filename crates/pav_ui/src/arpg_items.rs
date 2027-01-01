@@ -376,7 +376,7 @@ pub fn item_tooltip(ui: &mut egui::Ui, d: &Data, it: &Item, title: Option<&str>)
 fn compare(ui: &mut egui::Ui, d: &Data, inv: &InvView, new: &Item) {
     use pav_core::arpg::hero::{WeaponStats, also_off, slot_among};
     let worn = |s: EquipSlot| inv.equipment.get(s.index()).and_then(|e| e.as_ref());
-    let to = slot_among(&inv.equipment, d, new);
+    let to = slot_among(&inv.equipment, d, new, &inv.worth);
     let also = also_off(&inv.equipment, d, new, to);
     let ns = new.stats(d);
     let mut diff = Mods::default();
@@ -441,7 +441,7 @@ fn line(ui: &mut egui::Ui, v: f32, text: &str) {
 
 /// The worn item an item would replace, by the rule it is worn by (`hero::slot_among`).
 fn worn_for<'a>(inv: &'a InvView, d: &Data, it: &Item) -> Option<&'a Item> {
-    inv.equipment.get(pav_core::arpg::hero::slot_among(&inv.equipment, d, it).index())?.as_ref()
+    inv.equipment.get(pav_core::arpg::hero::slot_among(&inv.equipment, d, it, &inv.worth).index())?.as_ref()
 }
 
 /// Paper doll positions (column, row) of the worn slots.
@@ -940,8 +940,14 @@ impl GameUi {
                     for (i, it) in inv.vendor.iter().enumerate() {
                         let price = pav_core::arpg::cmd::buy_price(it);
                         ui.vertical(|ui| {
-                            let resp =
-                                cell(ui, d, Some(it), size, "", pav_core::arpg::items::upgrade(&inv.equipment, it, d).is_some());
+                            let resp = cell(
+                                ui,
+                                d,
+                                Some(it),
+                                size,
+                                "",
+                                pav_core::arpg::items::upgrade(&inv.equipment, it, d, &inv.worth).is_some(),
+                            );
                             let afford = inv.gold >= price;
                             ui.label(RichText::new(format!("{price}")).small().color(if afford {
                                 Color32::from_rgb(255, 205, 70)
@@ -1827,7 +1833,7 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
         });
     }
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("spot_labels")));
-    let intro = g.level.as_ref().is_some_and(|l| l.time < crate::arpg_ui::intro_time(touch));
+    let intro = g.level.as_ref().is_some_and(|l| l.time < crate::arpg_ui::intro_time(l, touch));
     // (Nor where a touch screen has its bars and its buttons.)
     let covered = if touch { crate::touch::covers(ctx.content_rect()) } else { Vec::new() };
     for (i, s) in g.spots.iter().enumerate() {
@@ -1860,6 +1866,16 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
             let at = Pos2::new(at.x, rect.max.y + 1.0);
             p.galley_with_override_text_color(at + EVec2::splat(1.0), about.clone(), Color32::from_black_alpha(220));
             p.galley(at, about, Color32::WHITE);
+        }
+        // The way down while its guardian lives: what is to be done about that, in place of taking it.
+        if s.kind == SpotKind::Exit
+            && let Some(l) = g.level.as_ref().filter(|l| !l.exit_open && !l.boss_name.is_empty())
+        {
+            let text = t!("hud.sealed.short", boss = &l.boss_name);
+            let line = p.layout_no_wrap(text, FontId::proportional(12.5), Color32::from_rgb(255, 146, 112));
+            let at = Pos2::new(at.x - line.size().x * 0.5, rect.max.y + 1.0);
+            p.galley_with_override_text_color(at + EVec2::splat(1.0), line.clone(), Color32::from_black_alpha(220));
+            p.galley(at, line, Color32::WHITE);
         }
         if near && !touch {
             let what = match s.kind {

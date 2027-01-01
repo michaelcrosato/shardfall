@@ -27,6 +27,8 @@ pub struct SummonDef {
     /// A family key, or "brood" (born from the boss's own genome).
     pub family: String,
     pub count: u32,
+    /// What they are: more than the rest of the pack, where it is more than normal.
+    pub rarity: Rarity,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -39,6 +41,8 @@ pub struct PhaseDef {
     pub summon: Option<SummonDef>,
     pub mods: BTreeMap<String, f32>,
     pub power: Option<Power>,
+    /// Ward totems it raises about it: it is shielded near them until they are broken (in a level).
+    pub totems: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -47,6 +51,8 @@ pub struct BossDef {
     #[serde(skip_deserializing)]
     pub key: String,
     pub name: String,
+    /// What it is called where there is no room for all of it ("" = its name).
+    pub called: String,
     pub title: String,
     pub lore: String,
     /// The genome it grows from, then what is forced.
@@ -94,38 +100,73 @@ pub fn generated(d: &Data, seed: u64, level: u32) -> BossDef {
     let big = ["meteor", "earthsplitter", "blizzard", "war_cry", "toxic_rain", "chain_lightning", "leap_slam"];
     let extra = big[rng.below(big.len() as u32) as usize].to_string();
     let base_name = g.map(|g| g.name).unwrap_or_else(|| super::lines::piece("boss.generated.kind", &[]));
-    let name = super::genome::generated_boss_name(&mut rng, &base_name);
+    let (name, called) = super::genome::generated_boss_name(&mut rng, &base_name);
+    let scale = rng.range(2.0, 2.6);
+    // How its fight goes: what it does as its life drops, each with what it says to it.
+    let phase = |at: f32, say: &str| PhaseDef {
+        at,
+        say: super::lines::piece(&format!("boss.generated.say.{say}"), &[]),
+        ..Default::default()
+    };
+    let brood = |count, rarity| Some(SummonDef { family: "brood".into(), count, rarity });
+    let more = |of: &[(&str, f32)]| of.iter().map(|(k, v)| (k.to_string(), *v)).collect::<BTreeMap<_, _>>();
+    let haste = || more(&[("attack_speed", 25.0), ("cast_speed", 25.0)]);
+    let another = |not: &str, rng: &mut Rng| -> String {
+        let open: Vec<&str> = big.iter().copied().filter(|b| *b != not).collect();
+        open[rng.below(open.len() as u32) as usize].to_string()
+    };
+    let enraged = |at| PhaseDef { mods: more(&[("damage_more", 50.0)]), ..phase(at, "enraged") };
+    let phases = match rng.below(5) {
+        // Its brood first, then another of its ways.
+        0 => vec![
+            PhaseDef { summon: brood(4, Rarity::Normal), ..phase(0.66, "brood") },
+            PhaseDef { skills: vec![extra], mods: haste(), ..phase(0.4, "change") },
+            enraged(0.15),
+        ],
+        // A hunter: upon whoever keeps away.
+        1 => vec![
+            PhaseDef { skills: vec!["leap_slam".into()], mods: more(&[("move_speed", 30.0)]), ..phase(0.75, "hunt") },
+            PhaseDef { skills: vec![another("leap_slam", &mut rng)], mods: haste(), ..phase(0.45, "change") },
+            enraged(0.2),
+        ],
+        // A storm: one great thing after another, and nobody with it.
+        2 => {
+            let second = another(&extra, &mut rng);
+            vec![
+                PhaseDef { skills: vec![extra], ..phase(0.75, "storm") },
+                PhaseDef {
+                    skills: vec![second],
+                    mods: more(&[("cast_speed", 30.0), ("attack_speed", 15.0)]),
+                    ..phase(0.45, "storm")
+                },
+                enraged(0.15),
+            ]
+        }
+        // Behind its wards, twice: break them, or draw it away from them.
+        3 => vec![
+            PhaseDef { totems: 2, ..phase(0.7, "wards") },
+            PhaseDef { totems: 2, skills: vec![extra], ..phase(0.4, "wards") },
+            enraged(0.15),
+        ],
+        // Two of its brood that are worth more than four.
+        _ => vec![
+            PhaseDef { summon: brood(2, Rarity::Magic), ..phase(0.6, "champions") },
+            PhaseDef { skills: vec![extra], mods: haste(), ..phase(0.35, "change") },
+            enraged(0.15),
+        ],
+    };
     BossDef {
         key: format!("gen:{seed}"),
         name,
+        called,
         title: super::lines::piece("boss.generated.title", &[]),
         lore: String::new(),
         seed,
         archetype: Some(arch),
-        scale: rng.range(2.0, 2.6),
+        scale,
         life: 1.6,
         damage: 1.0,
-        phases: vec![
-            PhaseDef {
-                at: 0.66,
-                say: super::lines::piece("boss.generated.say.brood", &[]),
-                summon: Some(SummonDef { family: "brood".into(), count: 4 }),
-                ..Default::default()
-            },
-            PhaseDef {
-                at: 0.4,
-                say: super::lines::piece("boss.generated.say.change", &[]),
-                skills: vec![extra],
-                mods: BTreeMap::from([("attack_speed".into(), 25.0), ("cast_speed".into(), 25.0)]),
-                ..Default::default()
-            },
-            PhaseDef {
-                at: 0.15,
-                say: super::lines::piece("boss.generated.say.enraged", &[]),
-                mods: BTreeMap::from([("damage_more".into(), 50.0)]),
-                ..Default::default()
-            },
-        ],
+        phases,
         ..Default::default()
     }
 }
@@ -173,11 +214,14 @@ impl Game {
     pub fn spawn_boss(&mut self, sim: &mut Sim, key: &str, level: u32, feet: Vec3) -> Option<EntityId> {
         let d = data();
         let def = boss_def(&d, key, level)?;
-        let spec = boss_spec(&d, &def, level).ok()?;
+        let mut spec = boss_spec(&d, &def, level).ok()?;
         let pack = self.next_pack;
         self.next_pack += 1;
         let name = super::lines::boss_name(&def);
-        let id = super::spawn_actor(sim, self, &spec, &name, level, Rarity::Unique, feet, pack, Default::default(), Vec::new())?;
+        // (What an omen gives every foe of its level, the guardian has too.)
+        let omen: Vec<String> = self.omen_here(&d).and_then(|o| o.affix.clone()).into_iter().collect();
+        let (mods, affixes) = super::genome::apply_affixes(&d, &mut spec, &omen);
+        let id = super::spawn_actor(sim, self, &spec, &name, level, Rarity::Unique, feet, pack, mods, affixes)?;
         if let Some(a) = self.actors.get_mut(&id) {
             a.boss = Some(BossState { key: def.key.clone(), phase: 0, seed: def.seed, met: false });
             a.immovable = true;
@@ -187,7 +231,11 @@ impl Game {
         }
         let title = super::lines::boss_title(&def);
         self.say(
-            if title.is_empty() { crate::lines::display(name) } else { crate::t!("boss.arrives", name = name, title = title) },
+            if title.is_empty() {
+                crate::lines::display(name)
+            } else {
+                crate::t!("boss.arrives", name = super::lines::boss_called(&def), title = title)
+            },
             3.5,
         );
         Some(id)
@@ -215,7 +263,11 @@ impl Game {
                     if self.trial.is_none() {
                         let title = super::lines::boss_title(&def);
                         self.say(
-                            if title.is_empty() { name } else { crate::t!("boss.entrance", name = name, title = title) },
+                            if title.is_empty() {
+                                name
+                            } else {
+                                crate::t!("boss.entrance", name = super::lines::boss_called(&def), title = title)
+                            },
                             3.5,
                         );
                     }
@@ -241,7 +293,7 @@ impl Game {
             }
             let ph = ph.clone();
             let level = a.level;
-            let Some((feet, h)) = feet_of(sim, id) else { continue };
+            let Some((feet, _)) = feet_of(sim, id) else { continue };
             let a = self.actors.get_mut(&id).unwrap();
             a.boss.as_mut().unwrap().phase += 1;
             for s in &ph.skills {
@@ -263,7 +315,7 @@ impl Game {
             let team = a.team;
             if !ph.say.is_empty() {
                 let says = super::lines::boss_say(&def, st.phase as usize, &ph.say);
-                self.say(crate::t!("boss.phase", name = super::lines::boss_name(&def), says = says), 3.0);
+                self.say(crate::t!("boss.phase", name = super::lines::boss_called(&def), says = says), 3.0);
             }
             self.effects.push(Effect {
                 kind: EffectKind::Ring,
@@ -281,13 +333,13 @@ impl Game {
             events.push(SimEvent::Slam { pos: feet, radius: 6.0 });
             if let Some(s) = &ph.summon {
                 if s.family == "brood" {
-                    self.spawn_brood(sim, id, s.count);
+                    self.spawn_brood(sim, id, s.count, s.rarity);
                 } else if let Some(spec) = d.family(&s.family).map(|f| f.spec()) {
                     let pack = self.actors[&id].pack;
                     for i in 0..s.count {
                         let ang = i as f32 / s.count.max(1) as f32 * std::f32::consts::TAU;
                         let at = sim.room_beside(feet, feet + Vec3::new(ang.cos(), 0.0, ang.sin()) * 3.0);
-                        if let Some(m) = super::spawn_spec_into(sim, self, &spec, level, Rarity::Normal, at, pack) {
+                        if let Some(m) = super::spawn_spec_into(sim, self, &spec, level, s.rarity, at, pack) {
                             if let Some(x) = self.actors.get_mut(&m) {
                                 x.master = Some(id);
                                 x.xp *= 0.3;
@@ -299,12 +351,20 @@ impl Game {
                     }
                 }
             }
-            let _ = h;
+            if let Some(lv) = self.level.as_ref().filter(|_| ph.totems > 0) {
+                let (theme, room) = (super::world::plan(&d, lv.depth).theme, lv.layout.exit);
+                for i in 0..ph.totems {
+                    let a = i as f32 / ph.totems as f32 * std::f32::consts::TAU + st.phase as f32 * 1.1;
+                    let at = sim.room_beside(feet, feet + Vec3::new(a.cos(), 0.0, a.sin()) * 5.0);
+                    let f = super::world::raise_totem(sim, self, &theme, glam::Vec2::new(at.x, at.z), room, level);
+                    self.level.as_mut().unwrap().features.push(f);
+                }
+            }
         }
     }
 
     /// A summoner's brood: small swarmers born from its own genome (same element).
-    pub(crate) fn spawn_brood(&mut self, sim: &mut Sim, master: EntityId, n: u32) {
+    pub(crate) fn spawn_brood(&mut self, sim: &mut Sim, master: EntityId, n: u32, rarity: Rarity) {
         let d = data();
         let Some(m) = self.actors.get(&master) else { return };
         let Some((feet, _)) = feet_of(sim, master) else { return };
@@ -331,7 +391,7 @@ impl Game {
         for i in 0..n.min(10 - alive as u32) {
             let ang = i as f32 / n.max(1) as f32 * std::f32::consts::TAU + sim.state.rng.range(0.0, 0.6);
             let at = sim.room_beside(feet, feet + Vec3::new(ang.cos(), 0.0, ang.sin()) * 2.0);
-            if let Some(id) = super::spawn_spec_into(sim, self, &spec, level, Rarity::Normal, at, pack) {
+            if let Some(id) = super::spawn_spec_into(sim, self, &spec, level, rarity, at, pack) {
                 if let Some(x) = self.actors.get_mut(&id) {
                     x.master = Some(master);
                     x.xp *= 0.3;
@@ -397,7 +457,7 @@ impl Game {
                 a.power_t += dt;
                 if a.power_t >= p.b.max(1.0) {
                     a.power_t = 0.0;
-                    self.spawn_brood(sim, id, p.a.max(1.0) as u32);
+                    self.spawn_brood(sim, id, p.a.max(1.0) as u32, Rarity::Normal);
                 }
             }
             let a = self.actors.get_mut(&id).unwrap();

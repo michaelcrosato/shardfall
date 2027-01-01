@@ -10,7 +10,7 @@ use web_time::Instant;
 use egui::{Color32, RichText};
 use pav_core::character::MovementModel;
 use pav_core::frame::HudFrame;
-use pav_core::params::{self, ChoiceParam, ParamValue};
+use pav_core::params::ChoiceParam;
 use pav_core::sim::TickRate;
 use pav_core::zones::CameraCue;
 use pav_view::{CameraParams, CameraRig};
@@ -64,11 +64,6 @@ pub struct CameraDirector {
     quarters: u8,
 }
 
-fn set_camera_value(p: &mut CameraParams, key: &str, v: f32, quarters: u8) {
-    let v = if key == "yaw" { ((v + quarters as f32 * 90.0 + 540.0).rem_euclid(360.0)) - 180.0 } else { v };
-    let _ = params::set(p, key, ParamValue::Float(v as f64));
-}
-
 impl CameraDirector {
     pub fn update(&mut self, hud: &HudFrame, quarters: u8, rig: &mut CameraRig) {
         if hud.cue_serial != self.serial {
@@ -78,14 +73,7 @@ impl CameraDirector {
                     let base = self.base.get_or_insert_with(|| rig.params.clone()).clone();
                     rig.blend_from_current(0.7);
                     let mut p = base;
-                    for (k, v) in &c.set {
-                        match v.as_f64() {
-                            Some(f) if k != "ortho" => set_camera_value(&mut p, k, f as f32, quarters),
-                            _ => {
-                                let _ = params::set(&mut p, k, v.clone());
-                            }
-                        }
-                    }
+                    p.cue_sets(c, quarters);
                     rig.params = p;
                     self.cue = Some(c.clone());
                     self.start = Some(Instant::now());
@@ -102,15 +90,7 @@ impl CameraDirector {
         }
         let Some(c) = &self.cue else { return };
         let t = self.start.map(|s| s.elapsed().as_secs_f32()).unwrap_or(0.0);
-        for sw in &c.sweep {
-            let u = (t / sw.period.max(0.1) + sw.phase) * std::f32::consts::TAU;
-            let v = sw.from + (sw.to - sw.from) * (0.5 - 0.5 * u.cos());
-            set_camera_value(&mut rig.params, &sw.param, v, self.quarters);
-        }
-        if c.flip_ortho > 0.0 {
-            let base = c.set.get("ortho").and_then(|v| v.as_bool()).unwrap_or(false);
-            rig.params.ortho = base ^ (((t / c.flip_ortho) as i64) % 2 == 1);
-        }
+        rig.params.cue_moves(c, t, self.quarters);
     }
 }
 

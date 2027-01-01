@@ -328,3 +328,119 @@ fn who_falls_to_a_guardian_gets_up_at_its_door() {
     };
     assert!(off(up) > 0.5 && off(up) < 12.0, "{up}: before the room, not in it ({:?})", (room.min, room.max));
 }
+
+/// Nobody is struck outside the mark on the ground: what an attack covers is what was warned of, also from a monster
+/// whose area is larger.
+#[test]
+fn nothing_lands_outside_its_mark() {
+    use pav_core::arpg::TeleShape;
+    use pav_core::arpg::data::Behavior as B;
+    use pav_core::arpg::skills;
+    let d = data();
+    let marked = |b: B| matches!(b, B::Rain | B::Slam | B::Nova | B::Leap | B::Meteor | B::Field);
+    let all: Vec<String> = d.skills.iter().filter(|s| marked(s.behavior) && s.radius > 0.0).map(|s| s.key.clone()).collect();
+    assert!(all.len() >= 7, "{all:?}");
+    for key in all {
+        let mut sim = arena(5);
+        let at = hero_feet(&sim) + Vec3::new(14.0, 0.0, 0.0);
+        let id = spawn_genome(&mut sim, "brute", 3, at);
+        let mut g = sim.state.game.take().unwrap();
+        let a = g.actors.get_mut(&id).unwrap();
+        (a.brain, a.sheet.area, a.sheet.mana_max, a.mana) = (None, 1.7, 1e4, 1e4);
+        let skill = d.skill_id(&key).unwrap();
+        assert!(skills::try_cast(&mut g, &mut sim, id, skill, at + Vec3::new(0.0, 0.0, 4.0)), "{key}");
+        sim.state.game = Some(g);
+        let (mut mark, mut farthest) = (None, 0.0f32);
+        for _ in 0..240 {
+            sim.step(&InputFrame::default());
+            let f = game(&sim).frame(&sim);
+            if let Some(TeleShape::Circle { center, radius }) = f.telegraphs.first().map(|t| t.shape) {
+                mark = Some((center, radius));
+            }
+            let Some((center, _)) = mark else { continue };
+            for e in game(&sim).effects.iter().filter(|e| e.team == Team::Monster) {
+                farthest = farthest.max(Vec3::new(e.pos.x - center.x, 0.0, e.pos.z - center.z).length() + e.radius);
+            }
+        }
+        let radius = mark.unwrap_or_else(|| panic!("{key} gives no warning")).1;
+        assert!(farthest > 0.5 && farthest < radius + 0.15, "{key} reaches {farthest} m from the middle of a mark of {radius}");
+    }
+}
+
+/// The guardians of the Depths don't all fight one fight: there are five ways it goes, each told by what they shout, and
+/// one is behind wards that have to be broken.
+#[test]
+fn grown_bosses_fight_in_five_ways() {
+    let d = data();
+    let mut ways = std::collections::BTreeMap::new();
+    for seed in 0..60 {
+        let b = pav_core::arpg::boss::generated(&d, seed, 20);
+        let way: Vec<String> = b.phases.iter().map(|p| p.say.clone()).collect();
+        assert!(b.phases.windows(2).all(|w| w[0].at > w[1].at + 0.1) && !b.called.is_empty() && b.name.starts_with(&b.called));
+        for s in b.phases.iter().flat_map(|p| &p.skills) {
+            assert!(d.skill_id(s).is_some(), "{s}");
+        }
+        for k in b.phases.iter().flat_map(|p| p.mods.keys()) {
+            assert!(pav_core::arpg::stats::Stat::from_key(k).is_some(), "{k}");
+        }
+        ways.entry(way).or_insert(seed);
+    }
+    assert_eq!(ways.len(), 5, "{ways:?}");
+    // The wards: on a level, shielding it until they are broken.
+    let seed = *ways.iter().find(|(w, _)| w[0] == w[1] && w[0].contains("wards")).unwrap().1;
+    let mut sim = Sim::new("level/4", 6).unwrap();
+    let mut g = sim.state.game.take().unwrap();
+    let old: Vec<_> = g.actors.iter().filter(|(_, a)| a.team == Team::Monster).map(|(id, _)| *id).collect();
+    let exit = {
+        let l = &g.level.as_ref().unwrap().layout;
+        l.rooms[l.exit].rect.center()
+    };
+    for id in old {
+        g.actors.remove(&id);
+        sim.despawn(id);
+    }
+    let boss = g.spawn_boss(&mut sim, &format!("gen:{seed}"), 20, Vec3::new(exit.x, 0.1, exit.y)).unwrap();
+    let a = g.actors.get_mut(&boss).unwrap();
+    (a.brain, a.life) = (None, a.sheet.life_max * 0.65);
+    sim.state.game = Some(g);
+    sim.run(40, &InputFrame::default());
+    let totems = |sim: &Sim| game(sim).actors.iter().filter(|(_, a)| a.family == "totem").map(|(id, _)| *id).collect::<Vec<_>>();
+    let taken = |sim: &Sim| game(sim).actors[&boss].sheet.taken;
+    let up = totems(&sim);
+    assert!(up.len() == 2 && taken(&sim) < 0.5, "{} up, it takes {}", up.len(), taken(&sim));
+    for id in up {
+        sim.state.game.as_mut().unwrap().actors.get_mut(&id).unwrap().dead = true;
+    }
+    sim.run(90, &InputFrame::default());
+    assert!(taken(&sim) > 0.95, "broken: it takes {}", taken(&sim));
+}
+
+/// How hard a blow sounds says what it did, as much on the thirtieth level as on the first.
+#[test]
+fn blows_sound_as_hard_as_they_are_at_any_depth() {
+    use pav_core::SimEvent;
+    for (depth, level) in [(1, 2), (30, 46)] {
+        let mut sim = Sim::new(&format!("level/{depth}"), 4).unwrap();
+        let d = data();
+        let g = sim.state.game.as_mut().unwrap();
+        g.hero.level = level;
+        g.hero.gear_up(&d);
+        g.hero.grow(&d);
+        let mut g = sim.state.game.take().unwrap();
+        pav_core::arpg::refresh_hero(&mut sim, &mut g, true);
+        sim.state.game = Some(g);
+        let mut bot = pav_core::arpg::bot::Bot::default();
+        let mut all = Vec::new();
+        for _ in 0..60 * 30 {
+            let f = bot.input(&sim);
+            sim.step(&f);
+            all.extend(sim.drain_events().into_iter().filter_map(|e| match e {
+                SimEvent::Strike { power, .. } => Some(power),
+                _ => None,
+            }));
+        }
+        all.sort_by(f32::total_cmp);
+        let at = |share: f32| all[(all.len() as f32 * share) as usize];
+        assert!(all.len() > 20 && at(0.5) > 0.8 && at(0.5) < 16.0, "depth {depth}: {} blows, half under {}", all.len(), at(0.5));
+    }
+}

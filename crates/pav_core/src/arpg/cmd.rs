@@ -166,12 +166,14 @@ impl Game {
         self.float_text(at + Vec3::Y * 2.3, text);
     }
 
-    /// The nearest usable spot within its reach of the hero.
+    /// The nearest usable spot within its reach of the hero. (A way down isn't while it is sealed.)
     pub fn near_spot(&self, sim: &Sim) -> Option<usize> {
         let h = self.hero_id.and_then(|h| feet_of(sim, h))?.0;
+        let sealed = self.level.as_ref().is_some_and(|l| !l.exit_open);
         self.spots
             .iter()
             .enumerate()
+            .filter(|(_, s)| !(sealed && matches!(s.kind, SpotKind::Exit | SpotKind::Omen)))
             .map(|(i, s)| (i, flat(s.pos - h).length(), s.reach))
             .filter(|x| x.1 <= x.2)
             .min_by(|a, b| a.1.total_cmp(&b.1))

@@ -2405,7 +2405,7 @@ impl App {
         if save_room {
             if let (Some(host), Some(id)) = (&self.host, room_id) {
                 let msg = match crate::edit::save_room(host, id) {
-                    Ok(p) => format!("saved {}", p.display()),
+                    Ok(p) => format!("saved {p}"),
                     Err(e) => format!("save failed: {e:#}"),
                 };
                 self.editor.status = msg.clone();

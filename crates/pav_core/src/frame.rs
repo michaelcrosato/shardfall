@@ -165,6 +165,7 @@ pub enum SimEvent {
     },
     Strike {
         pos: Vec3,
+        /// The damage as it would be on the first level, where a blow does about 7.
         power: f32,
         element: u8,
         crit: bool,

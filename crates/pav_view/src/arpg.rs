@@ -307,8 +307,13 @@ impl ArpgView {
                         }
                     }
                 }
-                // The hero's own quick blasts (fissures, rain): nothing before, a burst after.
+                // Quick blasts (fissures, rain): a hero's have nothing before, a monster's their mark, and a burst after.
                 EffectKind::Delayed if e.angle < 0.0 => {
+                    if e.t < e.dur && e.team == pav_core::arpg::combat::Team::Monster {
+                        let mut outline = MeshData::default();
+                        band(&mut outline, e.pos + Vec3::Y * 0.04, e.radius - 0.1, e.radius, 0.0, std::f32::consts::TAU, 1.0);
+                        decal(scene, outline, c, 1.0);
+                    }
                     if e.t >= e.dur {
                         let q = ((e.t - e.dur) / 0.35).clamp(0.0, 1.0);
                         let mut m = MeshData::default();

@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use super::combat::Rarity;
 use super::data::Data;
-use super::items::{EquipSlot, Item};
+use super::items::{EquipSlot, Item, Slot};
 use super::powers::Power;
 use super::stats::{Base, Mods, Sheet, Stat};
+use super::worth::Worth;
 use crate::puppet::WeaponKind;
 
 /// Bag and stash sizes.
@@ -139,18 +140,24 @@ impl Default for Hero {
     }
 }
 
-/// Where an item goes among what is worn. A ring: on the empty hand, else in place of the lesser one (`Item::score`, then
-/// what it sells for), which is also the one it is compared with and is said to be better than (`items::upgrade`).
-pub fn slot_among(worn: &[Option<Item>], d: &Data, item: &Item) -> EquipSlot {
-    let worth = |s: EquipSlot| {
+/// Where an item goes among what is worn. A ring: on the empty hand, else in place of the one that is worth less to them
+/// (`Worth`, then what it sells for), which is also the one it is compared with and is said to be better than
+/// (`items::upgrade`).
+pub fn slot_among(worn: &[Option<Item>], d: &Data, item: &Item, worth: &Worth) -> EquipSlot {
+    let of = |s: EquipSlot| {
         let on = worn.get(s.index()).and_then(|i| i.as_ref());
-        on.map_or((f32::NEG_INFINITY, 0), |i| (i.score(d), i.value()))
+        on.map_or((f32::NEG_INFINITY, 0), |i| (worth.of(i, d), i.value()))
     };
     let lesser = |a: &EquipSlot, b: &EquipSlot| {
-        let (a, b) = (worth(*a), worth(*b));
+        let (a, b) = (of(*a), of(*b));
         a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
     };
-    EquipSlot::ALL.into_iter().filter(|e| e.slot() == item.slot(d)).min_by(lesser).unwrap_or(EquipSlot::Weapon)
+    let mut places = EquipSlot::ALL.into_iter().filter(|e| e.slot() == item.slot(d));
+    match item.slot(d) {
+        Slot::Ring => places.min_by(lesser),
+        _ => places.next(),
+    }
+    .unwrap_or(EquipSlot::Weapon)
 }
 
 /// Where else something comes off when `item` is worn at `slot`: two-handed weapons and off-hands exclude each other.
@@ -221,60 +228,6 @@ impl Hero {
         self.weapon = self.gear(d).weapon;
     }
 
-    /// The passive to take next, for a hero no one is choosing for (the bot, a player who shares
-    /// the screen): notables and upgrades of skills on the bar first, then life and damage, never
-    /// a keystone (they change how the hero has to be played).
-    pub fn next_passive(&self, d: &Data) -> Option<u32> {
-        use super::tree::NodeKind;
-        if self.points() == 0 {
-            return None;
-        }
-        let worth = |n: &super::tree::Node| {
-            let kind = match n.kind {
-                NodeKind::Notable => 3.0,
-                NodeKind::Mastery => 2.5,
-                NodeKind::Skill => {
-                    let helps = |tw: &super::skills::Tweak| {
-                        self.bar.contains(&tw.skill) && tw.field != super::skills::TweakField::Element
-                    };
-                    if n.tweaks.iter().any(helps) { 3.0 } else { 0.3 }
-                }
-                _ => 1.0,
-            };
-            let stats = n.stats.iter().map(|(s, _)| match s {
-                Stat::Life | Stat::LifeInc | Stat::MeleeInc | Stat::PhysInc | Stat::AttackSpeed | Stat::DamageInc => 0.6,
-                Stat::FireRes | Stat::ColdRes | Stat::LightningRes | Stat::AllRes | Stat::Armor | Stat::ArmorInc => 0.3,
-                _ => 0.0,
-            });
-            // Closer to the start first (cheaper paths later), a little.
-            stats.fold(kind, |a, b| a + b) - n.pos.length() * 0.02
-        };
-        let open = d
-            .tree
-            .nodes
-            .iter()
-            .filter(|n| n.kind != NodeKind::Keystone && !self.tree.contains(&n.id) && d.tree.can_allocate(&self.tree, n.id));
-        let mut best: Option<(f32, u32)> = None;
-        for n in open {
-            let score = worth(n);
-            if best.is_none_or(|b| score > b.0) {
-                best = Some((score, n.id));
-            }
-        }
-        best.map(|b| b.1)
-    }
-
-    /// A mastery taken without a choice yet, and its first free option.
-    pub fn next_mastery(&self, d: &Data) -> Option<(u32, u8)> {
-        let t = &d.tree;
-        self.tree.iter().find_map(|id| {
-            let n = t.node(*id).filter(|n| !n.mastery.is_empty() && !self.masteries.contains_key(id))?;
-            let same = |nid: &u32| t.node(*nid).is_some_and(|x| x.mastery == n.mastery);
-            let used: Vec<u8> = self.masteries.iter().filter(|(nid, _)| same(nid)).map(|(_, o)| *o).collect();
-            (0..4u8).find(|o| !used.contains(o)).map(|o| (*id, o))
-        })
-    }
-
     /// Spends what there is to spend as the bot would, and wears what is better. Whether anything
     /// changed.
     pub fn grow(&mut self, d: &Data) -> bool {
@@ -286,7 +239,7 @@ impl Hero {
             self.masteries.insert(id, o);
             changed = true;
         }
-        while let Some((id, to)) = super::items::upgrades(&self.equipment, &self.inventory, d).first() {
+        while let Some((id, to)) = super::items::upgrades(&self.equipment, &self.inventory, d, &Worth::to(self, d)).first() {
             if self.equip(d, *id, Some(*to)).is_err() {
                 break;
             }
@@ -439,7 +392,9 @@ impl Hero {
 
     /// Where an item would go when equipped (`slot_among`).
     pub fn slot_for(&self, d: &Data, item: &Item) -> EquipSlot {
-        slot_among(&self.equipment, d, item)
+        // (Only of rings there are two to choose between.)
+        let worth = if item.slot(d) == Slot::Ring { Worth::to(self, d) } else { Worth::default() };
+        slot_among(&self.equipment, d, item, &worth)
     }
 
     /// Wears an item from the bag. Returns an error message when it can't.

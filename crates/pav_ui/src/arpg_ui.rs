@@ -454,6 +454,25 @@ pub fn touch_scale(screen: Rect) -> (f32, f32) {
     (k, 14.0 * k)
 }
 
+/// What is free across the top: on a wide touch screen between the bars in the top left and the buttons in the top right.
+fn between(screen: Rect, touch: bool) -> Rect {
+    let k = touch_scale(screen).0;
+    match touch && screen.width() > 600.0 {
+        true => Rect::from_min_max(screen.min + EVec2::new(244.0 * k, 0.0), screen.max - EVec2::new(104.0 * k, 0.0)),
+        false => screen,
+    }
+}
+
+fn wide(p: &egui::Painter, line: &str, font: &FontId) -> f32 {
+    p.layout_no_wrap(line.to_string(), font.clone(), Color32::WHITE).size().x
+}
+
+/// The font, smaller where the line would be wider than that.
+fn fitted(p: &egui::Painter, line: &str, font: FontId, width: f32) -> FontId {
+    let k = width / wide(p, line, &font).max(1.0);
+    FontId { size: font.size * k.clamp(0.5, 1.0), ..font }
+}
+
 /// How far down the boss's bar is: under a trial's goal and clock, where there is one.
 fn boss_bar_at(screen: Rect, touch: bool, trial: bool) -> f32 {
     let (k, m) = touch_scale(screen);
@@ -510,13 +529,13 @@ pub fn hud(
     // The boss bar (under a trial's goal and clock).
     if let Some(b) = &g.boss {
         let y = boss_bar_at(screen, touch, g.trial.is_some());
+        let room = between(screen, touch);
         let w = match touch {
             false => 640.0f32.min(screen.width() * 0.6),
-            // Between the bars in the top left and the buttons in the top right.
-            true if screen.width() > 600.0 => (screen.width() - 2.0 * 250.0 * k).min(420.0),
+            true if screen.width() > 600.0 => (room.width() - 20.0).min(420.0),
             true => screen.width() - 2.0 * m,
         };
-        let r = Rect::from_center_size(screen.center_top() + EVec2::new(0.0, y), EVec2::new(w, if touch { 10.0 } else { 14.0 }));
+        let r = Rect::from_center_size(room.center_top() + EVec2::new(0.0, y), EVec2::new(w, if touch { 10.0 } else { 14.0 }));
         p.rect_filled(r.expand(3.0), 4.0, Color32::from_black_alpha(220));
         let mut fill = r;
         fill.set_width(w * b.life);
@@ -534,7 +553,7 @@ pub fn hud(
             r.center_top() - EVec2::new(0.0, if touch { 3.0 } else { 6.0 }),
             Align2::CENTER_BOTTOM,
             &b.name,
-            crate::fonts::title(if touch { 15.0 } else { 21.0 }),
+            fitted(&p, &b.name, crate::fonts::title(if touch { 15.0 } else { 21.0 }), w),
             Color32::from_rgb(255, 172, 92),
         );
         if !b.title.is_empty() && !touch {
@@ -713,10 +732,12 @@ fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, 
             // (Under its goal, clock and count: lower on a phone held upright.)
             if screen.width() > screen.height() { 104.0 * k } else { 190.0 * k }
         } else if touch {
-            screen.height() * 0.2
+            // (Under the lines in the top left.)
+            (screen.height() * 0.2).max(118.0 * k)
         } else if g.level.is_some() {
-            // (Under the level's card, whose lines are long, and over its intro.)
-            164.0
+            // (Under the level's card, whose lines are long, and over its intro; a long one under what the card has to
+            // tell besides.)
+            if wide(p, m, &crate::fonts::title(size)) > screen.width() - 960.0 { 212.0 } else { 164.0 }
         } else {
             120.0
         };
@@ -826,7 +847,7 @@ fn touch_vitals(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: 
     } else if let Some(l) = &g.level {
         line(y, t!("level.card", label = &l.label, name = &l.name), Color32::from_rgba_unmultiplied(255, 214, 150, 200));
         y += 15.0 * k;
-        if !l.exit_open && !l.boss_name.is_empty() {
+        if !l.exit_open && !l.boss_name.is_empty() && g.boss.is_none() {
             line(y, t!("hud.sealed.short", boss = &l.boss_name), Color32::from_rgb(255, 120, 90));
             y += 15.0 * k;
         }
@@ -976,9 +997,10 @@ fn corner_shade(p: &egui::Painter, size: EVec2) {
     p.add(m);
 }
 
-/// Seconds a level's intro banner is up.
-pub(crate) fn intro_time(touch: bool) -> f32 {
-    if touch { 9.0 } else { 6.0 }
+/// Until when a level's intro banner is up (seconds of the level): it makes way for the first fight.
+pub(crate) fn intro_time(l: &LevelView, touch: bool) -> f32 {
+    let most = if touch { 9.0 } else { 6.0 };
+    l.fought_at.map_or(most, |t| most.min(t + 1.0))
 }
 
 /// The level: its card (top left), the intro banner, and the map (top right; M for a big one).
@@ -1011,7 +1033,10 @@ fn level_hud(
             (t!("hud.sealed", boss = &l.boss_name), Color32::from_rgb(255, 146, 112))
         };
         let y = 66.0;
-        self::goal(p, Pos2::new(19.0, y), goal, 15.0, color);
+        // (Not while the guardian's bar is up: that says it, and where the line would go.)
+        if g.boss.is_none() {
+            self::goal(p, Pos2::new(19.0, y), goal, 15.0, color);
+        }
         // The bounty, and how far along it is.
         if let Some((what, done, need)) = g.hero.as_ref().and_then(|h| h.bounty.as_ref()) {
             let line = t!("bounty.goal", what = what.as_str(), done = *done, need = *need);
@@ -1047,7 +1072,7 @@ fn level_hud(
     }
     // Intro banner for the first seconds (touch screens: a little longer, with the level's
     // mechanics, and it swipes away).
-    let shown = intro_time(touch);
+    let shown = intro_time(l, touch);
     if l.time < shown {
         let a = ((shown - l.time) / 1.5).clamp(0.0, 1.0) * (l.time / 0.4).clamp(0.0, 1.0);
         let (title, sub_size) = if touch { (28.0 * k, 13.0 * k) } else { (42.0, 17.0) };

@@ -2,7 +2,7 @@
 # The hero walks into the one they want: what it asks is on the level it leads to, and so is what it pays.
 #
 # What it asks (factors: 1 is as ever):
-#   packs   packs of foes in each room         elites  rares and champions among them
+#   packs   packs of foes in each room         elites  rares and champions among them (from 2 on, one in every room)
 #   life, damage, speed   of every foe, a guardian too
 #   affix   one that every foe has (game/monster_affixes.toml)
 #   mechanic  one the level has besides its own (never offered where it has it already)

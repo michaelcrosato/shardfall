@@ -31,6 +31,7 @@ pub mod tree;
 pub mod trials;
 pub mod tricks;
 pub mod world;
+pub mod worth;
 
 pub use cmd::{GameCmd, Place, Spot, SpotKind};
 
@@ -177,6 +178,8 @@ pub struct Game {
     pub inv_rev: u64,
     #[serde(skip)]
     pub inv_cache: Option<Arc<InvView>>,
+    #[serde(skip)]
+    worth: worth::Known,
     /// Town folk (animated, not fighting).
     pub npcs: Vec<scene::Npc>,
     /// The Menagerie's creatures on show (and the seed of the current set).
@@ -264,6 +267,7 @@ impl Game {
             power_clock: 0.0,
             inv_rev: 0,
             inv_cache: None,
+            worth: Default::default(),
             npcs: Vec::new(),
             exhibits: Vec::new(),
             lab_seed: 0,
@@ -296,11 +300,17 @@ impl Game {
         self.inv_cache = None;
     }
 
-    fn inv_view(&self) -> InvView {
+    fn view_bags(&mut self) {
+        let worth = self.worth.to(&self.hero, &data());
+        self.inv_cache = Some(Arc::new(self.inv_view(worth)));
+    }
+
+    fn inv_view(&self, worth: Arc<worth::Worth>) -> InvView {
         let d = data();
         InvView {
             rev: self.inv_rev,
-            finds: items::upgrades(&self.hero.equipment, &self.hero.inventory, &d),
+            finds: items::upgrades(&self.hero.equipment, &self.hero.inventory, &d, &worth),
+            worth,
             equipment: self.hero.equipment.to_vec(),
             inventory: self.hero.inventory.clone(),
             stash: self.hero.stash.clone(),
@@ -1136,11 +1146,11 @@ impl Game {
         hall::update(self, sim, dt);
         for i in 0..self.party.len() {
             if self.party[i].inv_cache.is_none() {
-                self.with_member(sim, i, |g, _| g.inv_cache = Some(Arc::new(g.inv_view())));
+                self.with_member(sim, i, |g, _| g.view_bags());
             }
         }
         if self.inv_cache.is_none() {
-            self.inv_cache = Some(Arc::new(self.inv_view()));
+            self.view_bags();
         }
     }
 
@@ -1328,6 +1338,9 @@ impl Game {
             }
         }
         // The attacker's powers: crits freeze (and hit frozen things harder).
+        if let Some(l) = self.level.as_mut() {
+            l.fought_at.get_or_insert(l.time);
+        }
         let mut dmg = std::borrow::Cow::Borrowed(dmg);
         let src_powers = dmg.source.and_then(|s| self.actors.get(&s)).map(|s| s.powers.clone()).unwrap_or_default();
         let Some(t) = self.actors.get_mut(&target) else { return 0.0 };
@@ -1462,9 +1475,14 @@ impl Game {
             self.shake = (self.shake + (total / life_max * 2.0).min(0.6) * diff.shake).min(1.5);
         }
         self.prick(sim, target, dmg, events);
+        // (As hard as it would be on the first level: how a blow looks and sounds says what it did, at any depth.)
+        let of_one = match team {
+            Team::Hero => 70.0 / life_max,
+            _ => monster_life(1) / monster_life(self.actors.get(&target).map_or(1, |t| t.level)),
+        };
         events.push(SimEvent::Strike {
             pos: feet + Vec3::Y * height * 0.6,
-            power: total,
+            power: total * of_one,
             element: dmg.main_element() as u8,
             crit: dmg.crit,
         });
@@ -1921,6 +1939,8 @@ pub struct Telegraph {
 #[derive(Clone, Debug, Default)]
 pub struct InvView {
     pub rev: u64,
+    /// What things are worth to this hero, as they are now.
+    pub worth: Arc<worth::Worth>,
     pub equipment: Vec<Option<items::Item>>,
     pub inventory: Vec<items::Item>,
     /// What in the bag is worth wearing, and where, the best first: the HUD offers it in one press.
@@ -2130,7 +2150,7 @@ impl Game {
                             affordable: a.can_pay(cost),
                             element: s.element as u8,
                             spell: s.has("spell"),
-                            reach: skills::reach(s),
+                            reach: skills::reach(&skills::sized(a, Some(self.hero.weapon.reach), s)),
                             range: s.range,
                             channel: s.behavior == Behavior::Channel,
                             ground: skills::ground_target(s),
@@ -2222,7 +2242,7 @@ impl Game {
             place: self.place,
             level: self.level.as_ref().map(|l| l.view(self, self.hero_id.and_then(|h| feet_of(sim, h)).map(|f| f.0))),
             boss,
-            inv: self.inv_cache.clone().or_else(|| Some(Arc::new(self.inv_view()))),
+            inv: self.inv_cache.clone().or_else(|| Some(Arc::new(self.inv_view(worth::Worth::to(&self.hero, &d).into())))),
             loot,
             gold: self.gold.iter().map(|g| g.pos).collect(),
             spots: self

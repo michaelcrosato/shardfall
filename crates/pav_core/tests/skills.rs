@@ -470,3 +470,29 @@ fn difficulty_holds_at_once() {
     assert!((is[0].1 / was[0].1 - 2.0).abs() < 0.01 && (is[0].0 / is[0].1 - was[0].0 / was[0].1).abs() < 0.01, "{was:?} {is:?}");
     assert!((is[1].1 / was[1].1 - 0.5).abs() < 0.01 && (is[1].0 / is[1].1 - 0.5).abs() < 0.01, "{was:?} {is:?}");
 }
+
+/// The reach the screen goes by (a thumb's strikes, the bot) is the reach there is, whatever they strike with.
+#[test]
+fn a_strike_reaches_as_far_as_it_says() {
+    let d = data();
+    for who in ["wanderer", "kestrel", "ysolde"] {
+        let strikes_at = |off: f32| {
+            let mut sim = arena(5);
+            sim.load_hero(pav_core::arpg::hero::Hero::new_character(&d, who));
+            sim.run(2, &InputFrame::default());
+            let reach = game(&sim).frame(&sim).hero.unwrap().slots[0].reach;
+            let feet = hero_feet(&sim);
+            let foe = sim.spawn_monster("ghoul", 1, Rarity::Normal, feet + Vec3::X * 9.0, 7).unwrap();
+            let a = sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap();
+            a.brain = None;
+            let at = feet + Vec3::X * (reach + a.radius + off);
+            sim.set_position(foe, at);
+            let life = game(&sim).actors[&foe].life;
+            sim.step(&InputFrame { pressed: buttons::PRIMARY, held: buttons::PRIMARY, aim: Some(at), ..Default::default() });
+            sim.run(40, &InputFrame { aim: Some(at), ..Default::default() });
+            game(&sim).actors[&foe].life < life
+        };
+        assert!(strikes_at(-0.1), "{who}: it falls short of what it says");
+        assert!(!strikes_at(0.3), "{who}: it goes farther than it says");
+    }
+}

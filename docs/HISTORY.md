@@ -5,6 +5,39 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## What an outside audit found, round seven — 2027-01-01
+Astra was sent to the two other heroes, the Depths, a game of its own on the hook (a race, four beacons, without reading
+the renderer or the window), all 48 rooms and the heaviest places. 16 findings; 15 held and are fixed, one was left.
+- **Nothing lands outside its mark.** Toxic Rain struck up to a metre beyond the circle that warned of it, and its drops
+  fell unannounced. An attack has one size now, whoever asks (`skills::sized`): the blow, the warning, the thumb's
+  strikes on touch and the bot go by it. Kestrel's hooks reach 2.1 m and the screen believed 2.6: on touch she could
+  swing for ever at somebody just out of reach.
+- **What a thing is worth depends on who wears it** (`arpg/worth.rs`). Upgrades went by weapon damage for everybody, so the
+  game told its spellcaster to carry a maul, and grew melee passives for her. Now each stat is weighed by what a little more
+  of it adds to this hero: what their own skills deal in a second with the time and the mana there is, against how much they stand.
+  The estimate told all sampled items right (`the_estimate_holds_for_whole_things`) and takes 0.2 ms. It is behind the green
+  frame, the find on offer, where a ring goes, what a friend on the same screen wears and learns, and the bot, which also looks eight
+  points ahead into the tree.
+- **The bot shops** (`Bot::shops`; `campaign town=false` for the old way): it kept a full bag from level 16 on and wore campaign gear in
+  the Depths. Together with the above, over three seeds each: the Wanderer falls 2 times in twelve levels instead of 10, Kestrel 1
+  instead of 9, Ysolde 2 instead of 16 (and needs 29 minutes, not 44). Nothing of the game's difficulty changed. So a hero who is
+  looked after finds the campaign mild, and one who isn't falls a dozen times: as it should be at Normal. To depth 30: 7 to 22 falls.
+- **Trials** were harder than we had measured: their hero came with thirteen passive points to spend, the bot spent them as it
+  began, and no player does in fourteen seconds. They come spent now. All eighteen moments on forty seeds: won each time, the
+  wards 36 times (they have a second more and one foe less).
+- **Guardians of the Depths fight in five ways** and not one (`boss::generated`): with their brood, as a hunter, as a storm, behind ward
+  totems that have to be broken, with two champions.
+- **A world sent to a copy gone astray** went out at once, up to 720 KB in a frame, and 52in1 takes 640 in a burst and 66 a
+  second to each: it goes in pieces over some seconds now, beside the ticks (`Host::send_world`; the test counts every second).
+- **Omens** keep their word: a champion in every room, and the guardian burns too. Another hero starts afresh in the hall: without the
+  last one's cooldowns, and without the way down that one chose.
+- **The screen.** The level's introduction makes way for the first blow; the way down isn't offered while it is sealed, and says why; a
+  guardian's bar and name keep clear of the hero's on a phone. Blows sound as hard as they are at any depth (from level 12 on all were at the top).
+- **For agents.** `play log=true` gives the exact moment of everything while there is room for it; a room's camera that goes to and fro does so in
+  captures; the sandbox's room is a download in a browser.
+- **Left:** coarser round meshes would halve the plaza's cost on a software renderer. On a card it is 8 ms of a 1080p frame with nothing that
+  stands out, and captures would no longer show what the player sees.
+
 ## Split screen, and a page that is quiet while nobody sees it — 2027-01-01
 - **Split screen** was the last thing on the builders' list of what the engine lacks (`docs/FEEDBACK.md`). A game of the
   hook says `split` in its `screen`, and friends at one machine each have a picture of their own: two side by

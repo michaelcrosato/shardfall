@@ -52,6 +52,19 @@ pub fn touch_screen() -> bool {
     false
 }
 
+/// In the browser: hands the player a text file, as a download.
+#[cfg(target_arch = "wasm32")]
+pub fn hand_over(name: &str, text: &str) -> Option<()> {
+    use web_sys::wasm_bindgen::JsCast;
+    let doc = web_sys::window()?.document()?;
+    let link: web_sys::HtmlElement = doc.create_element("a").ok()?.dyn_into().ok()?;
+    let escaped: String = text.bytes().map(|b| format!("%{b:02x}")).collect();
+    link.set_attribute("href", &format!("data:text/plain;charset=utf-8,{escaped}")).ok()?;
+    link.set_attribute("download", name).ok()?;
+    link.click();
+    Some(())
+}
+
 /// Full screen on or off. In the browser the whole page goes full screen (the game's own
 /// overlays stay on top of the canvas).
 #[cfg(target_arch = "wasm32")]

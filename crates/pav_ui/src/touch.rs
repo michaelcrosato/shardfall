@@ -907,7 +907,8 @@ pub enum Engage {
 /// Which foe auto-attack goes for, if any. `stick` is the world direction the player steers
 /// (zero when the stick is still) and `reach` the first skill's.
 ///
-/// - Something in reach is struck, unless the player is running away from it.
+/// - Something in reach is struck, unless the player is running away from it. (Well in reach: a blow that
+///   falls short would be struck again and again.)
 /// - With the stick still, a foe fighting the hero a step or two beyond reach is closed in on.
 pub fn pick_target(me: Vec3, stick: Vec2, foes: &[Foe], reach: f32) -> Option<(usize, Engage)> {
     let still = stick.length() < 0.15;
@@ -916,7 +917,7 @@ pub fn pick_target(me: Vec3, stick: Vec2, foes: &[Foe], reach: f32) -> Option<(u
     for (i, f) in foes.iter().enumerate() {
         let to = flat(f.pos - me);
         let gap = to.length() - f.radius;
-        let engage = if gap <= reach + 0.2 {
+        let engage = if gap <= (reach - 0.1).max(0.2) {
             // Running away from it: let the player go.
             if !still && to.normalize_or_zero().dot(steer) < -0.25 {
                 continue;

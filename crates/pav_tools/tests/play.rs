@@ -172,3 +172,22 @@ fn the_tools_say_when_something_does_not_apply() {
         call(&mut s, "game_cmd", json!({"do": "bar", "slot": slot, "skill": "slash"})).unwrap();
     }
 }
+
+/// A room's camera that goes to and fro does so in captures as in the window.
+#[test]
+fn a_rooms_camera_moves_without_a_window() {
+    let mut s = Session::new("camera_bench", 1).unwrap();
+    let hero = s.sim.state.player.unwrap();
+    s.sim.set_position(hero, glam::Vec3::new(7.5, 0.02, -9.5));
+    s.step(3);
+    s.step(3);
+    let at = |s: &Session| (s.camera.params.tilt, s.camera.params.yaw, s.camera.params.ortho);
+    let first = at(&s);
+    let all: Vec<_> = (0..7)
+        .map(|_| {
+            s.step(60);
+            at(&s)
+        })
+        .collect();
+    assert!(all.iter().any(|a| (a.0 - first.0).abs() > 10.0 || (a.1 - first.1).abs() > 20.0), "{first:?}, then {all:?}");
+}

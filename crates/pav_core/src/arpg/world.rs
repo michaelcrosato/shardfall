@@ -1813,6 +1813,8 @@ impl<'a> Builder<'a> {
             if is_exit {
                 packs = 1;
             }
+            // (Where champions are many, no room is without.)
+            let mut without = omen.elites >= 2.0;
             // As many as find room, and then the omen's share of those that did, closer together.
             let usual = packs.min(4);
             let (mut p, mut stand, mut more) = (0, 0, 0);
@@ -1831,11 +1833,12 @@ impl<'a> Builder<'a> {
                 let guard = is_exit && plan.boss.is_none() && p == 1;
                 let rarity = if guard || self.chance(rare) {
                     Rarity::Rare
-                } else if self.chance(magic) {
+                } else if self.chance(magic) || without {
                     Rarity::Magic
                 } else {
                     Rarity::Normal
                 };
+                without = false;
                 let feet = Vec3::new(at.x, 0.1, at.y);
                 self.pack(feet, level, rarity);
                 // Kegs beside packs, totems among them.
@@ -1925,44 +1928,49 @@ impl<'a> Builder<'a> {
     }
 
     fn totem(&mut self, p: Vec2, room: usize, level: u32) {
-        let at = Vec3::new(p.x, 0.0, p.y);
-        let t = self.plan.theme.clone();
-        let mut v = Visual::new(Shape::Box { half: Vec3::new(0.3, 1.05, 0.3) }, Color::hex(&t.wall).scale(0.7));
-        v.look = Look::Lit;
-        let mut s = Spawn::new("ward totem", at + Vec3::Y * 1.05).visual(v).body(BodyKind::Fixed);
-        s.rot = Quat::from_rotation_y(0.785);
-        let id = self.sim.spawn(s);
-        let mut deco = Vec::new();
-        for (k, y) in [0.7f32, 1.4].iter().enumerate() {
-            let mut v = Visual::new(Shape::Box { half: Vec3::new(0.36, 0.06, 0.36) }, Color::hex(&t.accent));
-            v.look = Look::Unlit;
-            v.emissive = 1.2;
-            let mut s = Spawn::new("~totem band", at + Vec3::Y * *y).visual(v);
-            s.rot = Quat::from_rotation_y(0.785 + k as f32 * 0.3);
-            deco.push(self.sim.spawn(s));
-        }
-        let mut eye = Visual::new(Shape::Sphere { radius: 0.2 }, Color::hex(&t.accent));
-        eye.look = Look::Unlit;
-        eye.emissive = 2.5;
-        eye.light =
-            Some(Box::new(LightDef { color: t.accent.clone(), radius: 8.0, intensity: 1.4, pulse: 0.8, ..Default::default() }));
-        deco.push(self.sim.spawn(Spawn::new("~totem eye", at + Vec3::Y * 2.35).visual(eye)));
         let g = self.game.as_mut().unwrap();
-        let life = super::combat::monster_life(level) * 3.0 * self.sim.config.difficulty.enemy_life;
-        let base = super::stats::Base { life, mana: 0.0, life_regen: 0.0, mana_regen: 0.0, armor: level as f32 * 4.0, res: 20.0 };
-        let mut a = super::combat::Actor::new(
-            Team::Monster,
-            &super::lines::piece("feature.totem", &[]),
-            level,
-            super::stats::Sheet::compute(base, &Default::default()),
-        );
-        a.base = base;
-        a.family = "totem".into();
-        a.radius = 0.5;
-        a.immovable = true;
-        a.life = a.sheet.life_max;
-        a.xp = super::combat::monster_xp(level) * 2.0;
-        g.actors.insert(id, a);
-        self.feature(FeatureKind::Totem, at, room, Some(id), deco);
+        let f = raise_totem(self.sim, g, &self.plan.theme, p, room, level);
+        self.features.push(f);
     }
+}
+
+/// A ward totem on the floor: an actor to be broken, and the mechanic that shields who is near it.
+pub(crate) fn raise_totem(sim: &mut Sim, g: &mut Game, t: &ThemeDef, p: Vec2, room: usize, level: u32) -> Feature {
+    let at = Vec3::new(p.x, 0.0, p.y);
+    let mut v = Visual::new(Shape::Box { half: Vec3::new(0.3, 1.05, 0.3) }, Color::hex(&t.wall).scale(0.7));
+    v.look = Look::Lit;
+    let mut s = Spawn::new("ward totem", at + Vec3::Y * 1.05).visual(v).body(BodyKind::Fixed);
+    s.rot = Quat::from_rotation_y(0.785);
+    let id = sim.spawn(s);
+    let mut deco = Vec::new();
+    for (k, y) in [0.7f32, 1.4].iter().enumerate() {
+        let mut v = Visual::new(Shape::Box { half: Vec3::new(0.36, 0.06, 0.36) }, Color::hex(&t.accent));
+        v.look = Look::Unlit;
+        v.emissive = 1.2;
+        let mut s = Spawn::new("~totem band", at + Vec3::Y * *y).visual(v);
+        s.rot = Quat::from_rotation_y(0.785 + k as f32 * 0.3);
+        deco.push(sim.spawn(s));
+    }
+    let mut eye = Visual::new(Shape::Sphere { radius: 0.2 }, Color::hex(&t.accent));
+    eye.look = Look::Unlit;
+    eye.emissive = 2.5;
+    eye.light =
+        Some(Box::new(LightDef { color: t.accent.clone(), radius: 8.0, intensity: 1.4, pulse: 0.8, ..Default::default() }));
+    deco.push(sim.spawn(Spawn::new("~totem eye", at + Vec3::Y * 2.35).visual(eye)));
+    let life = super::combat::monster_life(level) * 3.0 * sim.config.difficulty.enemy_life;
+    let base = super::stats::Base { life, mana: 0.0, life_regen: 0.0, mana_regen: 0.0, armor: level as f32 * 4.0, res: 20.0 };
+    let mut a = super::combat::Actor::new(
+        Team::Monster,
+        &super::lines::piece("feature.totem", &[]),
+        level,
+        super::stats::Sheet::compute(base, &Default::default()),
+    );
+    a.base = base;
+    a.family = "totem".into();
+    a.radius = 0.5;
+    a.immovable = true;
+    a.life = a.sheet.life_max;
+    a.xp = super::combat::monster_xp(level) * 2.0;
+    g.actors.insert(id, a);
+    Feature { kind: FeatureKind::Totem, pos: at, room, entity: Some(id), deco }
 }

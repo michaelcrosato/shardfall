@@ -15,7 +15,7 @@ use crate::simhost::SimHost;
 pub const GOAL_DEPTH: u32 = 4;
 
 enum Side {
-    Host(Host),
+    Host(Box<Host>),
     Guest(Box<Guest>),
 }
 
@@ -49,7 +49,7 @@ impl Coop {
         seats.truncate(crate::net::SEATS);
         let me = info.playing().then_some(info.me);
         let side = match info.is_host {
-            true => Side::Host(Host::new(seats.clone(), me)),
+            true => Side::Host(Box::new(Host::new(seats.clone(), me))),
             false => Side::Guest(Box::new(Guest::new(seats.clone(), me))),
         };
         let versus = info.versus();

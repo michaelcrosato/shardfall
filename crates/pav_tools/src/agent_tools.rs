@@ -251,6 +251,7 @@ pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
     }
     let mut bot = pav_core::arpg::bot::Bot::default();
     bot.dares = crate::tools::get_bool(a, "omens", false)?;
+    bot.shops = crate::tools::get_bool(a, "town", true)?;
     let snapshot = |s: &Session| {
         let g = s.sim.state.game.as_ref().unwrap();
         (g.place, s.sim.state.tick, g.hero.kills, g.hero.deaths, g.hero.level, g.hero.gold)
@@ -285,7 +286,8 @@ pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
         let f = bot.input(&s.sim);
         s.sim.step(&f);
         let now = snapshot(s);
-        if now.0 != start.0 {
+        // (What it does in town between two levels counts to the one it goes back to.)
+        if now.0 != start.0 && now.0 != Place::Town {
             let ticks = now.1 - start.1;
             rows.push(json!({
                 "place": start.0.name(),

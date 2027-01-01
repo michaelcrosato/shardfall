@@ -73,6 +73,8 @@ pub struct Session {
     /// What `set path=view.*` has changed of the look: it stays as well.
     pub(crate) view_set: pav_core::history::ParamMap,
     cue_serial: u64,
+    /// When the camera cue that holds came (seconds of the scene).
+    cue_since: f64,
     cue_base: Option<CameraParams>,
     /// The last moments' events, each with its tick: they become particles and shockwaves in a
     /// capture. Older ones would have faded, and are dropped (`take_events`).
@@ -142,6 +144,7 @@ impl Session {
             played: CameraParams::default(),
             view_set: Default::default(),
             cue_serial: 0,
+            cue_since: 0.0,
             cue_base: None,
             events: Vec::new(),
             kept_at: 0,
@@ -237,6 +240,7 @@ impl Session {
             played: CameraParams::default(),
             view_set: Default::default(),
             cue_serial: 0,
+            cue_since: 0.0,
             cue_base: None,
             events: Vec::new(),
             kept_at: 0,
@@ -339,30 +343,21 @@ impl Session {
     pub fn sync_camera(&mut self) {
         let own = self.sim.play().filter(|_| !self.preset).and_then(|g| g.screen(&self.sim).camera);
         self.camera.own = self.free_camera.or(own);
-        use pav_core::params::{ParamValue, apply_map};
         if self.live || self.sim.studio_active() {
             return;
         }
         let set_by_a_tool = self.camera.params != self.played;
-        let c = &self.sim.state.courses;
+        // Like the game: each cue applies on top of the camera from before the first cue, and what it has going to and fro
+        // goes on.
+        let (c, now) = (&self.sim.state.courses, self.sim.time());
+        let quarters = self.sim.state.world.scenery().map_or(0, |r| r.quarters);
         if c.cue_serial != self.cue_serial {
             self.cue_serial = c.cue_serial;
-            // Like the game: each cue applies on top of the camera from before the first cue;
-            // sweeps start at their `from` value (captures are single moments).
+            self.cue_since = now;
             match c.cue() {
                 Some(cue) => {
-                    let q = self.sim.state.world.scenery().map(|r| r.quarters).unwrap_or(0);
-                    let base = self.cue_base.get_or_insert_with(|| self.played.clone()).clone();
-                    let mut set = cue.set.clone();
-                    for sw in &cue.sweep {
-                        set.insert(sw.param.clone(), ParamValue::Float(sw.from as f64));
-                    }
-                    if let Some(y) = set.get("yaw").and_then(|v| v.as_f64()) {
-                        let turned = (y + q as f64 * 90.0 + 540.0).rem_euclid(360.0) - 180.0;
-                        set.insert("yaw".into(), ParamValue::Float(turned));
-                    }
-                    self.played = base;
-                    apply_map(&mut self.played, &set);
+                    self.played = self.cue_base.get_or_insert_with(|| self.played.clone()).clone();
+                    self.played.cue_sets(&cue, quarters);
                 }
                 None => {
                     if let Some(b) = self.cue_base.take() {
@@ -370,6 +365,9 @@ impl Session {
                     }
                 }
             }
+        }
+        if let Some(cue) = c.cue() {
+            self.played.cue_moves(&cue, (now - self.cue_since) as f32, quarters);
         }
         // (After the cues: leaving a room clears its cue first, then its camera comes off.)
         let here = pav_view::place::Here::in_sim(&self.sim);

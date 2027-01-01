@@ -129,7 +129,7 @@ fn a_local_players_hero_looks_after_itself() {
     let hero = worn(&sim);
     assert!(hero.points() == 0 && hero.tree.len() == 11, "eleven points taken");
     let fresh = pav_core::arpg::hero::Hero::new_character(&d, "kestrel");
-    let weapon = |h: &pav_core::arpg::hero::Hero| h.worn(items::EquipSlot::Weapon).unwrap().score(&d);
+    let weapon = |h: &pav_core::arpg::hero::Hero| h.worn(items::EquipSlot::Weapon).unwrap().dps(&d);
     assert!(weapon(&hero) > weapon(&fresh) * 1.5, "armed for level 12");
     // A poor find and a splendid one: the first player gets the one, they wear the other.
     let base = |level: u32| items::Item::plain(900 + level, d.base("rusted_sword").unwrap(), level);
