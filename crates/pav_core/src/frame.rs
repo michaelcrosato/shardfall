@@ -417,4 +417,7 @@ pub struct RenderFrame {
     pub creature_preview: Option<crate::creature_preview::CreaturePreviewInfo>,
     /// The generated native stage subject, separate from simulation entity geometry.
     pub creature: Option<crate::creature_preview::CreatureFrame>,
+    /// Split screen (`games::Screen::split`): the same moment as each of the others at this machine sees it,
+    /// with their seat. Their pictures go beside this one.
+    pub beside: Vec<(u32, RenderFrame)>,
 }

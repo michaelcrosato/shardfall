@@ -115,8 +115,14 @@ impl Upscale {
         self.image.as_ref().unwrap().view.clone()
     }
 
-    /// Stretches the small image over `target`.
-    pub(crate) fn draw(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+    /// Stretches the small image over `target`, or over a part of it beside others (the first of them clears it all).
+    pub(crate) fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        part: Option<(crate::renderer::Part, bool)>,
+    ) {
         let Some(img) = &self.image else { return };
         let format = img.format;
         let pipeline = self.pipelines.entry(format).or_insert_with(|| {
@@ -142,19 +148,26 @@ impl Upscale {
                 cache: None,
             })
         });
+        let load = match part {
+            Some((_, false)) => wgpu::LoadOp::Load,
+            _ => wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("upscale"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        if let Some(([x, y, w, h], _)) = part {
+            pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
+        }
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &img.bg, &[]);
         pass.draw(0..3, 0..1);

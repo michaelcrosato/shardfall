@@ -5,6 +5,20 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## Split screen, and a page that is quiet while nobody sees it — 2027-01-01
+- **Split screen** was the last thing on the builders' list of what the engine lacks (`docs/FEEDBACK.md`). A game of the
+  hook says `split` in its `screen`, and friends at one machine each have a picture of their own: two side by
+  side (one over the other in a tall window), three and four in quarters. What each sees is what a shared world's players see on their
+  own screens: the same moment with other eyes (`Sim::viewer`), so `screen`, `hud` and `sim.me()` need nothing
+  new; those frames come beside the first player's (`RenderFrame::beside`). The view builds a picture for each with their camera,
+  the game's own or one that follows them (`pav_view/src/split.rs`), and the renderer draws one after the other into its part of
+  the window, each submitted by itself, for they share its buffers (`Renderer::render_parts`). Captures and `ui` show
+  the same. Every pad moves and looks by its own camera. The starter has it as a rule (`split = true` in its level).
+  - **Decided:** Shardfall keeps one picture for everybody (a couch's hack-and-slash is played side by side).
+- **A page nobody sees makes no sound** (`web/index.html`): a phone in the pocket and a tab left open played the music on, while the
+  game stood still. 52in1 now does this on phones for every game.
+- Going back to the very tick a setting was changed at, and on from there, forgot the change (Codex, on #123).
+
 ## What an outside audit found, round six — 2027-01-01
 Astra was sent to what had been looked at least (couch co-op, phones held upright, menus, the tools): 19 findings, all
 reproduced, all held, all fixed.

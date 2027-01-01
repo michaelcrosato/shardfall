@@ -300,3 +300,18 @@ fn a_long_recording_forgets_its_beginning() {
         }
     }
 }
+
+/// Going on from the very tick a setting was changed at, the change stays in what is remembered.
+#[test]
+fn a_change_at_the_tick_one_goes_back_to_stays() {
+    let mut sim = Sim::new("starter", 1).unwrap();
+    walk(&mut sim, 20);
+    set(&mut sim, "movement.speed", 9.0);
+    walk(&mut sim, 10);
+    assert!(sim.rewind_to(20));
+    sim.commit_rewind();
+    let there = walk(&mut sim, 5);
+    let hash = sim.state_hash();
+    assert!(sim.rewind_to(25));
+    assert_eq!((sim.player().unwrap().pos.x, sim.state_hash()), (there, hash));
+}

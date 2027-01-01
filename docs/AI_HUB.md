@@ -41,8 +41,9 @@ as it does anywhere.
 Outside a session the game itself offers co-op on one screen (`pav_app::couch`): a controller
 that is not the player's own shows "✕ Join"; Cross or Options there adds a hero for it (the
 shared world's party, at the hero's level: Kestrel, Ysolde, then the Wanderer), and holding
-Options takes it out again. A game of the hook with `Game::SEATS` has the same with nothing to write. The camera frames the party and draws back as it spreads, and a
-player who strays too far is brought back beside the hero, so everyone stays in view. Local
+Options takes it out again. A game of the hook with `Game::SEATS` has the same with nothing to write, or a picture for each (`Screen::split`:
+`split-screen` in the catalogue). In Shardfall the camera keeps the whole party in its picture and draws back as it spreads (`CameraRig::take_in`), and
+a player who strays too far for that is brought back beside the hero. Local
 players fight and level up; they have no windows, so their heroes are dressed for their level, spend
 their points and wear what is better by themselves, and the rest of what they find goes to the
 hero's bag. In a session the hub's own modes play instead.

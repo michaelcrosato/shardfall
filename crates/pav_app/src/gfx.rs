@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use pav_render::gpu::{self, BackendChoice};
+use pav_render::renderer::Part;
 use pav_render::wgpu;
 use pav_render::{Renderer, Scene};
 use winit::window::Window;
@@ -141,9 +142,13 @@ impl Gfx {
         self.config.width as f32 / self.config.height.max(1) as f32
     }
 
-    /// Renders the scene plus the egui overlay and presents. Texture updates are always
-    /// applied (and the delta cleared), even when the frame is skipped.
-    pub fn draw(&mut self, scene: &Scene, ui: Option<(&[egui::ClippedPrimitive], &mut egui::TexturesDelta, f32)>) -> bool {
+    /// Renders the scene (or in a split screen several, each in its part of the window) plus the egui overlay and
+    /// presents. Texture updates are always applied (and the delta cleared), even when the frame is skipped.
+    pub fn draw(
+        &mut self,
+        scenes: &[(Scene, Part)],
+        ui: Option<(&[egui::ClippedPrimitive], &mut egui::TexturesDelta, f32)>,
+    ) -> bool {
         let mut ui = ui;
         if let Some((_, textures, _)) = ui.as_mut() {
             for (id, deltas) in &textures.set {
@@ -158,7 +163,10 @@ impl Gfx {
             let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
             let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
             let size = self.size();
-            self.renderer.render(&mut encoder, scene, &view, self.config.format, size);
+            match scenes {
+                [(scene, _)] => self.renderer.render(&mut encoder, scene, &view, self.config.format, size),
+                parts => self.renderer.render_parts(parts, &view, self.config.format),
+            }
             let mut cmds = Vec::new();
             if let Some((prims, _, ppp)) = ui.as_ref() {
                 let sd = egui_wgpu::ScreenDescriptor { size_in_pixels: [size.0, size.1], pixels_per_point: *ppp };

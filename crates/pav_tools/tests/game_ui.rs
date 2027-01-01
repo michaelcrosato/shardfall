@@ -801,3 +801,40 @@ fn a_hook_game_has_the_touch_buttons_it_names() {
     hud.screen = Some(screen.into());
     assert_eq!(of(&hud).iter().map(|b| b.1.as_str()).collect::<Vec<_>>(), ["Fire", "Hop"]);
 }
+
+/// Split screen: friends at one machine each have a picture of their own, with their character in the middle of it and
+/// their HUD; alone there is one, and a camera put up by hand has the whole window.
+#[test]
+fn friends_at_one_machine_have_a_picture_each() {
+    let _one = serial();
+    let mut s = Session::new("starter", 1).unwrap();
+    s.sim.state.play.as_mut().unwrap().get_mut::<pav_core::games::starter::Starter>().unwrap().rules.split = true;
+    let size = json!({"width": 800, "height": 400, "device": "mouse"});
+    let huds = |s: &mut Session| -> Vec<f64> {
+        let r = call(s, "ui", size.clone()).unwrap();
+        let hud = r["hud"].as_array().unwrap();
+        hud.iter().filter(|t| t["text"].as_str().unwrap().starts_with("Shards")).map(|t| t["at"][0].as_f64().unwrap()).collect()
+    };
+    assert_eq!(huds(&mut s).len(), 1, "alone");
+    s.sim.join(1, "");
+    let (me, friend) = (s.sim.players()[0].id, s.sim.players()[1].id);
+    let here = s.sim.feet(me).unwrap();
+    s.sim.set_position(friend, here + glam::Vec3::new(9.0, 0.0, 0.0));
+    s.step(1);
+    let at = huds(&mut s);
+    assert!(at.len() == 2 && at[0] < 400.0 && at[1] > 400.0, "{at:?}");
+    // The first wears red, the second blue, and each is in the middle of their own half.
+    let (w, h) = (480usize, 240usize);
+    let (px, _) = s.render_ui(w as u32, h as u32, Default::default()).unwrap();
+    let shirts = |middle: usize| {
+        let near = (0..w * h).filter(|i| (i % w).abs_diff(middle) < 30 && (i / w).abs_diff(h / 2) < 40);
+        near.fold((0, 0), |(red, blue), i| {
+            let (r, g, b) = (px[i * 4] as i32, px[i * 4 + 1] as i32, px[i * 4 + 2] as i32);
+            (red + (r > g * 2 && r > b * 2) as u32, blue + (b > r * 2 && b > g + 60) as u32)
+        })
+    };
+    let (left, right) = (shirts(w / 4), shirts(w * 3 / 4));
+    assert!(left.0 > 10 && left.1 == 0 && right.1 > 10 && right.0 == 0, "left {left:?}, right {right:?}");
+    call(&mut s, "camera", json!({"eye": [0, 20, 20], "at": [0, 0, 0]})).unwrap();
+    assert_eq!(huds(&mut s).len(), 1);
+}

@@ -108,7 +108,7 @@ impl History {
     pub fn truncate_after(&mut self, tick: u64) {
         self.snapshots.retain(|s| s.tick <= tick);
         self.configs.retain(|c| c.0 <= tick);
-        self.sets.retain(|s| s.0 < tick);
+        self.sets.retain(|s| s.0 <= tick);
         while self.inputs.back().is_some_and(|(t, _)| *t >= tick) {
             self.inputs.pop_back();
         }

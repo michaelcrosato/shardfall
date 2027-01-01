@@ -47,6 +47,10 @@ pub struct Screen {
     pub items: Vec<Item>,
     /// What can be taken, drawn over the items (`button`, `button_at`, `spot`).
     pub buttons: Vec<Button>,
+    /// Split screen: friends at one machine (`Game::SEATS`) each have a picture of their own, with the camera, the HUD
+    /// and the mouse-look this says for them (`sim.me()`), instead of one that takes everybody in. Two side by side,
+    /// three and four in quarters; on your own, and over the internet, nothing changes.
+    pub split: bool,
     /// Nobody walks: the player points. The pad's stick and D-pad go from one button to the next and
     /// Cross takes it, a tap is a click there, and a touch screen has no stick. So it is by itself in a
     /// level with `player = false`.

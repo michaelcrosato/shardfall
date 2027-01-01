@@ -47,11 +47,13 @@ pub struct Rules {
     pub pick: f32,
     /// Seconds the player is safe at the start and after a catch.
     pub grace: f32,
+    /// Friends at one machine each have a picture of their own (`Screen::split`), and not one with everybody in it.
+    pub split: bool,
 }
 
 impl Default for Rules {
     fn default() -> Self {
-        Self { lives: 3, slime_speed: 0.5, slime_sight: 9.0, catch: 0.8, pick: 0.9, grace: 2.0 }
+        Self { lives: 3, slime_speed: 0.5, slime_sight: 9.0, catch: 0.8, pick: 0.9, grace: 2.0, split: false }
     }
 }
 
@@ -194,7 +196,7 @@ impl Game for Starter {
 
     /// The HUD (shards, lives, the way to the nearest shard) and, at the end, the menu.
     fn screen(&self, sim: &Sim) -> Screen {
-        let mut s = Screen::default();
+        let mut s = Screen { split: self.rules.split, ..Default::default() };
         let (got, total) = (self.total - self.shards.len(), self.total);
         s.text(Anchor::TopLeft, 18.0, 12.0, 26.0, format!("Shards {got} / {total}")).title().color("#9fe8ff");
         for i in (0..self.rules.lives.max(self.lives)).filter(|_| !sim.state.players.versus) {

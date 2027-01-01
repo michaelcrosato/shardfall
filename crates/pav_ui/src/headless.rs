@@ -137,12 +137,15 @@ impl Headless {
     }
 
     /// Draws one frame of the UI over a `width` x `height` view whose camera is `vp`: Shardfall's
-    /// (`game`), or a `pav_core::games` game's HUD lines (`hud`).
+    /// (`game`), or a `pav_core::games` game's HUD lines (`hud`). In a split screen `beside` are the
+    /// others' pictures, and the first player's has the same share at the top left.
+    #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
         game: Option<&GameFrame>,
         hud_lines: &HudFrame,
         vp: Mat4,
+        beside: &[crate::screen::Beside],
         width: u32,
         height: u32,
         input: Input,
@@ -216,9 +219,12 @@ impl Headless {
                     }
                 }
                 crate::game_lines(&ctx, hud_lines);
+                let part = crate::screen::Part::first(&ctx, beside);
+                crate::screen::prompts(&ctx, &part, &hud_lines.prompts);
                 if let Some(s) = &hud_lines.screen {
-                    let proj = Projector { vp, size: screen.size() };
-                    let took = crate::screen::draw(&ctx, s, s.menu.as_ref(), &proj, &mut self.pointing, input.hover);
+                    let (proj, q) = (part.projector(vp), &mut self.pointing);
+                    let took = crate::screen::draw(&ctx, &part, s, s.menu.as_ref(), &proj, q, input.hover);
+                    crate::screen::draw_beside(&ctx, beside);
                     if pass == PASSES {
                         choice = took;
                     }
@@ -287,7 +293,8 @@ impl Headless {
                 Some(Hit::Shut) => shut = true,
                 None if s.points || !touch => {
                     (press.held, press.pressed) = (buttons::PRIMARY, buttons::PRIMARY);
-                    press.aim = Projector { vp, size: screen.size() }.ground(at, 0.0);
+                    let size = beside.first().map_or(screen.size(), |o| egui::vec2(o.part[2] as f32, o.part[3] as f32) / zoom);
+                    press.aim = Projector { vp, size }.ground(at, 0.0);
                 }
                 None => {}
             }

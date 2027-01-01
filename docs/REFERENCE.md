@@ -80,7 +80,8 @@ crates/
               upscale.rs stretches it over (phones). Offscreen capture -> PNG.
   pav_view    sim frame -> render Scene: camera rig (tilt/yaw/distance/fov/ortho, all live),
               place.rs (the camera and the light of where the player is: Shardfall's, a room's, the
-              plaza's; the same in the window and in captures),
+              plaza's; the same in the window and in captures), split.rs (split screen: the others'
+              cameras and pictures; `Renderer::render_parts` draws them),
               look.rs + looks.toml (the Look & Filters layer: filter sections, presets, whole looks),
               water.rs (water zones ripple: a CPU wave equation on a height grid, stirred by
               whatever crosses the waterline, splashes, blasts and rain; drawn as a dynamic mesh),
@@ -408,8 +409,9 @@ see `PadScript` in input.rs).
 Same-screen co-op (couch.rs): up to three more controllers join with Cross or Options ("✕
 Join" in the bottom right), each playing a party hero (`Sim::join`) with the game's pad layout;
 hold Options to leave. They have no windows: their heroes spend their points and wear what is
-better by themselves, and the rest of what they find is the first player's. The camera frames the
-party; stragglers come back beside the hero. Pad scripts drive extra controllers with `pad=2`..`pad=4`.
+better by themselves, and the rest of what they find is the first player's. The camera has the whole
+party in its picture (`CameraRig::take_in`); who goes too far for that comes back beside the hero. A game
+of the hook can give each a picture of their own (`Screen::split`). Pad scripts drive extra controllers with `pad=2`..`pad=4`.
 
 Better gear in the bag is offered over the skill bar (a touch screen: on its use button): the use
 button wears it while no place is in reach (`InvView::finds`, `GameUi::offer`).
