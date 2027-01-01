@@ -61,8 +61,6 @@ stats! {
     MeleeInc => "melee_inc", "{}% increased Melee Damage";
     ProjectileInc => "projectile_inc", "{}% increased Projectile Damage";
     AreaDamageInc => "area_damage_inc", "{}% increased Area Damage";
-    DotInc => "dot_inc", "{}% increased Damage over Time";
-    MinionInc => "minion_inc", "Minions deal {}% increased Damage";
     DamageMore => "damage_more", "{}% more Damage";
     AttackSpeed => "attack_speed", "{}% increased Attack Speed";
     CastSpeed => "cast_speed", "{}% increased Cast Speed";
@@ -307,7 +305,6 @@ impl Sheet {
                 "melee" => m.get(Stat::MeleeInc),
                 "projectile" => m.get(Stat::ProjectileInc),
                 "area" => m.get(Stat::AreaDamageInc),
-                "minion" => m.get(Stat::MinionInc),
                 _ => 0.0,
             };
         }

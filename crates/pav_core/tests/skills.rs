@@ -309,3 +309,101 @@ fn a_bot_spends_points_and_keeps_winning() {
     assert!(!g.hero.tree.is_empty());
     let _ = Vec2::ZERO;
 }
+
+/// The mean of many blows of a skill by the hero with these stats on top.
+fn blow(stats: &[(pav_core::arpg::stats::Stat, f32)], skill: &str) -> f32 {
+    let mut sim = arena(7);
+    let mut g = sim.state.game.take().unwrap();
+    for (s, v) in stats {
+        g.hero.mods.add(*s, *v);
+    }
+    pav_core::arpg::refresh_hero(&mut sim, &mut g, true);
+    let (id, d) = (g.hero_id.unwrap(), data());
+    let def = d.skill(d.skill_id(skill).unwrap()).clone();
+    let hits = (0..400).map(|_| pav_core::arpg::skills::roll_damage(&g, &mut sim, id, &def, 1.0));
+    let all: Vec<f32> = hits.filter(|h| !h.crit).map(|h| h.amount.iter().sum::<f32>()).collect();
+    all.iter().sum::<f32>() / all.len() as f32
+}
+
+/// What raises a skill's level raises what it does, a blow's as a spell's.
+#[test]
+fn a_skills_level_counts_for_blows_and_spells() {
+    use pav_core::arpg::stats::Stat::{MeleeLevels, SkillLevels, SpellLevels};
+    for (skill, own, other) in [("slash", MeleeLevels, SpellLevels), ("fireball", SpellLevels, MeleeLevels)] {
+        let plain = blow(&[], skill);
+        for stat in [own, SkillLevels] {
+            let more = blow(&[(stat, 2.0)], skill) / plain;
+            assert!((1.12..1.5).contains(&more), "{skill}, +2 {stat:?}: x{more}");
+        }
+        let same = blow(&[(other, 2.0)], skill) / plain;
+        assert!((same - 1.0).abs() < 0.06, "{skill} is no {other:?}: x{same}");
+    }
+}
+
+/// Who strikes a hero with thorns has them back, and may die of it, to the hero's credit.
+#[test]
+fn thorns_prick_who_strikes_from_close_by() {
+    let mut sim = arena(3);
+    let at = hero_feet(&sim) + Vec3::X * 1.2;
+    let ghoul = sim.spawn_monster("ghoul", 1, Rarity::Normal, at, 7).unwrap();
+    let mut g = sim.state.game.take().unwrap();
+    g.hero.mods.add(pav_core::arpg::stats::Stat::Thorns, 12.0);
+    pav_core::arpg::refresh_hero(&mut sim, &mut g, true);
+    let (hero, d) = (g.hero_id.unwrap(), data());
+    let strike = |g: &mut pav_core::arpg::Game, sim: &mut Sim, with: &str| {
+        let was = g.actors[&ghoul].life;
+        let def = d.skill(d.skill_id(with).unwrap()).clone();
+        let mut dmg = pav_core::arpg::skills::roll_damage(g, sim, ghoul, &def, 1.0);
+        dmg.amount = [1.0, 0.0, 0.0, 0.0, 0.0];
+        pav_core::arpg::debug_hit(sim, g, hero, &dmg, &mut Vec::new());
+        was - g.actors[&ghoul].life
+    };
+    assert_eq!(strike(&mut g, &mut sim, "spit"), 0.0, "from afar: nothing comes back");
+    assert!((strike(&mut g, &mut sim, "claw") - 12.0).abs() < 0.01);
+    let (kills, xp) = (g.hero.kills, g.hero.xp);
+    while !g.actors[&ghoul].dead {
+        strike(&mut g, &mut sim, "claw");
+    }
+    assert!(g.hero.kills == kills + 1 && g.hero.xp > xp, "the hero slew it");
+}
+
+/// A shot that goes through a foe and bursts at the next: that one has the blow, not the blow and the burst.
+#[test]
+fn a_burst_spares_whom_its_shot_has_struck() {
+    let mut sim = arena(5);
+    let feet = hero_feet(&sim);
+    let foes: Vec<_> =
+        [4.0, 8.5].map(|x| sim.spawn_monster("bonecrusher", 30, Rarity::Normal, feet + Vec3::X * x, 7).unwrap()).to_vec();
+    let mut g = sim.state.game.take().unwrap();
+    g.hero.mods.add(pav_core::arpg::stats::Stat::Pierce, 1.0);
+    g.hero.bar[0] = "fireball".into();
+    pav_core::arpg::refresh_hero(&mut sim, &mut g, true);
+    foes.iter().for_each(|f| g.actors.get_mut(f).unwrap().brain = None);
+    sim.state.game = Some(g);
+    let before: Vec<f32> = foes.iter().map(|f| game(&sim).actors[f].life).collect();
+    let aim = Some(feet + Vec3::X * 9.0);
+    sim.step(&InputFrame { held: buttons::PRIMARY, pressed: buttons::PRIMARY, aim, ..Default::default() });
+    (0..90).for_each(|_| sim.step(&InputFrame::default()));
+    let lost: Vec<f32> = foes.iter().zip(&before).map(|(f, b)| b - game(&sim).actors[f].life).collect();
+    assert!(lost[0] > 0.5 && (lost[1] / lost[0] - 1.0).abs() < 0.25, "once each: {lost:?}");
+}
+
+/// Out of mana with the button held: a word now and then, not one a tick.
+#[test]
+fn no_mana_is_said_once_a_second() {
+    let mut sim = arena(9);
+    let g = sim.state.game.as_mut().unwrap();
+    g.hero.bar[1] = "fireball".into();
+    let hero = g.hero_id.unwrap();
+    let held =
+        InputFrame { held: buttons::SECONDARY, pressed: buttons::SECONDARY, aim: Some(Vec3::X * 9.0), ..Default::default() };
+    let mut words = 0;
+    for _ in 0..180 {
+        let g = sim.state.game.as_mut().unwrap();
+        g.actors.get_mut(&hero).unwrap().mana = 0.0;
+        let before = g.floaters.len();
+        sim.step(&held);
+        words += (sim.state.game.as_ref().unwrap().floaters.len() > before) as u32;
+    }
+    assert!((2..=4).contains(&words), "{words} in three seconds");
+}

@@ -661,6 +661,9 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 # chooser of skills that opens from one.
 "inventory.auto_pickup.button" = "Auto-pickup: {level}"
 "skills.cost" = { one = "{count} mana", other = "{count} mana" }
+"skills.cost.held" = { one = "{count} mana a second", other = "{count} mana a second" }
+"skills.cost.life" = { one = "{count} life", other = "{count} life" }
+"skills.cost.life.held" = { one = "{count} life a second", other = "{count} life a second" }
 "skills.free" = "No mana cost"
 "skills.change" = "Change"
 "skills.chooser.title" = "Choose a skill"
@@ -993,6 +996,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "character.damage.more" = "'More' damage multiplies (where 'increased' adds); capitals for emphasis."
 "skills.key.button" = "Touch screens: one of the skill buttons, numbered."
 "skills.cost" = "On a skill's card: the mana it costs each use."
+"skills.cost.held" = "The same for a skill that goes on while its button is held."
+"skills.cost.life" = "The same for a hero who pays with life instead of mana (the keystone Blood Magic)."
 "skills.change" = "Next to the pad's confirm button under the skill bar's rows: open the chooser for the row."
 "skills.chooser.pick" = "Top of the chooser that opens from a skill bar button (drawn beside it): the player picks the skill it fires."
 "tree.points" = "Passive points the hero can spend on the passive skill tree."

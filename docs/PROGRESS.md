@@ -14,7 +14,7 @@ The current state, kept to one page because every session reads it (Claude Code 
   outside auditors found: exact replays with a party, levels that work for everyone in it, fair
   rounds, a smoother campaign, skills that come when asked for (2027-01-01); a rule's edit playable
   in 6 seconds, and a session that survives a game's panic; crowds that flow at a tenth of the cost,
-  voices made of text, first person.
+  voices made of text, first person; three ways down from each level, walls that stop light, a log of any run.
 - **Games on the engine** (`docs/MAKE_A_GAME.md`; two templates, `starter` and `pairs`): HUD, buttons,
   menus, camera, models, sounds, saves and 52in1 rounds are data a game returns (`pav_core::games`);
   30 built so far, their feedback in `docs/FEEDBACK.md`. What an agent waits for is measured: a rule's
@@ -44,8 +44,8 @@ The current state, kept to one page because every session reads it (Claude Code 
   benchmark agent, and the triggers listed there, each with a small plan when it fires.
 
 ## Open issues
-- Balance: the `campaign` bot is through levels 1-12 in 26-44 game minutes on seeds 1-24 (2027-01-01),
-  falling 2 to 21 times by the luck of its finds; levels 7 and 10-12 are where it falls most.
+- Balance: the `campaign` bot is through levels 1-12 in 21-33 game minutes on six seeds (2027-01-01), falling
+  6 times on average (1 to 10); by the outer ways down, with their omens, in 37-52, falling 11 to 36 times.
 - Older known issues and limits: "Known issues and limits" in `docs/HISTORY.md`.
 
 ## Keeping this page current

@@ -72,6 +72,16 @@ impl Slot {
         kept
     }
 
+    /// Keeps `text` where something may lie that can't be read: that is put aside first, under another name.
+    fn put_over(&self, text: &str) -> bool {
+        let broken = self.get().filter(|t| serde_json::from_str::<serde_json::Value>(t).map_or(true, |v| !v.is_object()));
+        if let Some(old) = broken {
+            log::warn!("{} can't be read: it is kept as {0}_unread", self.0);
+            Slot(format!("{}_unread", self.0).into()).put(&old);
+        }
+        self.put(text)
+    }
+
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     fn path(&self) -> std::path::PathBuf {
         crate::boot::exe_dir().join(format!("{}.json", self.0))
@@ -224,10 +234,9 @@ fn kept(key: &str) -> Slot {
 pub fn save_from(sim: &pav_core::Sim) {
     retry();
     if let Some((key, Some(v))) = sim.play().map(|g| (g.key(), g.keep())) {
-        static LAST: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
         let (new, mut last) = ((key.to_string(), v.to_string()), LAST.lock().unwrap());
         if *last != new {
-            kept(key).put(&new.1);
+            kept(key).put_over(&new.1);
             *last = new;
         }
     }
@@ -240,12 +249,19 @@ pub fn save_from(sim: &pav_core::Sim) {
     }
 }
 
+/// What a `games` game kept last, by its key: nothing is written until that is another.
+static LAST: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+
 /// Puts what was saved into a freshly built game scene: the player's hero, a run's best.
 pub fn restore_into(sim: &mut pav_core::Sim) -> Option<u32> {
-    if let Some(g) = &mut sim.state.play
-        && let Some(v) = kept(g.key()).get().and_then(|t| serde_json::from_str(&t).ok())
-    {
-        g.restore(&v);
+    if let Some(g) = &mut sim.state.play {
+        if let Some(v) = kept(g.key()).get().and_then(|t| serde_json::from_str(&t).ok()) {
+            g.restore(&v);
+        }
+        // (Opened and left alone, the save stays as it was.)
+        if let Some(v) = g.keep() {
+            *LAST.lock().unwrap() = (g.key().to_string(), v.to_string());
+        }
     }
     let g = sim.state.game.as_mut()?;
     if let Some(run) = &mut g.run {
@@ -267,12 +283,12 @@ pub fn best() -> Best {
 fn keep_best(run: u32) {
     let old = best();
     if run > old.run && old.version <= VERSION {
-        BEST.put(&serde_json::to_string(&Best { version: VERSION, run }).unwrap_or_default());
+        BEST.put_over(&serde_json::to_string(&Best { version: VERSION, run }).unwrap_or_default());
     }
 }
 
 /// Decides when the hero is written while playing: at every step forward (a level, a find, a purchase,
-/// a skill or passive, another place), at once (a burst of them five times a second: a full save takes a
+/// a skill or passive, another place), at once (a burst of them twenty times a second: a full save takes a
 /// millisecond), and every ten seconds while anything else changes (gold, kills, experience) or the
 /// last save didn't go through.
 #[derive(Default)]
@@ -313,7 +329,7 @@ impl Keeper {
             (seen.step, self.waiting) = (new.step, true);
         }
         let since = now - self.last;
-        let due = (self.waiting && since >= 0.2) || ((seen.rest != new.rest || failing()) && since >= 10.0);
+        let due = (self.waiting && since >= 0.05) || ((seen.rest != new.rest || failing()) && since >= 10.0);
         if due {
             (seen.rest, self.waiting, self.last) = (new.rest, false, now);
         }
@@ -471,6 +487,28 @@ mod tests {
         assert_eq!(SHELF.with_borrow(|s| s.tries), tries, "nothing changed, nothing written");
     }
 
+    /// What can't be read is left alone until there is something to keep, and then put aside, not lost.
+    #[test]
+    fn a_broken_record_is_put_aside_not_written_over() {
+        let _one = alone();
+        BEST.put("x");
+        assert_eq!(best(), Best::default(), "nothing to go on with, no error");
+        keep_best(0);
+        assert_eq!(BEST.get().as_deref(), Some("x"), "nothing to keep yet");
+        keep_best(4);
+        assert_eq!((best().run, slot("shardfall_best_unread").get().as_deref()), (4, Some("x")));
+        // A game on the hook alike: opened and left alone, what is there stays.
+        kept("starter").put("x");
+        let mut sim = pav_core::Sim::new("starter", 1).unwrap();
+        restore_into(&mut sim);
+        save_from(&sim);
+        assert_eq!(kept("starter").get().as_deref(), Some("x"));
+        sim.run_bot(3600);
+        save_from(&sim);
+        assert_ne!(kept("starter").get().as_deref(), Some("x"), "a best time to keep");
+        assert_eq!(slot("starter_save_unread").get().as_deref(), Some("x"));
+    }
+
     /// No room on the device: the hero goes from place to place as they are, not as they were last saved, and
     /// is saved as soon as there is room, from wherever the player is then.
     #[test]
@@ -550,11 +588,13 @@ mod tests {
         let mut k = Keeper::default();
         assert!(!k.due(&frame(1, 0), 20.0), "arriving is no step");
         assert!(k.due(&frame(2, 3), 21.0), "a level is");
-        assert!(!k.due(&frame(3, 3), 21.1), "two in one go wait for each other");
-        assert!(k.due(&frame(3, 3), 21.25));
-        assert!(!k.due(&frame(3, 9), 24.0), "kills wait");
-        assert!(k.due(&frame(3, 9), 32.0));
-        assert!(!k.due(&frame(3, 9), 90.0), "nothing changed");
+        assert!(!k.due(&frame(3, 3), 21.02), "two in one go wait for each other");
+        assert!(k.due(&frame(3, 3), 21.06));
+        assert!(k.due(&frame(4, 3), 21.2), "two bought one after the other are both kept at once");
+        assert!(!k.due(&frame(4, 3), 21.3));
+        assert!(!k.due(&frame(4, 9), 24.0), "kills wait");
+        assert!(k.due(&frame(4, 9), 32.0));
+        assert!(!k.due(&frame(4, 9), 90.0), "nothing changed");
     }
 
     #[test]

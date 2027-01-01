@@ -203,7 +203,9 @@ pub fn ready(g: &mut Game, sim: &Sim, id: EntityId, skill: u16) -> bool {
 
 /// Tells a hero that there is no mana for a skill (with Blood Magic, no life).
 fn no_means(g: &mut Game, id: EntityId, feet: Vec3) {
-    if let Some(a) = g.actors.get(&id).filter(|_| Some(id) == g.hero_id) {
+    let now = g.time;
+    if let Some(a) = g.actors.get_mut(&id).filter(|a| Some(id) == g.hero_id && now - a.warned >= 1.0) {
+        a.warned = now;
         let blood = a.has_power(super::powers::PowerKind::BloodMagic);
         g.float_text(feet + Vec3::Y * 2.2, if blood { crate::t!("float.no_life") } else { crate::t!("float.no_mana") });
     }
@@ -225,8 +227,8 @@ pub fn try_cast(g: &mut Game, sim: &mut Sim, id: EntityId, skill: u16, target: V
     let Some((feet, _)) = feet_of(sim, id) else { return false };
     let facing = sim.state.entities.get(id).and_then(|e| e.character.as_ref()).map(|c| c.facing).unwrap_or(0.0);
     let enemy_speed = sim.config.difficulty.enemy_speed;
-    let weapon_aps = g.hero.weapon.aps;
-    let is_hero = Some(id) == g.hero_id;
+    let weapon_aps = g.profile(id).map(|h| h.weapon.aps);
+    let is_hero = weapon_aps.is_some();
     let Some(a) = g.actors.get_mut(&id) else { return false };
     if a.dead || a.frozen() || a.cooldown(skill) > 0.0 {
         return false;
@@ -238,9 +240,8 @@ pub fn try_cast(g: &mut Game, sim: &mut Sim, id: EntityId, skill: u16, target: V
     if def.cooldown > 0.0 {
         a.set_cooldown(skill, def.cooldown / a.sheet.cooldown.max(0.1));
     }
-    let speed =
-        if def.is_attack() { a.sheet.attack_speed * if is_hero { weapon_aps / 1.4 } else { 1.0 } } else { a.sheet.cast_speed }
-            * if a.team == Team::Monster { enemy_speed } else { 1.0 };
+    let speed = if def.is_attack() { a.sheet.attack_speed * weapon_aps.map_or(1.0, |aps| aps / 1.4) } else { a.sheet.cast_speed }
+        * if a.team == Team::Monster { enemy_speed } else { 1.0 };
     let mut dur = def.time / speed.max(0.1);
     let hit_at = dur * def.hit;
     if def.behavior == Behavior::Channel {
@@ -418,13 +419,13 @@ pub fn roll_damage(g: &Game, sim: &mut Sim, id: EntityId, def: &SkillDef, mult: 
     let Some(a) = g.actors.get(&id) else { return Damage::default() };
     let rng = &mut sim.state.rng;
     let sheet = &a.sheet;
-    let is_hero = Some(id) == g.hero_id;
+    let hero = g.profile(id);
     let mut amt = [0.0f32; 5];
     let crit_base;
     let el = def.element.index();
     if def.is_attack() {
-        if is_hero {
-            let w = &g.hero.weapon;
+        if let Some(h) = hero {
+            let w = &h.weapon;
             amt[0] = rng.range(w.phys[0], w.phys[1]);
             crit_base = w.crit;
             use super::stats::Stat::*;
@@ -439,6 +440,11 @@ pub fn roll_damage(g: &Game, sim: &mut Sim, id: EntityId, def: &SkillDef, mult: 
                 amt[el] += amt[0];
                 amt[0] = 0.0;
             }
+            // A level more of the skill does to a blow what it does to a spell.
+            let own = h.level as f32;
+            let learnt = h.skill_level(sheet, false, def.has("melee"));
+            let more = super::combat::spell_scale(learnt) / super::combat::spell_scale(own);
+            amt.iter_mut().for_each(|x| *x *= more);
         } else {
             amt[el] = a.base_damage * rng.range(0.85, 1.15);
             crit_base = 5.0;
@@ -447,8 +453,8 @@ pub fn roll_damage(g: &Game, sim: &mut Sim, id: EntityId, def: &SkillDef, mult: 
             *x *= def.effect;
         }
     } else {
-        let v = if is_hero {
-            let lvl = g.hero.skill_level(sheet, true, false);
+        let v = if let Some(h) = hero {
+            let lvl = h.skill_level(sheet, true, false);
             rng.range(def.base[0], def.base[1].max(def.base[0])) * super::combat::spell_scale(lvl)
                 + sheet.mods.get(super::stats::Stat::AddedSpell) * rng.range(0.6, 1.4)
         } else {
@@ -550,8 +556,8 @@ pub(crate) fn fire_cast(
     let Some(a) = g.actors.get(&id) else { return };
     let team = a.team;
     let sheet = a.sheet.clone();
-    let is_hero = Some(id) == g.hero_id;
-    let reach = if is_hero { g.hero.weapon.reach } else { 1.0 };
+    let is_hero = g.profile(id).is_some();
+    let reach = g.profile(id).map_or(1.0, |h| h.weapon.reach);
     let area = sheet.area.max(0.1);
     let color = def.rgb();
     let el_color = def.element.color();
@@ -856,7 +862,7 @@ pub(crate) fn fire_cast(
 /// A channel under way: whether a pulse is due now, and paid for (the first was up front). It ends with its
 /// time, or the mana for it.
 fn pulses(g: &mut Game, id: EntityId, def: &SkillDef) -> bool {
-    let aps = if Some(id) == g.hero_id { g.hero.weapon.aps / 1.4 } else { 1.0 };
+    let aps = g.profile(id).map_or(1.0, |h| h.weapon.aps / 1.4);
     let Some(a) = g.actors.get_mut(&id) else { return false };
     let Some(c) = a.cast.clone() else { return false };
     let speed = if def.is_attack() { a.sheet.attack_speed * aps } else { a.sheet.cast_speed };
@@ -953,6 +959,7 @@ pub fn update_shots(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEv
         let len = step.length();
         let dir = step / len.max(1e-6);
         let mut end = false;
+        let mut struck = None;
         let mut boom: Option<Vec3> = None;
         // Walls.
         let ignore = sim.state.entities.get(s.owner).and_then(|e| e.body);
@@ -985,6 +992,7 @@ pub fn update_shots(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEv
         if let Some((t, id)) = best {
             let at = s.pos + dir * t;
             s.hit.push(id);
+            struck = Some(id);
             let mut dmg = s.dmg.clone();
             dmg.knockback = dmg.knockback.max(0.4);
             g.hit(sim, id, &dmg, at - dir, events);
@@ -1011,7 +1019,7 @@ pub fn update_shots(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEv
                         s.vel = (Vec3::new(f.x, at.y, f.z) - at).normalize_or(dir) * speed;
                         keep.push(s);
                         if let Some(b) = boom {
-                            explode(g, sim, &d, &keep.last().unwrap().clone(), b, events);
+                            explode(g, sim, &d, &keep.last().unwrap().clone(), b, struck, events);
                         }
                         continue;
                     }
@@ -1022,7 +1030,7 @@ pub fn update_shots(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEv
             }
         }
         if let Some(b) = boom {
-            explode(g, sim, &d, &s, b, events);
+            explode(g, sim, &d, &s, b, struck, events);
         }
         if !end {
             s.pos += step;
@@ -1039,7 +1047,16 @@ pub fn update_shots(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEv
     g.shots = keep;
 }
 
-fn explode(g: &mut Game, sim: &mut Sim, d: &super::data::Data, s: &Shot, at: Vec3, events: &mut Vec<SimEvent>) {
+/// A shot bursts at `at`; `struck` has just had the whole of it.
+fn explode(
+    g: &mut Game,
+    sim: &mut Sim,
+    d: &super::data::Data,
+    s: &Shot,
+    at: Vec3,
+    struck: Option<EntityId>,
+    events: &mut Vec<SimEvent>,
+) {
     if s.explode <= 0.0 {
         return;
     }
@@ -1047,8 +1064,8 @@ fn explode(g: &mut Game, sim: &mut Sim, d: &super::data::Data, s: &Shot, at: Vec
     let team = s.team;
     let hit = targets(g, sim, team, |f, r| flat(f - at).length() <= s.explode + r);
     for (t, _) in hit {
-        if s.hit.first() == Some(&t) {
-            continue; // the direct hit already took the full blow
+        if struck == Some(t) {
+            continue;
         }
         let mut dmg = s.dmg.clone().scaled(0.75);
         dmg.knockback = 1.5;

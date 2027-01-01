@@ -516,10 +516,12 @@ pub(crate) fn spawn_pack(
     let pack = g.next_pack;
     g.next_pack += 1;
     let mut out = Vec::new();
+    let all: u32 = band.iter().map(|b| b.1).sum();
     for (i, spec) in band.iter().flat_map(|(spec, n)| (0..*n).map(move |_| spec)).enumerate() {
         let r = if rarity == Rarity::Rare && i > 0 { Rarity::Normal } else { rarity };
-        let a = i as f32 * 2.4;
-        let at = feet + Vec3::new(a.cos(), 0.0, a.sin()) * (0.6 + i as f32 * 0.4);
+        // (One alone stands on the spot.)
+        let (a, off) = (i as f32 * 2.4, if all > 1 { 0.6 + i as f32 * 0.4 } else { 0.0 });
+        let at = feet + Vec3::new(a.cos(), 0.0, a.sin()) * off;
         if let Some(id) = super::spawn_spec_into(sim, g, spec, level, r, at, pack) {
             if let Some(b) = g.actors.get_mut(&id).and_then(|a| a.brain.as_mut()) {
                 b.aggro = aggro;
@@ -561,6 +563,9 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
         None => (sim.state.rng.next_u32() as u64) | ((depth as u64) << 32),
     };
     let layout = Layout::generate(seed, plan.rooms);
+    // What it is made of comes from its seed alone, foes' affixes and names too: who races on the same one meets
+    // the same, whatever they did on the way.
+    let played = std::mem::replace(&mut sim.state.rng, crate::rng::Rng::new(crate::rng::hash3(seed, depth as i32, 0x3a4e, 0)));
     let mut b = Builder::new(sim, &plan, layout, seed);
     b.choose_floors();
     b.geometry();
@@ -653,6 +658,7 @@ pub fn build_level_with(sim: &mut Sim, depth: u32, game: Option<Game>, dress: bo
     if dress {
         b.dress(seed);
     }
+    b.sim.state.rng = played;
 }
 
 /// Builds a trial's stage: its rooms and halls in its theme, and every piece where the file puts
@@ -1798,6 +1804,7 @@ impl<'a> Builder<'a> {
         let rooms: Vec<usize> = (0..self.layout.rooms.len()).filter(|i| *i != self.layout.start).collect();
         let wk = plan.weight(Mechanic::PowderKeg);
         let wt = plan.weight(Mechanic::Totems);
+        let mut owed = 0.0;
         for room in rooms {
             let r = self.layout.rooms[room].rect;
             let area = r.size().x * r.size().y;
@@ -1806,11 +1813,22 @@ impl<'a> Builder<'a> {
             if is_exit {
                 packs = 1;
             }
-            let packs = (packs.min(4) as f32 * omen.packs).round() as u32;
-            for p in 0..packs {
-                let Some(at) = self.spot(room, 3.0, 3.0) else { continue };
+            // As many as find room, and then the omen's share of those that did, closer together.
+            let usual = packs.min(4);
+            let (mut p, mut stand, mut more) = (0, 0, 0);
+            while p < usual + more {
+                let (clear, margin) = if p < usual { (3.0, 3.0) } else { (1.4, 2.2) };
+                let at = self.spot(room, clear, margin);
+                stand += at.is_some() as u32;
+                if p + 1 == usual {
+                    owed += stand as f32 * (omen.packs - 1.0);
+                    more = owed as u32;
+                    owed -= more as f32;
+                }
+                p += 1;
+                let Some(at) = at else { continue };
                 // The exit room of a boss-less level is guarded by a rare pack.
-                let guard = is_exit && plan.boss.is_none() && p == 0;
+                let guard = is_exit && plan.boss.is_none() && p == 1;
                 let rarity = if guard || self.chance(rare) {
                     Rarity::Rare
                 } else if self.chance(magic) {

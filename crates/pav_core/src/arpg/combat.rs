@@ -205,6 +205,9 @@ pub struct Actor {
     pub immovable: bool,
     /// Last attacker (kill credit) and the tick of the last damage.
     pub last_hit: Option<EntityId>,
+    /// When a hero was last told there is no mana (`Game::time`).
+    #[serde(default = "never")]
+    pub warned: f32,
     /// Rule-bending effects (unique items, keystones, monster affixes).
     #[serde(default)]
     pub powers: Vec<super::powers::Power>,
@@ -264,6 +267,7 @@ impl Actor {
             affixes: Vec::new(),
             immovable: false,
             last_hit: None,
+            warned: never(),
             powers: Vec::new(),
             tweaks: Vec::new(),
             base: Base::default(),
@@ -418,6 +422,10 @@ pub fn mitigate(d: &Damage, target: &Actor) -> [f32; 5] {
         out[i] = after.max(0.0) * shock * target.sheet.taken;
     }
     out
+}
+
+fn never() -> f32 {
+    -10.0
 }
 
 /// Monster life and attack damage at a level (before family, rarity and difficulty).

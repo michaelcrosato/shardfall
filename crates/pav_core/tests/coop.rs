@@ -329,3 +329,71 @@ mod for_everyone {
         assert_eq!(game(&sim).level.as_ref().unwrap().lanterns.len(), 2, "it goes with its bearer");
     }
 }
+
+/// What strikes later, out of a member's own turn (a trail, a storm), strikes with their weapon.
+#[test]
+fn a_members_blows_are_rolled_with_their_own_weapon() {
+    let mut sim = round_sim(3, "wanderer");
+    sim.join(1, "wanderer");
+    let d = pav_core::arpg::data::data();
+    let g = sim.state.game.take().unwrap();
+    for skill in ["slash", "fireball"] {
+        let def = d.skill(d.skill_id(skill).unwrap()).clone();
+        let mut mean = |id| {
+            let all =
+                (0..200).map(|_| pav_core::arpg::skills::roll_damage(&g, &mut sim, id, &def, 1.0).amount.iter().sum::<f32>());
+            all.sum::<f32>() / 200.0
+        };
+        let (own, member) = (mean(g.hero_id.unwrap()), mean(g.party[0].id.unwrap()));
+        assert!(own > 1.0 && (member / own - 1.0).abs() < 0.15, "{skill}: {own} and {member}");
+    }
+}
+
+/// Each picks up what they want: one who picks up nothing leaves the other's filter alone.
+#[test]
+fn everybody_has_a_loot_filter_of_their_own() {
+    use pav_core::arpg::GameCmd;
+    let mut sim = round_sim(8, "wanderer");
+    sim.join(1, "kestrel");
+    sim.steer(1, InputFrame { cmd: Some(GameCmd::AutoLoot(4)), ..Default::default() });
+    sim.step(&InputFrame::default());
+    let g = sim.state.game.as_ref().unwrap();
+    assert!(!g.auto_loot_off && g.party[0].auto_loot_off);
+    let of = |seat| g.frame_for(&sim, Some(seat)).inv.unwrap().auto_loot;
+    assert_ne!(of(0), of(1), "and each sees their own");
+}
+
+/// The gold a friend on the same screen picks up is the hero's who stays.
+#[test]
+fn gold_found_side_by_side_is_kept() {
+    let mut sim = Sim::new("level/1", 4).unwrap();
+    sim.join(1, "kestrel");
+    sim.set_party_level(1, 1);
+    let g = sim.state.game.as_mut().unwrap();
+    (g.hero.gold, g.party[0].hero.gold) = (5, 100);
+    sim.step(&InputFrame::default());
+    sim.leave(1);
+    assert!(sim.state.game.as_ref().unwrap().hero.gold >= 105);
+}
+
+/// The fight is heard by who is in it.
+#[test]
+fn music_follows_whoever_listens() {
+    let mut sim = round_sim(6, "wanderer");
+    sim.join(1, "kestrel");
+    let member = sim.state.game.as_ref().unwrap().party[0].id.unwrap();
+    let own = sim.state.game.as_ref().unwrap().hero_id.unwrap();
+    let there = sim.feet(own).unwrap() + glam::Vec3::X * 40.0;
+    sim.set_position(member, there + glam::Vec3::Y * 0.9);
+    for i in 0..8 {
+        let at = there + glam::Vec3::new(1.5, 0.0, i as f32 * 0.6);
+        let foe = sim.spawn_monster("ghoul", 1, pav_core::arpg::combat::Rarity::Normal, at, 9).unwrap();
+        sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap().brain.as_mut().unwrap().aggro = true;
+    }
+    let heard = |sim: &mut Sim, seat| {
+        sim.viewer = Some(seat);
+        sim.ambience().intensity
+    };
+    let (first, second) = (heard(&mut sim, 0), heard(&mut sim, 1));
+    assert!(second > 0.5 && first < second, "{first} far off, {second} in it");
+}

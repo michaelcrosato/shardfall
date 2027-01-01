@@ -294,6 +294,13 @@ impl Session {
         n as usize
     }
 
+    /// The last moments didn't happen after all.
+    pub fn forget_events(&mut self) {
+        self.sim.drain_events();
+        self.events.clear();
+        self.kept_at = self.sim.state.tick;
+    }
+
     /// Ticks an event's burst still shows for in a still picture (half a second).
     const RECENT: u64 = 30;
 

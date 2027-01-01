@@ -285,13 +285,14 @@ seconds = 12
 goal = "reach"
 level = 8
 fragile = true
+quiet = true      # lost as soon as one of them comes up
 text = "Cross without waking what lies beneath"
 theme = "overgrown_ruins"
 rooms = [[-9, -14, 9, 14]]
 hero = [0, 12]
-way = [[0, 12], [-1.2, 8.6], [5.4, 3.6], [5.6, 0.2], [-1.2, -3.4], [-5.2, -7], [0, -11.8]]
+way = [[0, 12], [-1.2, 8.6], [5.2, 3.4], [5.4, 0.2], [-1.2, -3.4], [-5.2, -7], [-5, -10.8], [0, -11.9]]
 foes = [
-  { family = ["lurker"], at = [4.6, 8.4], n = 1, level = 9, awake = false },
+  { family = ["lurker"], at = [5.2, 8.8], n = 1, level = 9, awake = false },
   { family = ["lurker"], at = [-6.2, 7.6], n = 1, level = 9, awake = false },
   { family = ["lurker"], at = [0.2, 2.6], n = 1, level = 9, awake = false },
   { family = ["lurker"], at = [-6.4, 1.2], n = 1, level = 9, awake = false },

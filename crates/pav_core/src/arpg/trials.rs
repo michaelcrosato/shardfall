@@ -147,6 +147,9 @@ pub struct TrialDef {
     pub level: u32,
     #[serde(default)]
     pub fragile: bool,
+    /// Lost as soon as something that lay in wait comes up.
+    #[serde(default)]
+    pub quiet: bool,
     /// The goal in English, as 52in1's tag says it (at most 60 letters).
     pub text: String,
     /// A level of the descent instead of a stage.
@@ -224,6 +227,9 @@ pub struct TrialState {
     pub goal: Goal,
     pub gold: bool,
     pub fragile: bool,
+    /// Lost as soon as something that lay in wait comes up.
+    #[serde(default)]
+    pub quiet: bool,
     /// Seconds of play left; it counts once play begins (the world holds still before).
     pub left: f32,
     pub seconds: f32,
@@ -398,6 +404,7 @@ fn set_up(sim: &mut Sim, t: &TrialDef, seed: u64, run: Option<TrialRun>) {
         goal: t.goal,
         gold: t.most == "gold",
         fragile: t.fragile,
+        quiet: t.quiet,
         left: seconds,
         seconds,
         outcome: None,
@@ -519,7 +526,9 @@ fn spawn_group(sim: &mut Sim, g: &mut Game, fam: &str, f: &Foes, at: Vec3) {
     g.next_pack += 1;
     for i in 0..f.n.max(1) {
         let a = i as f32 * 2.4;
-        let r = if f.spread > 0.0 { f.spread * (i as f32).sqrt() } else { 0.8 + i as f32 * 0.35 };
+        // (One alone stands on the spot, on either side of a mirrored stage.)
+        let close = if f.n > 1 { 0.8 + i as f32 * 0.35 } else { 0.0 };
+        let r = if f.spread > 0.0 { f.spread * (i as f32).sqrt() } else { close };
         let feet = at + Vec3::new(a.cos(), 0.0, a.sin()) * r;
         let rarity = f.rarity.unwrap_or(Rarity::Normal);
         if let Some(id) = super::spawn_spec_into(sim, g, &spec, f.level.max(1), rarity, feet, pack)
@@ -610,7 +619,8 @@ pub(crate) fn update(g: &mut Game, sim: &mut Sim, dt: f32) {
         Goal::Most => {}
     }
     // (A trial with a way home lets the fallen get back up: it costs them time, not the trial.)
-    let failed = (down && !matches!(st.goal, Goal::Descend | Goal::Most)) || (st.fragile && hurt);
+    let woken = st.quiet && g.actors.values().any(|a| a.has_power(super::powers::PowerKind::Ambush) && a.within_reach());
+    let failed = (down && !matches!(st.goal, Goal::Descend | Goal::Most)) || (st.fragile && hurt) || woken;
     let time_up = st.left <= 0.0;
     st.outcome = match st.goal {
         Goal::Most => None,

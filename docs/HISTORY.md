@@ -5,6 +5,33 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## What an outside audit found, round four — 2027-01-01
+Astra played three campaigns, both templates and the network tests, and reported 18 faults, each with a reproduction. All 18
+held when checked; all are fixed, each with a test that fails without the fix.
+- **Stats that did nothing.** A level more of melee skills, or of all skills, did nothing for blows (`roll_damage` asked for
+  it for spells only), and Thorns, on gear and in the tree, were read by nobody. A skill level does for a blow what it does
+  for a spell; Thorns give a flat wound back to whoever strikes from close by, to the hero's credit. Two stats nobody
+  offered and nothing read (`dot_inc`, `minion_inc`) are gone. The `campaign` bot falls 6 times a game, not 10 (six
+  seeds, 21 to 33 minutes): its builds are worth what they say.
+- **Friends.** What strikes out of a player's turn (a burning trail, a storm) had no weapon for anybody but the first
+  (`Game::profile`); two presses that a late copy joined into one tick were one press (`players::joined`); each has a loot
+  filter of their own; gold picked up by a friend on the same screen stays with the hero who stays; music follows
+  whoever listens.
+- **Races.** A level's foes took their affixes and names from the run's random numbers, so two on the same seed met others.
+  A level is made from its own seed alone.
+- **Shots** of a game on the hook go as far as the first thing on their way, however fast (`projectile::meeting`): they went
+  through walls and hit the farther of two. In Shardfall a piercing fireball struck each later foe with blow and burst.
+- **A phone left lying won "Slaughter"** (112 of 95): with no finger on the screen for three seconds the hero stops striking by
+  itself. **The mounds** are lost as soon as one wakes, and the way through them is one that wakes none (40 of 40).
+- **For agents:** a recording knows who was against whom (`Act::Versus`) and is the same on any device (a message names its key
+  when it is shown: `lines::marked`, `labelled`); `play take=10,999` that can't be done hasn't half happened.
+- **Saves:** two purchases in a row are both written at once; a record that can't be read is put aside under another name
+  before anything is written there, and a game on the hook that was only opened leaves its save as it was.
+- No mana is said once a second; skills paid with life say so, and channelled ones by the second.
+- Found on the way: a foe that comes alone stood 60 to 80 cm beside its spot, always to the same side, so mirrored
+  stages were tighter than they were drawn; on levels 7 and 10 fewer than half the packs meant to be there find room
+  (left: the balance is tuned on what stands there).
+
 ## Three ways down, each with its price — 2027-01-01
 - **Omens** (`game/omens.toml`, `arpg/omens.rs`): a level ended in one exit, and the next one was the next one. From
   the second level on two smaller rifts lie beside it, each with an omen: The Crowded Way (half again the foes, half

@@ -1463,10 +1463,19 @@ fn skill_tile(p: &egui::Painter, rect: Rect, s: &SkillDef, dim: bool) {
     crate::arpg_ui::skill_icon(p, rect, &s.key, if dim { col.gamma_multiply(0.35) } else { col });
 }
 
-/// What a skill costs the hero ("9 mana"), or that it is free.
+/// What a skill costs the hero ("9 mana", with Blood Magic "9 life"; a channelled one by the second), or that it
+/// is free.
 fn skill_cost(s: &SkillDef, inv: &InvView) -> String {
     let cost = (s.cost * inv.sheet.mana_cost).round() as i64;
-    if cost > 0 { t!("skills.cost", count = cost) } else { t!("skills.free") }
+    let blood = inv.powers.iter().any(|p| p.kind == pav_core::arpg::powers::PowerKind::BloodMagic);
+    let held = s.behavior == pav_core::arpg::data::Behavior::Channel;
+    match (cost > 0, blood, held) {
+        (false, ..) => t!("skills.free"),
+        (_, false, false) => t!("skills.cost", count = cost),
+        (_, true, false) => t!("skills.cost.life", count = cost),
+        (_, false, true) => t!("skills.cost.held", count = cost),
+        (_, true, true) => t!("skills.cost.life.held", count = cost),
+    }
 }
 
 /// `text` on one line at most `width` wide, cut short with "…" where it runs over.

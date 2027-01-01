@@ -73,8 +73,8 @@ fn an_omen_is_over_the_level_it_leads_to_and_no_other() {
 #[test]
 fn every_omen_does_what_it_says() {
     let d = data();
-    let build = |key: Option<&str>| {
-        let mut sim = level(6, 9);
+    let on = |key: Option<&str>, seed: u64| {
+        let mut sim = level(6, seed);
         let g = sim.state.game.as_mut().unwrap();
         g.omen = key.map(|k| (7, k.to_string()));
         g.hero.max_depth = 7;
@@ -83,7 +83,9 @@ fn every_omen_does_what_it_says() {
         assert_eq!(sim.state.game.as_ref().unwrap().place, Place::Level(7));
         sim
     };
-    let plain = build(None);
+    let build = |key| on(key, 9);
+    let crowd = |key| (1..=6).map(|seed| monsters(&on(key, seed)).len()).sum::<usize>();
+    let (plain, usual) = (build(None), crowd(None));
     let mean = |sim: &Sim, of: fn(&pav_core::arpg::combat::Actor) -> f32| {
         let all: Vec<f32> = monsters(sim).iter().filter(|a| a.boss.is_some()).map(|a| of(a)).collect();
         all.iter().sum::<f32>() / all.len().max(1) as f32
@@ -100,7 +102,8 @@ fn every_omen_does_what_it_says() {
         assert!((ratio(|a| a.speed) - o.speed).abs() < 0.02, "{}: pace", o.key);
         assert!((ratio(|a| a.xp) - o.xp).abs() < 0.02, "{}: experience", o.key);
         if o.packs > 1.2 {
-            assert!(monsters(&sim).len() > monsters(&plain).len(), "{}: more foes", o.key);
+            let more = crowd(Some(&o.key)) as f32 / usual as f32;
+            assert!(more > 1.0 + (o.packs - 1.0) * 0.4, "{}: x{more} foes", o.key);
         }
         if let Some(a) = &o.affix {
             let marked = monsters(&sim).iter().filter(|m| m.boss.is_none()).all(|m| !m.affixes.is_empty());

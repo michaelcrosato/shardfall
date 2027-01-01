@@ -57,6 +57,28 @@ pub fn carried(i: &InputFrame) -> InputFrame {
     i
 }
 
+/// Two ticks of a player's as one, for a copy of the world that is behind them: none when both do something (a
+/// press, a command, a button or a row taken), for one of the two would be lost or come at the same time as the other.
+pub fn joined(a: &InputFrame, b: &InputFrame) -> Option<InputFrame> {
+    let does = |f: &InputFrame| {
+        f.pressed != 0 || f.cmd.is_some() || f.raw.menu || f.raw.choice != 0 || f.raw.turn != 0 || f.raw.taken != 0
+    };
+    if does(a) && does(b) {
+        return None;
+    }
+    let mut both = *b;
+    if does(a) {
+        // (With the aim it was made with.)
+        (both.pressed, both.cmd, both.aim) = (a.pressed, a.cmd, a.aim.or(b.aim));
+        (both.raw.menu, both.raw.choice, both.raw.turn, both.raw.taken) = (a.raw.menu, a.raw.choice, a.raw.turn, a.raw.taken);
+    } else {
+        both.aim = b.aim.or(a.aim);
+    }
+    // How far the view turned is by the tick: both turns.
+    both.raw.look = a.raw.look + b.raw.look;
+    Some(both)
+}
+
 impl crate::sim::SimState {
     /// Whether somebody plays this character.
     pub(crate) fn played(&self, id: EntityId) -> bool {
@@ -111,6 +133,12 @@ impl Sim {
     pub fn nearest_player(&self, to: Vec3) -> Option<(EntityId, Vec3)> {
         let feet = self.players().into_iter().filter_map(|p| Some((p.id, self.feet(p.id)?)));
         feet.min_by(|a, b| a.1.distance_squared(to).total_cmp(&b.1.distance_squared(to)))
+    }
+
+    /// Whether those who play together are against each other (`Players::versus`).
+    pub fn set_versus(&mut self, on: bool) {
+        self.note(|| Act::Versus(on));
+        self.state.players.versus = on;
     }
 
     /// Another player comes into the world in `seat`: in Shardfall as `character`, in a game of

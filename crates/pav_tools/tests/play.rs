@@ -119,3 +119,38 @@ fn a_level_is_checked() {
     assert_eq!(apart["apart"].as_array().map(Vec::len), Some(1), "{apart}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Several things asked for at once: all of them, or none when one can't be had.
+#[test]
+fn a_command_that_fails_has_not_happened() {
+    let mut s = Session::new("pairs", 1).unwrap();
+    let before = s.sim.state_hash();
+    assert!(call(&mut s, "play", json!({"take": "10,999"})).is_err());
+    assert_eq!((s.sim.state.tick, s.sim.state_hash()), (0, before), "as if it had not been asked");
+    let r = call(&mut s, "play", json!({"take": "10,11"})).unwrap();
+    assert_eq!(r["status"]["looks"], 13, "{r}");
+}
+
+/// A recording of players against each other is played back so, and on another device too.
+#[test]
+fn a_recording_knows_who_is_against_whom() {
+    let path = std::env::temp_dir().join(format!("pav-versus-{}.json", std::process::id()));
+    let mut s = Session::new("starter", 5).unwrap();
+    call(&mut s, "play", json!({"players": 3, "versus": true, "bot": true, "ticks": 120})).unwrap();
+    assert_eq!(call(&mut s, "record_save", json!({"path": path})).unwrap()["matches"], true);
+    assert_eq!(call(&mut s, "replay", json!({"path": path})).unwrap()["matches"], true);
+    // A level gained is told with the key of whoever reads it, and is the same world for all.
+    let mut s = Session::new("level/1", 3).unwrap();
+    let told = |s: &mut Session, device: &str| {
+        call(s, "ui", json!({"device": device})).unwrap();
+        s.sim.frame().game.unwrap().message.clone().unwrap_or_default()
+    };
+    let g = s.sim.state.game.as_mut().unwrap();
+    let word = pav_core::lines::marked("msg.level_up", &[("level", 2.into()), ("count", 1.into())]);
+    g.word = Some((word, 2.5));
+    let hash = s.sim.state_hash();
+    let (keys, pad) = (told(&mut s, "mouse"), told(&mut s, "pad"));
+    assert!(keys.contains("(P)") && keys != pad, "{keys} / {pad}");
+    assert_eq!(s.sim.state_hash(), hash);
+    std::fs::remove_file(path).ok();
+}

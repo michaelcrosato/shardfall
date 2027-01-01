@@ -364,6 +364,7 @@ impl Sim {
             Act::Input(seat, input) => self.steer(seat, input),
             Act::Leave(seat) => self.leave(seat),
             Act::Enter(key, at) => drop(self.enter_set(&key, &at)),
+            Act::Versus(on) => self.set_versus(on),
         }
     }
 
@@ -1072,7 +1073,7 @@ impl Sim {
             let entities = &self.state.entities;
             let out = self.state.projectiles.step(dt, &targets, &enemies, |from, dir, len, owner| {
                 let ignore = owner.and_then(|id| entities.get(id)).and_then(|e| e.body);
-                crate::projectile::static_blocked(physics, from, dir, len, ignore)
+                crate::projectile::static_hit(physics, from, dir, len, ignore)
             });
             for (id, at, dir, kb) in out.hits {
                 self.hit_character(id, at, dir, kb, false, &mut events);

@@ -1429,6 +1429,7 @@ impl Game {
         if team == Team::Hero {
             self.shake = (self.shake + (total / life_max * 2.0).min(0.6) * diff.shake).min(1.5);
         }
+        self.prick(sim, target, dmg, events);
         events.push(SimEvent::Strike {
             pos: feet + Vec3::Y * height * 0.6,
             power: total,
@@ -1447,6 +1448,21 @@ impl Game {
             self.kill(sim, target, events);
         }
         total
+    }
+
+    /// Thorns: whoever strikes `target` from close by has so much of it back, past any armour. (Nothing comes
+    /// of it on either side but the wound.)
+    fn prick(&mut self, sim: &mut Sim, target: EntityId, dmg: &Damage, events: &mut Vec<SimEvent>) {
+        let back = self.actors.get(&target).map_or(0.0, |t| t.sheet.thorns);
+        let Some(src) = dmg.source.filter(|s| back > 0.0 && dmg.melee && *s != target) else { return };
+        let Some((feet, height)) = feet_of(sim, src) else { return };
+        let Some(s) = self.actors.get_mut(&src).filter(|s| !s.dead && s.within_reach()) else { return };
+        (s.life, s.flash, s.last_hit) = (s.life - back, 0.12, Some(target));
+        let killed = s.life <= 0.0;
+        self.float(feet + Vec3::Y * (height + 0.3), back, FloatKind::Damage(0));
+        if killed {
+            self.kill(sim, src, events);
+        }
     }
 
     /// Kill streaks: kills chained within 1.6 s of each other pay a bonus when the chain ends
@@ -1747,7 +1763,8 @@ impl Game {
             let hf = feet_of(sim, hid).map(|f| f.0).unwrap_or(feet);
             refresh_hero(sim, self, true);
             self.level_flash = 0.0;
-            self.tell(crate::t!("msg.level_up", level = self.hero.level, count = self.hero.points()), 2.5);
+            let args = [("level", self.hero.level.into()), ("count", self.hero.points().into())];
+            self.tell(crate::lines::marked("msg.level_up", &args), 2.5);
             events.push(SimEvent::LevelUp { pos: hf });
             self.hero_gesture(sim, Self::level_up_gesture);
         }
@@ -1988,13 +2005,17 @@ impl Game {
 
     /// What is heard here: the place's music, more of it the thicker the fight.
     pub fn ambience(&self, sim: &Sim) -> Ambience {
-        let hero = self.hero_id.and_then(|h| feet_of(sim, h)).map(|f| f.0);
+        // Whoever's screen it is, and whoever shares it.
+        let seats = self.hero_seats();
+        let me = sim.viewer.and_then(|v| seats.iter().find(|s| s.0 == v)).map(|s| s.1).or(self.hero_id);
+        let beside = self.party.iter().filter(|m| m.local && me == self.hero_id).filter_map(|m| m.id);
+        let heroes: Vec<Vec3> = me.into_iter().chain(beside).filter_map(|h| feet_of(sim, h)).map(|f| f.0).collect();
         let (mut foes, mut boss) = (0.0f32, None);
         for (id, a) in self.actors.iter().filter(|(_, a)| a.team == Team::Monster && !a.dead) {
             if !a.brain.as_ref().is_some_and(|b| b.aggro) {
                 continue;
             }
-            let near = hero.zip(feet_of(sim, *id)).is_some_and(|(h, f)| h.distance_squared(f.0) < 18.0 * 18.0);
+            let near = feet_of(sim, *id).is_some_and(|f| heroes.iter().any(|h| h.distance_squared(f.0) < 18.0 * 18.0));
             if a.boss.is_some() {
                 boss = Some(a.life / a.sheet.life_max.max(1.0));
             } else if near {
@@ -2167,7 +2188,7 @@ impl Game {
             floaters: self.floaters.clone(),
             telegraphs,
             shake: self.shake,
-            message: self.word.as_ref().or(self.message.as_ref()).map(|m| m.0.clone()),
+            message: self.word.as_ref().or(self.message.as_ref()).map(|m| crate::lines::labelled(&m.0)),
             wave: self.arena.as_ref().map(|a| a.wave).unwrap_or(0),
             monsters: self.monsters_alive(),
             trial: self.trial.as_ref().map(|m| m.view(self)),
