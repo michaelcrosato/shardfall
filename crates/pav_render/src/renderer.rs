@@ -221,6 +221,8 @@ pub struct Renderer {
     particles: crate::fx::Particles,
     lin_sampler: wgpu::Sampler,
     point_shadows: crate::shadows::PointShadows,
+    light_walls: wgpu::Buffer,
+    rounds: crate::walls::Rounds,
     upscale: crate::upscale::Upscale,
     frame: u64,
     pub stats: RenderStats,
@@ -482,6 +484,17 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // How far the walls are round each light (`walls`).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -529,6 +542,12 @@ impl Renderer {
         });
 
         let point_shadows = crate::shadows::PointShadows::new(device, &shadow_layout, globals_size);
+        let light_walls = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("walls round the lights"),
+            size: (MAX_POINT_LIGHTS * crate::walls::DIRECTIONS * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let globals_bg = Self::make_globals_bg(
             device,
             &globals_layout,
@@ -537,6 +556,7 @@ impl Renderer {
             &shadow_view,
             &shadow_sampler,
             &point_shadows,
+            &light_walls,
         );
         let shadow_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("shadow globals"),
@@ -919,6 +939,8 @@ impl Renderer {
             particles: crate::fx::Particles::new(device),
             lin_sampler: crate::fx::linear_sampler(device),
             point_shadows,
+            light_walls,
+            rounds: Default::default(),
             upscale: crate::upscale::Upscale::new(device),
             frame: 0,
             stats: RenderStats::default(),
@@ -938,6 +960,7 @@ impl Renderer {
         shadow_view: &wgpu::TextureView,
         shadow_sampler: &wgpu::Sampler,
         points: &crate::shadows::PointShadows,
+        light_walls: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals"),
@@ -949,6 +972,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&points.view) },
                 wgpu::BindGroupEntry { binding: 5, resource: points.mats.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: light_walls.as_entire_binding() },
             ],
         })
     }
@@ -1242,6 +1266,10 @@ impl Renderer {
                     .to_array(),
             })
             .collect();
+        let lit = light_order.iter().map(|&i| (scene.point_lights[i].position, scene.point_lights[i].radius));
+        if let Some(table) = self.rounds.table(lit, &scene.walls) {
+            self.queue.write_buffer(&self.light_walls, 0, bytemuck::cast_slice(table));
+        }
         if lights.is_empty() {
             lights.push(GpuPointLight::zeroed());
         }
@@ -1259,6 +1287,7 @@ impl Renderer {
                 &self.shadow_view,
                 &self.shadow_sampler,
                 &self.point_shadows,
+                &self.light_walls,
             );
         }
 

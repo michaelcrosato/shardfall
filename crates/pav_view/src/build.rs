@@ -1,6 +1,7 @@
 //! Scene building: interpolates between two simulation frames and emits render instances.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use glam::{Mat4, Quat, Vec3};
@@ -702,12 +703,29 @@ struct RegionCache {
     /// What it draws, in cells of the ground: a cell out of the picture is skipped whole.
     cells: Vec<Cell>,
     lights: Vec<rs::PointLight>,
+    /// What light doesn't go through.
+    walls: Arc<Vec<pav_render::walls::Wall>>,
     terrain: Option<(MeshKey, Arc<MeshData>)>,
     /// Generated meshes its baked props draw (every scene carries them).
     custom: Vec<(u64, Arc<MeshData>)>,
     /// Its baked props' own lights, made each frame since they flicker and pulse: the light,
     /// where it is, its phase.
     prop_lights: Vec<(LightDef, Vec3, f32)>,
+}
+
+/// What stops light in a region: its blocks and solid decor that stand at least a metre high.
+fn walls_of(chunk: &pav_core::statics::StaticChunk) -> Vec<pav_render::walls::Wall> {
+    let blocks = chunk.blocks.iter().filter(|b| b.alive && !b.has(block_flags::GHOST)).map(|b| (b.min, b.max));
+    let decor = chunk.decor.iter().filter(|d| d.solid).map(|d| {
+        let (m, he) = (glam::Mat3::from_quat(d.rot), d.shape.half_extents());
+        // (A round pillar is a little narrower than the box round it.)
+        let he =
+            if matches!(d.shape, Shape::Cylinder { .. } | Shape::Capsule { .. }) { he * Vec3::new(0.85, 1.0, 0.85) } else { he };
+        let half = m.x_axis.abs() * he.x + m.y_axis.abs() * he.y + m.z_axis.abs() * he.z;
+        (d.pos - half, d.pos + half)
+    });
+    let all = blocks.chain(decor).filter(|(min, max)| max.y - min.y >= 1.0);
+    all.map(|(min, max)| pav_render::walls::Wall { min, max }).collect()
 }
 
 /// Edge of a region's cells (m).
@@ -1478,6 +1496,7 @@ impl ViewBuilder {
                         palette,
                         cells: cells(list, sdfs),
                         lights,
+                        walls: Arc::new(walls_of(chunk)),
                         terrain,
                         custom,
                         prop_lights,
@@ -1520,6 +1539,12 @@ impl ViewBuilder {
                 emit_label(&mut scene.texts, &label, rig);
             }
             let c = &self.static_cache[key];
+            if !c.walls.is_empty() {
+                let mut print = std::hash::DefaultHasher::new();
+                (scene.walls.print, key, chunk.version).hash(&mut print);
+                scene.walls.print = print.finish();
+                scene.walls.parts.push(c.walls.clone());
+            }
             for cell in c.cells.iter().filter(|cell| cell.radius.is_infinite() || sight.matters(cell.center, cell.radius)) {
                 scene.meshes.extend_from_slice(&cell.meshes);
                 scene.sdfs.extend_from_slice(&cell.sdfs);
