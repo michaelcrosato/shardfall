@@ -124,3 +124,23 @@ fn a_guests_deeds_count() {
     assert_eq!((g.hero.bounties, g.party[0].hero.kills), (1, 2));
     assert!(g.hero.bounty.is_some_and(|b| b.deed != Deed::Slay) && g.party[0].hero.bounty.is_none());
 }
+
+/// A crowd is felled in one go: with more than three seconds over the next it begins anew, and the count says so at once.
+#[test]
+fn a_crowd_that_disperses_counts_for_nothing() {
+    let mut sim = Sim::new("level/3", 5).unwrap();
+    sim.run(5, &InputFrame::default());
+    set(&mut sim, "crowd", 6);
+    for _ in 0..2 {
+        let at = sim.feet(sim.state.player.unwrap()).unwrap() + glam::Vec3::X * 2.0;
+        let foe = sim.spawn_monster("ghoul", 1, pav_core::arpg::combat::Rarity::Normal, at, 9).unwrap();
+        let a = sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap();
+        (a.life, a.ailments.ignite) = (0.01, pav_core::arpg::combat::Dot { dps: 1e6, time: 1.0, source: None });
+        let hero = sim.state.player;
+        sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap().ailments.ignite.source = hero;
+        sim.run(30, &InputFrame::default());
+    }
+    assert_eq!(bounty(&sim).done, 2);
+    sim.run(60 * 3, &InputFrame::default());
+    assert_eq!(bounty(&sim).done, 0);
+}

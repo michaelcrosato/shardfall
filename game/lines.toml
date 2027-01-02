@@ -386,7 +386,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "bounty.shrine" = { one = "use a shrine", other = "use {count} shrines" }
 "bounty.chest" = { one = "open a cursed chest", other = "open {count} cursed chests" }
 "bounty.level" = { one = "reach a new level", other = "reach {count} new levels" }
-"bounty.crowd" = "slay {count} in one go"
+"bounty.crowd" = "slay {count}, 3 seconds apart at most"
 "bounty.way" = { one = "take a way down with an omen", other = "take {count} ways down with an omen" }
 "hud.sealed.short" = "Sealed: slay {boss}"
 "hud.monster_affixes" = "{name} ({affixes})"
@@ -712,13 +712,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hall.waiting" = "{name} waits here at level {level}, deepest depth {depth}."
 "hall.new" = "A new hero: {name} starts at level 1. The stash comes along."
 "hall.done" = { one = "Has been all the way down, in {count} minute.", other = "Has been all the way down, in {count} minutes." }
+"hall.begins" = "Begins with {skills}."
 "hall.steps_forward" = "{name} steps forward"
-"hall.motion" = "Moves: {moves}."
-"hall.motion.idle" = "idle: {clip}"
-"hall.motion.run" = "run: {clip}"
-"hall.motion.strikes" = "{strikes} captured strikes, {moves} moves of their own"
-"hall.motion.dodge" = "dodge: {clip}"
-"hall.motion.procedural" = "Moves with the engine's procedural animation."
 "exhibit.release" = "Release it (fight)"
 "exhibit.reroll" = "New creatures"
 "lab.family" = "Designed family '{key}'"
@@ -796,7 +791,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "difficulty.hard" = "Hard"
 "difficulty.brutal" = "Brutal"
 "difficulty.nightmare" = "Nightmare"
-"difficulty.about" = "Foes: {foes}%  ·  Gold, experience, finds: {pays}%"
+"difficulty.about" = "Foes: {foes}%  ·  Gold, experience, rarer finds: {pays}%"
 "difficulty.shake" = "Screen shake"
 
 # Touch screens' buttons (the engine's rooms) and hints.
@@ -852,9 +847,11 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "controls.attack" = "Attack"
 "controls.touch.move" = "put a thumb down anywhere and drag"
 "controls.touch.attack" = "automatic: the nearest foe in reach"
+"controls.touch.attack.button" = "the big button: at the nearest foe"
 "controls.touch.skills" = "tap: at the nearest foe · drag: aim, let go to cast · hold: keep casting"
 "controls.dodge_potion" = "Dodge roll · potion"
 "controls.touch.dodge_potion" = "the big button · the flask"
+"controls.touch.dodge_potion.small" = "the curved arrow · the flask"
 "controls.touch.use" = "the button that appears"
 "controls.touch_panels" = "Bag, hero, skills, passives"
 "controls.touch.panels" = "the bag (top right)"
@@ -954,6 +951,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hud.fell" = "Big, in the middle of the screen when the hero dies: seconds until they rise again."
 "finale.title" = "Big, over a dark screen, after the guardian of the twelfth and last designed level has fallen for the first time: the game's ending. The finale.* lines follow one under another: who did it, the minutes it took, the foes, the times they fell."
 "finale.on" = "The ending's last line: the game goes on below, in levels that never end (the Depths)."
+"hall.begins" = "On a hero's card in the Hall of Heroes: the names of the skills on their bar as they start, separated by commas."
 "hall.done" = "On a hero's card in the Hall of Heroes, when they have beaten the game: {count} is the minutes it took."
 "fell.to" = "Under hud.fell, as the hero lies there: who or what felled them, and with which attack (skill.*.name) or wound (fell.blood, element.fire, element.poison): 'Hollow King: Earthsplitter'."
 "fell.tip.swing" = "Under fell.to, small: how to come through such an attack next time. At most 70 letters, as the other fell.tip lines."
@@ -967,7 +965,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "foe.hoard.caught" = "Banner: the player felled the golden beetle; treasure lies all round."
 "bounty.done" = "Banner when the task is finished; the reward drops at the hero's feet."
 "bounty.slay" = "A bounty: what to do, after 'Bounty:'. Like the next ones, a short phrase in the imperative; {count} is a number from 1 up."
-"bounty.crowd" = "A bounty: that many monsters felled within seconds of one another."
+"bounty.crowd" = "A bounty: that many monsters felled one after another, never more than 3 seconds between two."
 "bounty.way" = "A bounty: go down by that many of the outer rifts, those with an omen (omen.*)."
 "bounty.level" = "A bounty: go that many levels deeper than ever before."
 "hud.goal.town" = "Top left in the town of Emberwatch: what to do. {depth} is the number of the deepest level the hero has reached; the town's portal leads back to it."
@@ -1024,7 +1022,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "gamble.unique_from" = "Small, beside what Odo's box for one slot costs: there are unique items for it only from that item level on."
 "alchemist.flask.now" = "How many potions the hero carries, and the most the alchemist can make it."
 "hero.full_name" = "A playable character's name and epithet (hero.*.title): 'Kestrel the Brawler'."
-"hall.motion" = "On a hero's pedestal in the Hall of Heroes: how they move. {moves} lists the hall.motion.* lines; clip names are the motion libraries' own."
 "lab.genome" = "In the Menagerie, a creature grown from a seed: its body plan, behaviour and element. Body and brain names are the engine's own."
 "monster.name.generated" = "A grown monster's name from three words (genome.*): an element word, a body word and what it does: 'Frost Ghoul Shaman'."
 "monster.name.generated_suffix" = "The same, when the last word is an ending glued to the body word: 'Bile Ghoulling'."

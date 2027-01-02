@@ -397,36 +397,79 @@ pub fn t_inventory(s: &mut Session, a: &Args) -> Result<Output> {
     })))
 }
 
-const ACTIONS: [&str; 16] = [
-    "pickup",
-    "equip",
-    "unequip",
-    "drop",
-    "sell",
-    "buy",
-    "stash",
-    "take",
-    "temper",
-    "sell_all",
-    "auto_loot",
-    "sort",
-    "bar",
-    "travel",
-    "use",
-    "character",
+/// Every menu action (`GameCmd`) as `game_cmd do=` has it, and what it goes by.
+const ACTIONS: &[(&str, &str)] = &[
+    ("pickup", "id"),
+    ("equip", "id (slot)"),
+    ("unequip", "slot"),
+    ("drop", "id"),
+    ("sell", "id"),
+    ("sell_all", "rarity"),
+    ("buy", "id"),
+    ("temper", "slot"),
+    ("gamble", "slot (weapon, offhand, helmet, body, gloves, boots, belt, amulet, ring)"),
+    ("brew", "name=flask | strength"),
+    ("stash", "id"),
+    ("take", "id"),
+    ("auto_loot", "rarity"),
+    ("sort", ""),
+    ("bar", "slot 0-5, skill"),
+    ("allocate", "id (a node of the tree)"),
+    ("refund", "id"),
+    ("respec", ""),
+    ("mastery", "id, option"),
+    ("learn", "what suits the hero best, with every point"),
+    ("travel", "place, depth"),
+    ("use", "spot"),
+    ("release", "spot (the Menagerie's)"),
+    ("reroll", "(the Menagerie's)"),
+    ("character", "name"),
+    ("hardness", "name=story | normal | hard | brutal | nightmare"),
 ];
 
-pub fn t_game_cmd(s: &mut Session, a: &Args) -> Result<Output> {
-    game(s)?;
+/// The name of each. (Another `GameCmd` doesn't compile until it has one here; give it its line above, and its way in
+/// `cmd_of`.)
+fn action_of(c: &GameCmd) -> &'static str {
+    match c {
+        GameCmd::Pickup(_) => "pickup",
+        GameCmd::Equip(_) | GameCmd::EquipTo(..) => "equip",
+        GameCmd::Unequip(_) => "unequip",
+        GameCmd::Drop(_) => "drop",
+        GameCmd::Sell(_) => "sell",
+        GameCmd::SellAll(_) => "sell_all",
+        GameCmd::Buy(_) => "buy",
+        GameCmd::Temper(_) => "temper",
+        GameCmd::Gamble(_) => "gamble",
+        GameCmd::Brew(_) => "brew",
+        GameCmd::Stash(_) => "stash",
+        GameCmd::Take(_) => "take",
+        GameCmd::AutoLoot(_) => "auto_loot",
+        GameCmd::Sort => "sort",
+        GameCmd::Bar(..) => "bar",
+        GameCmd::Allocate(_) => "allocate",
+        GameCmd::Refund(_) => "refund",
+        GameCmd::Respec => "respec",
+        GameCmd::Mastery(..) => "mastery",
+        GameCmd::Learn => "learn",
+        GameCmd::Travel(_) => "travel",
+        GameCmd::Use(_) => "use",
+        GameCmd::Release(_) => "release",
+        GameCmd::Reroll => "reroll",
+        GameCmd::Character(_) => "character",
+        GameCmd::Hardness(_) => "hardness",
+    }
+}
+
+/// The menu action `what`, from a tool's arguments.
+fn cmd_of(what: &str, a: &Args) -> Result<GameCmd> {
     let d = data();
-    let what = get_str(a, "do").ok_or_else(|| anyhow!("'do' is required"))?;
     let id = || -> Result<u32> { Ok(get_u64(a, "id", 0)? as u32) };
     let eslot = || -> Result<u8> {
         let k = get_str(a, "slot").ok_or_else(|| anyhow!("slot is required"))?;
         Ok(EquipSlot::from_key(k).ok_or_else(|| anyhow!(unknown("slot", k, EquipSlot::ALL.iter().map(|s| s.key()))))?.index()
             as u8)
     };
-    let cmd = match what {
+    Ok(match what {
         "pickup" => GameCmd::Pickup(id()?),
         "equip" if a.contains_key("slot") => GameCmd::EquipTo(id()?, eslot()?),
         "equip" => GameCmd::Equip(id()?),
@@ -456,8 +499,42 @@ pub fn t_game_cmd(s: &mut Session, a: &Args) -> Result<Output> {
                     as u8,
             )
         }
-        o => bail!("{}", unknown("action", o, ACTIONS)),
-    };
+        "gamble" => {
+            let k = get_str(a, "slot").ok_or_else(|| anyhow!("slot is required"))?;
+            let i = Slot::ALL.iter().position(|s| s.key() == k);
+            GameCmd::Gamble(i.ok_or_else(|| anyhow!(unknown("slot", k, Slot::ALL.iter().map(|s| s.key()))))? as u8)
+        }
+        "brew" => GameCmd::Brew(match get_str(a, "name") {
+            Some("flask") => 0,
+            Some("strength") => 1,
+            o => bail!("{}", unknown("brew", o.unwrap_or(""), ["flask", "strength"])),
+        }),
+        "allocate" => GameCmd::Allocate(id()?),
+        "refund" => GameCmd::Refund(id()?),
+        "respec" => GameCmd::Respec,
+        "mastery" => GameCmd::Mastery(id()?, get_u64(a, "option", 0)? as u8),
+        "learn" => GameCmd::Learn,
+        "release" => GameCmd::Release(get_u64(a, "spot", 0)? as u32),
+        "reroll" => GameCmd::Reroll,
+        "hardness" => {
+            use pav_core::arpg::Hardness;
+            let k = get_str(a, "name").ok_or_else(|| anyhow!("name is required"))?;
+            let i = Hardness::ALL.iter().position(|h| h.name() == k);
+            GameCmd::Hardness(i.ok_or_else(|| anyhow!(unknown("difficulty", k, Hardness::ALL.map(|h| h.name()))))? as u8)
+        }
+        o => bail!("{}", unknown("action", o, ACTIONS.iter().map(|x| x.0))),
+    })
+}
+
+pub fn t_game_cmd(s: &mut Session, a: &Args) -> Result<Output> {
+    game(s)?;
+    let what = get_str(a, "do").ok_or_else(|| anyhow!("'do' is required (do=help lists them)"))?;
+    if what == "help" {
+        return Ok(Output::Json(
+            ACTIONS.iter().map(|(k, by)| (k.to_string(), json!(by))).collect::<serde_json::Map<_, _>>().into(),
+        ));
+    }
+    let cmd = cmd_of(what, a)?;
     let floaters_before = game(s)?.floaters.len();
     s.sim.step(&pav_core::InputFrame { cmd: Some(cmd), ..Default::default() });
     s.keep_events();
@@ -466,7 +543,7 @@ pub fn t_game_cmd(s: &mut Session, a: &Args) -> Result<Output> {
     let g = game(s)?;
     let said: Vec<String> =
         g.floaters.iter().skip(floaters_before).filter(|f| !f.text.is_empty()).map(|f| f.text.clone()).collect();
-    Ok(Output::Json(json!({ "did": format!("{cmd:?}"), "said": said, "scene": s.sim.state.scene, "hero": hero_json(s)? })))
+    Ok(Output::Json(json!({ "did": action_of(&cmd), "said": said, "scene": s.sim.state.scene, "hero": hero_json(s)? })))
 }
 
 /// A tiny software canvas for diagrams (no GPU needed).
@@ -1642,4 +1719,36 @@ pub fn t_ui(s: &mut Session, a: &Args) -> Result<Output> {
     std::fs::write(&path, &png)?;
     reply["path"] = json!(path);
     Ok(Output::Image { png, path: Some(path), meta: reply })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every action there is can be asked for by its name, and help names each.
+    #[test]
+    fn every_menu_action_has_its_way_in() {
+        let args = json!({ "id": 1, "spot": 0, "rarity": 1, "option": 1, "place": "town", "skill": "slash" });
+        for (k, by) in ACTIONS {
+            let mut a = args.as_object().unwrap().clone();
+            a.insert("slot".into(), if *k == "bar" { json!("2") } else { json!("gloves") });
+            let name = match *k {
+                "brew" => "flask",
+                "hardness" => "brutal",
+                _ => "kestrel",
+            };
+            a.insert("name".into(), json!(name));
+            let cmd = cmd_of(k, &a).unwrap_or_else(|e| panic!("{k} ({by}): {e}"));
+            assert_eq!(action_of(&cmd), *k);
+        }
+        let mut s = Session::new("town", 1).unwrap();
+        let Output::Json(all) = t_game_cmd(&mut s, json!({ "do": "help" }).as_object().unwrap()).unwrap() else { panic!() };
+        assert_eq!(all.as_object().unwrap().len(), ACTIONS.len());
+        let Output::Json(r) = t_game_cmd(&mut s, json!({ "do": "hardness", "name": "hard" }).as_object().unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        s.step(1);
+        assert_eq!((&r["did"], game(&s).unwrap().hardness().name()), (&json!("hardness"), "hard"));
+    }
 }

@@ -1221,6 +1221,7 @@ impl Game {
         self.hitstop = (self.hitstop - raw_dt).max(0.0);
         self.gib_load = (self.gib_load - 30.0 * dt).max(0.0);
         self.tick_streak(sim, dt, events);
+        self.crowd_disperses();
         self.shake *= (-9.0 * raw_dt).exp();
         self.level_flash += raw_dt;
         self.party.iter_mut().for_each(|m| m.level_flash += raw_dt);

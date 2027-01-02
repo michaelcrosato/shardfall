@@ -173,13 +173,13 @@ pub fn build(sim: &mut Sim, g: &mut Game) {
     describe(g);
 }
 
-/// Writes each pedestal's card: who they are, how they move, and where their hero stands.
+/// Writes each pedestal's card: who they are, what they can do, and where their hero stands.
 pub fn describe(g: &mut Game) {
     let d = data();
     let playing = g.hero.character_key(&d).to_string();
     for (s, c) in g.spots.iter_mut().filter(|s| s.kind == SpotKind::Hero).zip(&d.characters) {
         let name = super::lines::hero_name(c);
-        let mut info = vec![super::lines::hero_about(c), super::lines::hero_gift(c), motion_line(c)];
+        let mut info = vec![super::lines::hero_about(c), super::lines::hero_gift(c), skills_line(c)];
         // (Who has been all the way down.)
         let theirs = if c.key == playing { Some(&g.hero) } else { g.roster.get(&c.key) };
         if let Some(d) = theirs.and_then(|h| h.done) {
@@ -198,28 +198,11 @@ pub fn describe(g: &mut Game) {
     }
 }
 
-/// One line on how a character moves: their captured idle, gait, attacks and dodge.
-pub fn motion_line(c: &CharacterDef) -> String {
-    let p = &c.puppet;
-    let short = |n: &str| n.rsplit('/').next().unwrap_or(n).replace('_', " ");
-    // Each bit a line (the clips' names are the motion libraries' own), the list a line.
-    let piece = super::lines::piece;
-    let mut bits = Vec::new();
-    if !p.idle_clip.is_empty() {
-        bits.push(piece("hall.motion.idle", &[("clip", short(&p.idle_clip).into())]));
-    }
-    if !p.run_clip.is_empty() {
-        bits.push(piece("hall.motion.run", &[("clip", short(&p.run_clip).into())]));
-    }
-    let strikes: usize = p.attack_clips.values().map(|s| s.names().len()).sum();
-    let moves: usize = p.attack_moves.values().map(|s| s.names().len()).sum();
-    if strikes + moves > 0 {
-        bits.push(piece("hall.motion.strikes", &[("strikes", strikes.into()), ("moves", moves.into())]));
-    }
-    if !p.dodge_clip.is_empty() {
-        bits.push(piece("hall.motion.dodge", &[("clip", short(&p.dodge_clip).into())]));
-    }
-    if bits.is_empty() { crate::t!("hall.motion.procedural") } else { crate::t!("hall.motion", moves = bits.join(" · ")) }
+/// What they know as they start.
+pub fn skills_line(c: &CharacterDef) -> String {
+    let d = data();
+    let names: Vec<String> = c.bar.iter().filter_map(|k| d.skill_id(k)).map(|s| super::lines::skill_name(d.skill(s))).collect();
+    crate::t!("hall.begins", skills = names.join(", "))
 }
 
 /// Plays every performer's showreel.
