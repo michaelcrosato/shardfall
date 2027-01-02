@@ -744,8 +744,38 @@ pub fn hud(
     banners(&p, g, h, screen, 1.0, None);
 }
 
+/// The end of the descent: that it is one, in the player's own numbers, and that there is more below.
+fn the_end(p: &egui::Painter, h: &HeroHud, done: &pav_core::arpg::hero::Done, screen: Rect, k: f32) {
+    use pav_core::arpg::hero::Done;
+    let t = done.told;
+    let out = ((Done::SECS - t) / 1.5).clamp(0.0, 1.0);
+    // (One line after the other.)
+    let at = |from: f32| ((t - from) / 0.9).clamp(0.0, 1.0) * out;
+    let ink = |c: Color32, from: f32| c.gamma_multiply(at(from));
+    p.rect_filled(screen, 0.0, Color32::from_black_alpha((150.0 * at(0.0)) as u8));
+    let (c, w) = (screen.center(), screen.width() * 0.9);
+    let y = |up: f32| Pos2::new(c.x, c.y - up * k);
+    banner(p, y(118.0), &t!("finale.title"), 50.0 * k, ink(GOLD, 0.3));
+    paragraph(p, y(78.0), &t!("finale.about", name = h.name.as_str()), 19.0 * k, w, ink(INK, 1.4));
+    let minutes = (done.secs / 60.0).ceil() as i64;
+    let counts = [
+        t!("finale.minutes", count = minutes),
+        t!("finale.foes", count = done.kills as i64),
+        t!("finale.falls", count = done.falls as i64),
+    ];
+    for (i, line) in counts.iter().enumerate() {
+        let font = fitted(p, line, crate::fonts::title(28.0 * k), w);
+        let color = ink(Color32::from_rgb(255, 236, 196), 2.6 + 0.7 * i as f32);
+        text(p, y(6.0 - 36.0 * i as f32), Align2::CENTER_CENTER, line, font, color);
+    }
+    paragraph(p, y(-104.0), &t!("finale.on"), 17.0 * k, w, ink(Color32::from_rgb(200, 190, 255), 5.4));
+}
+
 /// The message banner, LEVEL UP and the death count. On touch screens the banner swipes away.
 fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, swipes: Option<&mut Swipes>) {
+    if let Some(done) = h.done.as_ref().filter(|_| !h.dead) {
+        return the_end(p, h, done, screen, k);
+    }
     if let Some(m) = &g.message {
         let size = if swipes.is_some() { 22.0 * k } else { 30.0 };
         // (Under the boss's bar in a trial; on touch screens above a level's intro banner.)

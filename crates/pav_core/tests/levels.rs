@@ -779,3 +779,29 @@ fn the_portal_one_comes_by_is_offered_later() {
     sim.run(2, &InputFrame::default());
     assert_eq!(offered(&sim), Some(portal));
 }
+
+/// The last guardian of the designed levels is the end of the game, in the player's own numbers; once, and the game goes on.
+#[test]
+fn the_descent_has_an_end() {
+    let mut sim = level_sim(12, 3);
+    let g = sim.state.game.as_mut().unwrap();
+    (g.hero.played, g.hero.deaths, g.hero.kills, g.hero.max_depth) = (1800.0, 3, 900, 12);
+    let slay = |sim: &mut Sim| {
+        let boss = level(sim).boss.unwrap();
+        let a = sim.state.game.as_mut().unwrap().actors.get_mut(&boss).unwrap();
+        (a.life, a.dead) = (0.0, true);
+        sim.run(2, &InputFrame::default());
+    };
+    let told = |sim: &Sim| game(sim).frame(sim).hero.unwrap().done;
+    slay(&mut sim);
+    assert_eq!(told(&sim), None, "the guardian falls first");
+    sim.run(180, &InputFrame::default());
+    let done = told(&sim).expect("the end");
+    assert!((1800.0..1801.0).contains(&done.secs) && (done.falls, done.kills) == (3, 900), "{done:?}");
+    sim.run(60 * 13, &InputFrame::default());
+    assert_eq!(told(&sim), None, "and on");
+    sim.step(&InputFrame { cmd: Some(GameCmd::Travel(Place::Level(12).code())), ..Default::default() });
+    slay(&mut sim);
+    sim.run(240, &InputFrame::default());
+    assert_eq!((told(&sim), game(&sim).hero.done.unwrap().secs), (None, done.secs), "once");
+}

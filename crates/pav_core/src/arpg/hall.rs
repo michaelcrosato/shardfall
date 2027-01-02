@@ -180,6 +180,11 @@ pub fn describe(g: &mut Game) {
     for (s, c) in g.spots.iter_mut().filter(|s| s.kind == SpotKind::Hero).zip(&d.characters) {
         let name = super::lines::hero_name(c);
         let mut info = vec![super::lines::hero_about(c), super::lines::hero_gift(c), motion_line(c)];
+        // (Who has been all the way down.)
+        let theirs = if c.key == playing { Some(&g.hero) } else { g.roster.get(&c.key) };
+        if let Some(d) = theirs.and_then(|h| h.done) {
+            info.push(crate::t!("hall.done", count = (d.secs / 60.0).ceil() as i64));
+        }
         info.retain(|l| !l.is_empty());
         info.push(if c.key == playing {
             crate::t!("hall.playing", name = name, level = g.hero.level)

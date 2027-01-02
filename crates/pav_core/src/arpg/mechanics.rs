@@ -512,6 +512,10 @@ fn conquered(g: &mut Game, slain: &str, depth: u32) {
         g.inv_changed();
         g.tell(crate::t!("msg.boss_point"), 4.0);
     }
+    // (A round or a trial has an end of its own.)
+    if depth == super::world::designed(&super::data::data()) && g.round_seed.is_none() && g.trial.is_none() {
+        g.hero.finish();
+    }
 }
 
 /// Whoever falls through the floor: monsters are gone (the nearest hero gets the credit), a hero

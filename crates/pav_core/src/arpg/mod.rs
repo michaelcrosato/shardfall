@@ -1150,6 +1150,12 @@ impl Game {
         self.shake *= (-9.0 * raw_dt).exp();
         self.level_flash += raw_dt;
         self.party.iter_mut().for_each(|m| m.level_flash += raw_dt);
+        if matches!(self.place, Place::Level(_)) {
+            let heroes = self.party.iter_mut().map(|m| &mut m.hero).chain([&mut self.hero]);
+            if heroes.fold(false, |any, h| h.plays(raw_dt) || any) {
+                events.push(SimEvent::sound("course.finish", self.hero_id.and_then(|h| sim.feet(h)).unwrap_or(self.spawn)));
+            }
+        }
         scene::update_arena(self, sim, dt);
         // (On the wall clock, not the slowed time of a heavy hit: a round ends by it.)
         trials::update(self, sim, raw_dt);
@@ -1919,6 +1925,8 @@ pub struct HeroHud {
     pub slots: Vec<SlotHud>,
     pub dead: bool,
     pub respawn: f32,
+    /// They have come to the end of the designed levels, and it is being told.
+    pub done: Option<hero::Done>,
     /// Who or what felled them and with what, and how to come through it next time.
     pub fell_to: Option<(String, String)>,
     pub dodge_cd: f32,
@@ -2188,6 +2196,7 @@ impl Game {
                 .collect(),
             dead: a.dead,
             respawn: self.respawn,
+            done: self.hero.done.filter(|d| (0.0..hero::Done::SECS).contains(&d.told)),
             fell_to: a.fell_to.as_ref().filter(|_| a.dead).map(|(who, blow)| lines::fell_to(&d, who, *blow)),
             dodge_cd: a.dodge_cd,
             level_flash: self.level_flash,

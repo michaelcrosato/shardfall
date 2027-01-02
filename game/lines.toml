@@ -380,6 +380,12 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hud.dodge" = "dodge {seconds}"
 "hud.level_up" = "LEVEL UP"
 "hud.fell" = "You fell   {seconds}"
+"finale.title" = "The Descent Is Done"
+"finale.about" = "Twelve levels down, and {name} still stands."
+"finale.minutes" = { one = "{count} minute", other = "{count} minutes" }
+"finale.foes" = { one = "{count} foe slain", other = "{count} foes slain" }
+"finale.falls" = { one = "{count} fall", other = "{count} falls" }
+"finale.on" = "Below lie the Depths. Nobody has found their end."
 "fell.to" = "{foe}: {blow}"
 "fell.blood" = "Bleeding"
 "fell.tip.swing" = "Its swing is marked on the ground: step out of it, or roll."
@@ -724,6 +730,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hall.playing" = "You are playing {name} (level {level})."
 "hall.waiting" = "{name} waits here at level {level}, deepest depth {depth}."
 "hall.new" = "A new hero: {name} starts at level 1. The stash comes along."
+"hall.done" = { one = "Has been all the way down, in {count} minute.", other = "Has been all the way down, in {count} minutes." }
 "hall.steps_forward" = "{name} steps forward"
 "hall.motion" = "Moves: {moves}."
 "hall.motion.idle" = "idle: {clip}"
@@ -974,6 +981,9 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hud.dodge" = "Seconds until the dodge roll can be used again."
 "hud.level_up" = "Big, in the middle of the screen, when the hero gains a level."
 "hud.fell" = "Big, in the middle of the screen when the hero dies: seconds until they rise again."
+"finale.title" = "Big, over a dark screen, after the guardian of the twelfth and last designed level has fallen for the first time: the game's ending. The finale.* lines follow one under another: who did it, the minutes it took, the foes, the times they fell."
+"finale.on" = "The ending's last line: the game goes on below, in levels that never end (the Depths)."
+"hall.done" = "On a hero's card in the Hall of Heroes, when they have beaten the game: {count} is the minutes it took."
 "fell.to" = "Under hud.fell, as the hero lies there: who or what felled them, and with which attack (skill.*.name) or wound (fell.blood, element.fire, element.poison): 'Hollow King: Earthsplitter'."
 "fell.tip.swing" = "Under fell.to, small: how to come through such an attack next time. At most 70 letters, as the other fell.tip lines."
 "hud.points" = "Above the experience bar: passive tree points to spend, and the key that opens the tree."

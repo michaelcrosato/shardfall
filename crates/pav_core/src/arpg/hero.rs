@@ -42,6 +42,24 @@ impl WeaponStats {
     }
 }
 
+/// All the way down: how a hero came to the end of the designed levels, the first time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Done {
+    /// Seconds in the levels until then, falls, and foes slain.
+    pub secs: f64,
+    pub falls: u32,
+    pub kills: u64,
+    /// Seconds since it has been told (below zero: until it is).
+    pub told: f32,
+}
+
+impl Done {
+    /// How long it is told, and how long after the last guardian fell it begins.
+    pub const SECS: f32 = 13.0;
+    const AFTER: f32 = 2.6;
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hero {
@@ -77,6 +95,9 @@ pub struct Hero {
     pub max_depth: u32,
     #[serde(default)]
     pub guardian: u32,
+    /// Seconds spent in the levels, and how they came to the end of them.
+    pub played: f64,
+    pub done: Option<Done>,
     /// The bounty they are on, and how many they have done.
     pub bounty: Option<super::bounty::Bounty>,
     pub bounties: u32,
@@ -135,6 +156,8 @@ impl Default for Hero {
             masteries: Default::default(),
             bonus_points: 0,
             guardian: 0,
+            played: 0.0,
+            done: None,
             max_depth: 0,
             bounty: None,
             bounties: 0,
@@ -277,6 +300,21 @@ impl Hero {
 }
 
 impl Hero {
+    /// Time in the levels goes on for them; whether their end of it is told from now on.
+    pub(crate) fn plays(&mut self, secs: f32) -> bool {
+        self.played += secs as f64;
+        let Some(d) = &mut self.done else { return false };
+        let before = d.told < 0.0;
+        d.told = (d.told + secs).min(Done::SECS);
+        before && d.told >= 0.0
+    }
+
+    /// The last of the designed levels is behind them, the first time.
+    pub(crate) fn finish(&mut self) {
+        let (secs, falls, kills) = (self.played, self.deaths, self.kills);
+        self.done.get_or_insert(Done { secs, falls, kills, told: -Done::AFTER });
+    }
+
     /// What their character is better at than the others (`CharacterDef::gift`).
     pub fn gift<'a>(&self, d: &'a Data) -> Option<&'a Mods> {
         d.character(self.character_key(d)).map(|c| &c.gift_mods)

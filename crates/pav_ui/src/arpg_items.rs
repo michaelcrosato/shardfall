@@ -1853,6 +1853,10 @@ impl GameUi {
 
 /// Names over items on the ground (click to pick up) and over usable spots.
 fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<GameCmd>, touch: bool, spot_clicked: &mut bool) {
+    // (The end of the descent is told over it all.)
+    if g.hero.as_ref().is_some_and(|h| h.done.is_some()) {
+        return;
+    }
     let screen = ctx.content_rect();
     let mut placed: Vec<Rect> = Vec::new();
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("spot_labels")));
