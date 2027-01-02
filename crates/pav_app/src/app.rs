@@ -1430,7 +1430,8 @@ impl App {
         // whose modes are the hub's).
         if self.round.is_none() {
             let aspect = self.gfx.as_ref().unwrap().aspect();
-            let said = self.couch.frame(&self.input.extra_pads, &curr, host, &self.rig, aspect, dt, game_input);
+            let joining = self.menu_open && self.menu_page == crate::menu::Page::Together;
+            let said = self.couch.frame(&self.input.extra_pads, &curr, host, &self.rig, aspect, dt, game_input, joining);
             self.input.couch_pads = self.couch.players.iter().map(|p| p.pad).collect();
             if let Some(m) = said.into_iter().last() {
                 self.toast = Some((m, Instant::now()));
@@ -1953,6 +1954,10 @@ impl App {
         let couch_allowed = self.round.is_none() && !self.menu_open;
         let pad_style = self.prefs.pad_style;
         let mut menu_page = self.menu_page;
+        let mut keys_first = self.input.keys_first;
+        let seats = crate::couch::seats(&curr);
+        let pads = !touch_ui || self.couch.active() || !self.couch.waiting.is_empty();
+        let sociable = self.round.is_none() && pads && (!hook || seats > 1);
         let in_hub = self.hub_settings.is_some();
         let hub_settings = self.hub_settings.as_ref();
         let mut show_boot = self.show_boot;
@@ -2218,6 +2223,12 @@ impl App {
                     scene: &scene_name,
                     hook: hook.then_some(&hud_ctx.hud.prompts[..]),
                     guest,
+                    together: sociable.then(|| crate::menu::Together {
+                        most: seats,
+                        players: couch.players.iter().map(|p| p.seat).collect(),
+                        waiting: couch.waiting.len(),
+                        keys: &mut keys_first,
+                    }),
                     hero,
                     in_hub,
                     hub: hub_settings,
@@ -2239,6 +2250,10 @@ impl App {
             }
         });
         self.menu_page = menu_page;
+        if keys_first != self.input.keys_first {
+            self.input.keys_first = keys_first;
+            self.input.last_device = if keys_first { Device::KeyboardMouse } else { self.input.last_device };
+        }
         self.couch.pointings = others;
         self.game_choice = self.game_choice.take().or(game_choice);
         if prefs != self.prefs {

@@ -409,7 +409,8 @@ see `PadScript` in input.rs).
 
 Same-screen co-op (couch.rs): up to three more controllers join with Cross or Options ("✕
 Join" in the bottom right), each playing a party hero (`Sim::join`) with the game's pad layout;
-hold Options to leave. They have no windows: their heroes spend their points and wear what is
+hold Options to leave. Where the first player has the keyboard (the pause menu's *Play together*), every pad is one
+of those. They have no windows: their heroes spend their points and wear what is
 better by themselves, and the rest of what they find is the first player's. The camera has the whole
 party in its picture (`CameraRig::take_in`); who goes too far for that comes back beside the hero. A game
 of the hook can give each a picture of their own (`Screen::split`). Pad scripts drive extra controllers with `pad=2`..`pad=4`.

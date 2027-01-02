@@ -325,6 +325,8 @@ pub struct Input {
     /// (`crate::couch` sets it: the player's own pad is the first one not among them).
     pub extra_pads: Vec<ExtraPad>,
     pub couch_pads: Vec<usize>,
+    /// The first player has the keyboard and mouse: every controller is somebody else's (`Play together`).
+    pub keys_first: bool,
     pub pad: Pad,
     pub last_device: Device,
     prev_held: u32,
@@ -569,6 +571,7 @@ impl Input {
             pad_script: None,
             extra_pads: Vec::new(),
             couch_pads: Vec::new(),
+            keys_first: false,
             pad: Pad::default(),
             last_device: Device::KeyboardMouse,
             prev_held: 0,
@@ -680,7 +683,8 @@ impl Input {
                     _ => {}
                 }
             }
-            let primary = g.gamepads().map(|(id, _)| usize::from(id)).find(|id| !self.couch_pads.contains(id));
+            let free = g.gamepads().map(|(id, _)| usize::from(id)).find(|id| !self.couch_pads.contains(id));
+            let primary = free.filter(|_| !self.keys_first);
             for (id, gp) in g.gamepads() {
                 let pid = usize::from(id);
                 let mine = pad_taps.remove(&pid).unwrap_or_default();
@@ -704,12 +708,13 @@ impl Input {
             if let Some((st, first)) = script.next() {
                 // An idle step is an idle pad: only a press, a held button or a pushed stick of
                 // the player's own pad makes it the device in use (a mouse can be in use meanwhile).
-                activity |= st.pad <= 1
+                let own = st.pad <= 1 && !self.keys_first;
+                activity |= own
                     && (!st.hold.is_empty() || st.left != Vec2::ZERO || st.right != Vec2::ZERO || (first && !st.tap.is_empty()));
                 let trig = |b| if st.hold.contains(&b) { 1.0 } else { 0.0 };
                 let (l2, r2) = (trig(PadButton::L2), trig(PadButton::R2));
                 let pad = PadState { left: st.left, right: st.right, held: st.hold.clone(), l2, r2 };
-                if st.pad <= 1 {
+                if own {
                     if first {
                         taps.extend(st.tap.iter().copied());
                     }
@@ -888,6 +893,18 @@ mod pad_script_tests {
         assert_eq!(second(&i), (vec![PadButton::Options], vec![PadButton::Options]), "one alone does");
         i.poll_gamepad(&PadExtra::default());
         assert!(!i.pad.start_pressed && !i.pad.back_held);
+    }
+
+    /// Where the first player has the keyboard, the one controller there is is somebody else's.
+    #[test]
+    fn a_keyboard_and_a_controller_are_two_players() {
+        let mut i = Input { pad_script: PadScript::parse("3 tap=Cross").ok(), gilrs: None, keys_first: true, ..Input::new() };
+        i.poll_gamepad(&PadExtra::default());
+        assert!(i.pad.taps.is_empty() && !i.pad.any_activity);
+        assert_eq!(i.extra_pads[0].taps, [PadButton::Cross]);
+        let mut i = Input { pad_script: PadScript::parse("3 tap=Cross").ok(), gilrs: None, ..Input::new() };
+        i.poll_gamepad(&PadExtra::default());
+        assert!(i.pad.taps == [PadButton::Cross] && i.extra_pads.is_empty(), "else it is the first player's");
     }
 
     #[test]

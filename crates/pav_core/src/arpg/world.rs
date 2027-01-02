@@ -856,13 +856,13 @@ impl<'a> Builder<'a> {
     fn geometry(&mut self) {
         let t = self.plan.theme.clone();
         let floor = [self.color(&t.floor[0]), self.color(&t.floor[1])];
-        let ice = [Color::hex("#bcdcef"), Color::hex("#a9cde4")];
+        let ice = [Color::hex("#477c9b"), Color::hex("#477c9b")];
         let wall = self.color(&t.wall);
-        // Ice keeps its own tiles; stone floors wear the theme's floor material.
-        let stone = t.floor_mat.clone();
+        // Ice is ice in every theme; stone floors wear the theme's floor material.
+        let (stone, frozen) = (t.floor_mat.clone(), Some("MAT/ice".to_string()));
         for i in 0..self.layout.rooms.len() {
             let r = self.layout.rooms[i].rect;
-            let (cols, mat) = if self.ice[i] { (ice, None) } else { (floor, stone.clone()) };
+            let (cols, mat) = if self.ice[i] { (ice, frozen.clone()) } else { (floor, stone.clone()) };
             self.floor(r, if self.crumble[i] { 2.0 } else { 4.0 }, cols, mat, self.crumble[i], i as i32);
             self.room_walls(i, wall);
             self.furniture(i);
@@ -871,7 +871,7 @@ impl<'a> Builder<'a> {
         for c in 0..self.layout.corridors.len() {
             let cor = self.layout.corridors[c].clone();
             let (a, b) = cor.rooms;
-            let (cols, mat) = if self.ice[a] && self.ice[b] { (ice, None) } else { (floor, stone.clone()) };
+            let (cols, mat) = if self.ice[a] && self.ice[b] { (ice, frozen.clone()) } else { (floor, stone.clone()) };
             self.floor(cor.rect, 4.0, cols, mat, false, 1000 + c as i32);
             let r = cor.rect;
             if cor.along_x {

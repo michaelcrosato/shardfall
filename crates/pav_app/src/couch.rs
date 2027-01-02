@@ -1,6 +1,7 @@
 //! Same-screen co-op (52in1 catalogue v1, "Playing together": `same-screen co-op 2-4`): up to
 //! three more players, each on a controller of their own, join the hero on one screen. A pad
-//! that is not the player's own shows "✕ Join"; Cross or Options there adds a hero for it
+//! that is not the player's own shows "✕ Join" (every pad isn't where they have the keyboard: the pause
+//! menu's "Play together", `menu::Together`); Cross or Options there adds a hero for it
 //! (`Sim::join`, at the hero's level: Kestrel, Ysolde, then the Wanderer), and holding
 //! Options a moment takes it out again. Each local hero plays as the game's own does (the party
 //! of the shared world, `pav_core::arpg::party`): monsters go for the nearest, kills count for
@@ -69,8 +70,8 @@ impl Couch {
     }
 
     /// One frame: joins, leaves, each local player's input, and stragglers brought back.
-    /// `allowed`: the game is being played here (no menu, no 52in1 round). Returns what to tell
-    /// the players.
+    /// `allowed`: the game is being played here (no menu, no 52in1 round); `joining`: somebody can come in all the
+    /// same (the menu's page for it is open). Returns what to tell the players.
     pub fn frame(
         &mut self,
         pads: &[ExtraPad],
@@ -80,6 +81,7 @@ impl Couch {
         aspect: f32,
         dt: f32,
         allowed: bool,
+        joining: bool,
     ) -> Vec<String> {
         let mut said = Vec::new();
         let game = now.game.as_deref();
@@ -109,7 +111,7 @@ impl Couch {
             let Some(&(seat, who)) = open.into_iter().find(|(s, _)| !self.players.iter().any(|p| p.seat == *s)) else {
                 break;
             };
-            if allowed && wants {
+            if (allowed || joining) && wants {
                 seat_in(host, seat, who, level);
                 self.players.push(Local { seat, who, pad: pad.id, leave: 0.0, aim: Vec2::Y });
                 joined.push(seat);
@@ -367,7 +369,7 @@ mod tests {
             state: crate::input::PadState { left, ..Default::default() },
         };
         let now = |host: &SimHost| host.query(|sim| sim.frame()).unwrap();
-        couch.frame(&[pad(7, &[], Vec2::ZERO)], &now(&host), &host, &rig, 1.78, 0.1, true);
+        couch.frame(&[pad(7, &[], Vec2::ZERO)], &now(&host), &host, &rig, 1.78, 0.1, true, false);
         assert_eq!((couch.players.len(), couch.waiting.len()), (0, 1), "it asks first");
         couch.frame(
             &[pad(7, &[Pad::Cross], Vec2::ZERO), pad(8, &[Pad::Cross], Vec2::ZERO)],
@@ -377,12 +379,13 @@ mod tests {
             1.78,
             0.1,
             true,
+            false,
         );
         assert_eq!(couch.players.len(), 2);
         let walk = [pad(7, &[], Vec2::X), pad(8, &[], Vec2::ZERO)];
         let from = place(&now(&host), 1).unwrap();
         for _ in 0..30 {
-            couch.frame(&walk, &now(&host), &host, &rig, 1.78, 1.0 / 60.0, true);
+            couch.frame(&walk, &now(&host), &host, &rig, 1.78, 1.0 / 60.0, true, false);
             let others = host.shared.others();
             host.exec(move |sim| {
                 others.iter().for_each(|(seat, i)| sim.steer(*seat, *i));
@@ -393,7 +396,7 @@ mod tests {
         assert!(place(&f, 1).unwrap().distance(from) > 1.0, "the first of them walks");
         assert_eq!(f.seats.len(), 3);
         // Unplugged: they go.
-        couch.frame(&walk[..1], &f, &host, &rig, 1.78, 0.1, true);
+        couch.frame(&walk[..1], &f, &host, &rig, 1.78, 0.1, true, false);
         assert_eq!(now(&host).seats.iter().map(|s| s.0).collect::<Vec<_>>(), [0, 1]);
     }
     /// The world starts over under them (Reset scene, another place): they are in it again, and no more than once.
@@ -405,11 +408,11 @@ mod tests {
             let pad = |taps: &[Pad]| [ExtraPad { id: 7, taps: taps.to_vec(), state: Default::default() }];
             let seats = |host: &SimHost| host.query(|sim| sim.frame()).unwrap().seats.iter().map(|s| s.0).collect::<Vec<_>>();
             let now = |host: &SimHost| host.query(|sim| sim.frame()).unwrap();
-            couch.frame(&pad(&[Pad::Cross]), &now(&host), &host, &rig, 1.78, 0.1, true);
+            couch.frame(&pad(&[Pad::Cross]), &now(&host), &host, &rig, 1.78, 0.1, true, false);
             assert_eq!(seats(&host), [0, 1], "{scene}");
             host.exec(|sim| sim.reset().unwrap());
             let empty = now(&host);
-            (0..3).for_each(|_| drop(couch.frame(&pad(&[]), &empty, &host, &rig, 1.78, 0.1, true)));
+            (0..3).for_each(|_| drop(couch.frame(&pad(&[]), &empty, &host, &rig, 1.78, 0.1, true, false)));
             assert_eq!(seats(&host), [0, 1], "{scene}: back, and once");
         }
     }
@@ -428,7 +431,7 @@ mod tests {
         let mut first = pav_ui::pointing::Pointing::default();
         let mut frame = |couch: &mut Couch, taps: &[Pad], held: &[Pad]| {
             let f = now(&host);
-            couch.frame(&pad(taps, held), &f, &host, &rig, 1.78, 0.1, true);
+            couch.frame(&pad(taps, held), &f, &host, &rig, 1.78, 0.1, true, false);
             rig.snap(f.focus);
             let vp = rig.view_proj(1.78);
             let raw = egui::RawInput {
@@ -460,6 +463,19 @@ mod tests {
         assert_eq!(up, serde_json::json!([to - 10]), "the stone they were on is turned");
     }
 
+    /// Somebody comes in from the menu's page for it, and from no other.
+    #[test]
+    fn a_friend_joins_from_the_menu() {
+        let host = SimHost::start(pav_core::Sim::new("town", 1).unwrap());
+        let (mut couch, rig) = (Couch::default(), CameraRig::default());
+        let pad = [ExtraPad { id: 7, taps: vec![Pad::Cross], state: Default::default() }];
+        let now = host.query(|sim| sim.frame()).unwrap();
+        couch.frame(&pad, &now, &host, &rig, 1.78, 0.1, false, false);
+        assert!(couch.players.is_empty(), "behind a menu nobody does");
+        couch.frame(&pad, &now, &host, &rig, 1.78, 0.1, false, true);
+        assert_eq!(couch.players.iter().map(|p| p.seat).collect::<Vec<_>>(), [1]);
+    }
+
     /// Friends who go apart are all in the picture, as far as it draws back; who goes farther is back beside the hero.
     #[test]
     fn friends_on_one_screen_are_all_in_its_picture() {
@@ -467,7 +483,7 @@ mod tests {
         let (mut couch, mut rig) = (Couch::default(), CameraRig::default());
         let pad = |id, taps: &[Pad]| ExtraPad { id, taps: taps.to_vec(), state: Default::default() };
         let now = |host: &SimHost| host.query(|sim| sim.frame()).unwrap();
-        couch.frame(&[pad(7, &[Pad::Cross]), pad(8, &[Pad::Cross])], &now(&host), &host, &rig, 1.78, 0.1, true);
+        couch.frame(&[pad(7, &[Pad::Cross]), pad(8, &[Pad::Cross])], &now(&host), &host, &rig, 1.78, 0.1, true, false);
         let pads = [pad(7, &[]), pad(8, &[])];
         let put = |z: [f32; 2]| {
             host.exec(move |sim| {
@@ -485,7 +501,7 @@ mod tests {
         put([-11.0, 11.0]);
         for _ in 0..90 {
             let f = now(&host);
-            couch.frame(&pads, &f, &host, &rig, 1.78, 1.0 / 60.0, true);
+            couch.frame(&pads, &f, &host, &rig, 1.78, 1.0 / 60.0, true, false);
             let at = couch.camera(&f, place(&f, 0).unwrap() + Vec3::Y * 0.9, &mut rig, 1.78, 1.0 / 60.0);
             rig.update(at, 1.0 / 60.0);
         }
@@ -496,7 +512,7 @@ mod tests {
             assert!(at.x.abs() < 0.9 && at.y.abs() < 0.9, "player {seat} is at {at}");
         }
         put([-13.5, 14.5]);
-        couch.frame(&pads, &now(&host), &host, &rig, 1.78, 1.0 / 60.0, true);
+        couch.frame(&pads, &now(&host), &host, &rig, 1.78, 1.0 / 60.0, true, false);
         assert_eq!(apart(&host).map(|z| z.abs() < 2), [false, true], "too far to have both: the farther one is back");
     }
 }

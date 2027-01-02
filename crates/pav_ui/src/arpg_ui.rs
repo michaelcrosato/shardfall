@@ -480,6 +480,22 @@ fn fitted(p: &egui::Painter, line: &str, font: FontId, width: f32) -> FontId {
     FontId { size: font.size * k.clamp(0.5, 1.0), ..font }
 }
 
+/// What the HUD has of a screen without touch: the names of places keep out of it.
+pub(crate) fn covers(screen: Rect, g: &GameFrame) -> Vec<Rect> {
+    let mut all = vec![Rect::from_min_max(screen.center_bottom() - EVec2::new(HUD_WIDTH * 0.5, 118.0), screen.max)];
+    all[0].max.x = screen.center().x + HUD_WIDTH * 0.5;
+    if let Some(l) = g.level.as_ref().filter(|_| g.trial.is_none()) {
+        all.push(Rect::from_min_size(screen.min, EVec2::new(340.0, 104.0 + 18.0 * l.mechanics.len() as f32)));
+        all.push(Rect::from_min_size(Pos2::new(screen.right() - 235.0, screen.top()), EVec2::new(235.0, 255.0)));
+    }
+    if g.boss.is_some() {
+        let y = boss_bar_at(screen, false, g.trial.is_some());
+        let w = 640.0f32.min(screen.width() * 0.6) + 12.0;
+        all.push(Rect::from_center_size(screen.center_top() + EVec2::new(0.0, y), EVec2::new(w, 76.0)));
+    }
+    all
+}
+
 /// How far down the boss's bar is: under a trial's goal and clock, where there is one.
 fn boss_bar_at(screen: Rect, touch: bool, trial: bool) -> f32 {
     let (k, m) = touch_scale(screen);
@@ -631,7 +647,7 @@ pub fn hud(
             let at = r.center_top() - EVec2::new(0.0, 3.0);
             // (One at the edge moves in, to be read whole.)
             let place = Rect::from_min_size(at - EVec2::new(size.x * 0.5, size.y), size);
-            let place = if screen.contains(at) { inside(place, screen) } else { place };
+            let place = if screen.expand2(EVec2::new(w, 0.0)).contains(at) { inside(place, screen) } else { place };
             if !named.iter().any(|n| n.intersects(place)) {
                 named.push(place);
                 text(&p, place.center_bottom(), Align2::CENTER_BOTTOM, name, font, rgb(a.rarity.color(), 1.0));

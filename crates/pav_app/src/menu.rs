@@ -19,11 +19,24 @@ pub enum Page {
     Main,
     Settings,
     Controls,
+    /// Friends at this screen.
+    Together,
     Difficulty,
     /// Asks before a new hero takes the saved one's place.
     NewHero,
     Tools,
     Developer,
+}
+
+/// Playing together at one screen, as the menu has it (`crate::couch`).
+pub struct Together<'a> {
+    /// How many can play where the player is now (1: nobody can join them here).
+    pub most: u32,
+    /// Who has joined, by seat, and how many controllers could.
+    pub players: Vec<u32>,
+    pub waiting: usize,
+    /// The first player has the keyboard and mouse, and every controller is somebody else's.
+    pub keys: &'a mut bool,
 }
 
 /// What the menu shows and changes in place.
@@ -43,6 +56,8 @@ pub struct Menu<'a> {
     pub hook: Option<&'a [(String, String)]>,
     /// Such a game was opened in the pavilion: there is a way back.
     pub guest: bool,
+    /// Where several can play at one screen.
+    pub together: Option<Together<'a>>,
     /// The hero a new one would replace: name and level, or one this build can't read.
     pub hero: Option<Option<(String, u32)>>,
     /// The page runs inside 52in1 (its own settings apply on top of these).
@@ -56,7 +71,7 @@ const GOLD: Color32 = Color32::from_rgb(240, 198, 112);
 
 /// Draws the menu; returns what the player chose.
 pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
-    let Menu { page, prefs, show_fps, difficulty, portal, scale, device, scene, hook, guest, hero, in_hub, hub } = m;
+    let Menu { page, prefs, show_fps, difficulty, portal, scale, device, scene, hook, guest, together, hero, in_hub, hub } = m;
     let mut action = None;
     let screen = ctx.content_rect();
     let w = (screen.width() - 32.0).min(460.0);
@@ -65,6 +80,7 @@ pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
         Page::Main => t!("menu.paused"),
         Page::Settings => t!("menu.settings"),
         Page::Controls => t!("menu.controls"),
+        Page::Together => t!("menu.together"),
         Page::Difficulty => t!("menu.difficulty"),
         Page::NewHero => t!("menu.new_hero"),
         Page::Tools => t!("menu.tools"),
@@ -84,9 +100,10 @@ pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
             egui::ScrollArea::vertical().max_height(screen.height() - 120.0).show(ui, |ui| {
                 ui.set_width(w);
                 match *page {
-                    Page::Main => main_page(ui, w, game, hook.is_some(), portal, guest, &mut action),
+                    Page::Main => main_page(ui, w, game, hook.is_some(), portal, guest, together.is_some(), &mut action),
                     Page::Settings => settings_page(ui, w, prefs, show_fps, scale, device, in_hub, hub, &mut action),
                     Page::Controls => controls_page(ui, device, prefs.pad_style, game, hook),
+                    Page::Together => together.into_iter().for_each(|t| together_page(ui, w, t, prefs.pad_style)),
                     Page::Difficulty => {
                         if let Some(d) = difficulty {
                             crate::arpg_ui::difficulty_ui(ui, d);
@@ -142,7 +159,17 @@ fn big(ui: &mut egui::Ui, w: f32, text: &str) -> egui::Response {
     ui.add_sized([w, 46.0], egui::Button::new(RichText::new(text).size(20.0)))
 }
 
-fn main_page(ui: &mut egui::Ui, w: f32, game: bool, hook: bool, portal: bool, guest: bool, action: &mut Option<MenuAction>) {
+#[allow(clippy::too_many_arguments)]
+fn main_page(
+    ui: &mut egui::Ui,
+    w: f32,
+    game: bool,
+    hook: bool,
+    portal: bool,
+    guest: bool,
+    together: bool,
+    action: &mut Option<MenuAction>,
+) {
     let resume = egui::Button::new(RichText::new(t!("menu.resume")).size(22.0).strong().color(Color32::BLACK)).fill(GOLD);
     if ui.add_sized([w, 52.0], resume).clicked() {
         *action = Some(MenuAction::Resume);
@@ -151,6 +178,7 @@ fn main_page(ui: &mut egui::Ui, w: f32, game: bool, hook: bool, portal: bool, gu
         *action = Some(MenuAction::TownPortal);
     }
     for (label, page, shown) in [
+        (t!("menu.together"), Page::Together, together),
         (t!("menu.settings"), Page::Settings, true),
         (t!("menu.controls"), Page::Controls, true),
         (t!("menu.difficulty"), Page::Difficulty, game),
@@ -360,6 +388,30 @@ fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool,
     }
 }
 
+/// Who has what in hand, how another joins, and who has.
+fn together_page(ui: &mut egui::Ui, w: f32, t: Together, style: PadStyle) {
+    choice(ui, w, &t!("together.you"), t.keys, &[(false, t!("together.pad")), (true, t!("together.keys"))]);
+    ui.add_space(8.0);
+    ui.label(RichText::new(t!("together.about", count = t.most.max(4) as i64)).size(17.0));
+    egui::Grid::new("together_grid").spacing([18.0, 10.0]).show(ui, |ui| {
+        for (pad, what) in [(pav_ui::glyph::Pad::Cross, "together.join"), (pav_ui::glyph::Pad::Options, "together.leave")] {
+            glyph_cell(ui, &[Glyph::Pad(pad)], 26.0, style);
+            ui.label(RichText::new(t!(what)).size(18.0));
+            ui.end_row();
+        }
+    });
+    ui.add_space(4.0);
+    for seat in &t.players {
+        let name = t!("couch.player", player = *seat as i64 + 1);
+        ui.label(RichText::new(name).size(18.0).strong().color(crate::round::seat_color(*seat)));
+    }
+    if t.most < 2 {
+        ui.label(RichText::new(t!("together.later")).size(17.0).weak());
+    } else if t.players.is_empty() && t.waiting == 0 {
+        ui.label(RichText::new(t!("together.none")).size(17.0).weak());
+    }
+}
+
 /// A cell holding glyphs side by side.
 pub fn glyph_cell(ui: &mut egui::Ui, glyphs: &[Glyph], h: f32, style: PadStyle) {
     let w = glyph::width_all(ui.painter(), glyphs, h, style);
@@ -440,7 +492,7 @@ mod tests {
             };
             let mut o = ctx.run_ui(raw, |ui| {
                 let mut page = shown;
-                let mut fps = false;
+                let (mut fps, mut keys) = (false, false);
                 let m = Menu {
                     page: &mut page,
                     prefs,
@@ -452,6 +504,7 @@ mod tests {
                     scene: "arena",
                     hook: hook.map(|h| h.0),
                     guest: hook.is_some_and(|h| h.1),
+                    together: Some(Together { most: 4, players: vec![1], waiting: 0, keys: &mut keys }),
                     hero: None,
                     in_hub: hub.is_some(),
                     hub,
@@ -507,6 +560,12 @@ mod tests {
         assert!(has(&own, "menu.resume") && has(&own, "menu.settings") && has(&own, "menu.controls"), "{own:?}");
         let guest = page(Page::Main, Some((&prompts, true)));
         assert!(has(&guest, "menu.pavilion") && !has(&guest, "menu.tools"), "opened in the pavilion, it leads back: {guest:?}");
+        // Who plays together at one screen, and how another joins.
+        let together = page(Page::Together, Some((&prompts, false)));
+        for id in ["together.you", "together.keys", "together.join", "together.leave"] {
+            assert!(has(&own, "menu.together") && has(&together, id), "{id}: {together:?}");
+        }
+        assert!(together.contains(&pav_core::t!("couch.player", player = 2)), "{together:?}");
         let controls = page(Page::Controls, Some((&prompts, false)));
         for word in ["Shoot", "Leap"] {
             assert!(controls.iter().any(|t| t == word), "{word}: {controls:?}");
