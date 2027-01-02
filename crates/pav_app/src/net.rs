@@ -27,6 +27,7 @@ use std::mem::{Discriminant, discriminant};
 use glam::Vec3;
 use pav_core::arpg::ahead::{Ahead, Pose};
 use pav_core::{EntityId, InputFrame, Sim, SimEvent};
+use web_time::Instant;
 
 use crate::wire::{PACKET, Pace, Reader, SHARED, Writer, carried, get_input, joined, put_input, quantized};
 
@@ -170,6 +171,8 @@ pub struct Host {
     pub tick: u32,
     clock: f64,
     time: f64,
+    /// Seconds a tick takes to run, about.
+    cost: f64,
     remotes: Vec<Remote>,
     leaving: u8,
     /// Ticks some guest may still lack; the first one's number.
@@ -273,9 +276,11 @@ impl Host {
     /// the next one.
     pub fn frame(&mut self, sim: &mut Sim, dt: f64, input: &InputFrame, show: &mut dyn FnMut(&mut Sim)) -> f32 {
         self.time += dt;
-        self.clock = (self.clock + dt * HZ).min(12.0);
-        let n = self.clock.floor() as usize;
+        self.clock = (self.clock + dt * HZ).min(MAKE_UP);
+        // (So many that it isn't further behind afterwards for having run them.)
+        let n = (self.clock.floor() as usize).min(((TAKES / self.cost.max(1e-6)) as usize).max(12));
         self.clock -= n as f64;
+        let begun = Instant::now();
         for k in 0..n {
             let mut t = Tick { gone: std::mem::take(&mut self.leaving), ..Default::default() };
             for (seat, m) in self.remotes.iter_mut().enumerate() {
@@ -296,6 +301,9 @@ impl Host {
             if k + 2 >= n {
                 show(sim);
             }
+        }
+        if n > 0 {
+            self.cost += (begun.elapsed().as_secs_f64() / n as f64 - self.cost) * 0.2;
         }
         // Somebody's world is another: they get this one.
         let astray: Vec<_> = self.remotes.iter().enumerate().filter(|(_, m)| m.here && m.astray).map(|(k, _)| (k, 0)).collect();
@@ -469,6 +477,9 @@ pub struct Guest {
     heard_at: f64,
     /// The world went on without some of them: the hero is taken from it again.
     let_go: bool,
+    /// When the host was last heard, and until when a break in that is still being made up for (`QUIET`).
+    came: f64,
+    settles: f64,
     clock: f64,
     /// The player's own hero, ahead of the world: as it was a tick ago and is now, where it was
     /// after each input, and how much of a correction is still to slide over.
@@ -494,11 +505,20 @@ pub struct Guest {
     pub taken: u32,
 }
 
+/// Ticks a host that was called late makes up for (its page out of sight is called once a second, and the world is
+/// everybody's), and the seconds it takes over that at a time.
+const MAKE_UP: f64 = 120.0;
+const TAKES: f64 = 0.06;
 /// The least and the most a guest's world is behind the newest tick it has.
 const CUSHION: (f64, f64) = (4.0, 16.0);
 /// Further ahead than this (a second) the player's hero waits for the host: with the line down they don't get so far that
-/// it shows when it is back.
-const AHEAD_MOST: usize = 60;
+/// it shows when it is back. They do nothing meanwhile, here and in the host's world, where what this player does may still
+/// arrive: who sees nothing of it can't steer there.
+const AHEAD_MOST: u32 = 60;
+/// Seconds without a word from the host after which its world may have gone another way, and for how long after they are
+/// over a long correction is one of those.
+const QUIET: f64 = 0.5;
+const SETTLES: f64 = 2.0;
 
 impl Guest {
     pub fn new(seats: Vec<u32>, me: Option<u32>) -> Self {
@@ -539,6 +559,10 @@ impl Guest {
         if !r.ok {
             return;
         }
+        if self.have > 0 && self.time - self.came > QUIET {
+            self.settles = self.time + SETTLES;
+        }
+        self.came = self.time;
         for (at, t) in ticks.into_iter().filter(|t| t.0 >= self.have) {
             self.waiting.entry(at).or_insert(t);
         }
@@ -582,7 +606,8 @@ impl Guest {
         self.clock -= mine as f64;
         if self.me.is_some() {
             for k in 0..mine {
-                let i = quantized(input);
+                let waits = self.mine_from + self.mine.len() as u32 >= self.used + AHEAD_MOST;
+                let i = if waits { InputFrame::default() } else { quantized(input) };
                 self.mine.push_back(if k == 0 { i } else { carried(&i) });
             }
         }
@@ -694,8 +719,9 @@ impl Guest {
         };
         // Does the world, having used the same inputs, have the hero where it was then?
         let mut agrees = self.hero.as_ref().is_some_and(|h| h.id == id && h.dead() == dead);
-        let broken = std::mem::take(&mut self.let_go);
-        agrees &= !broken;
+        let over = std::mem::take(&mut self.let_go);
+        agrees &= !over;
+        let broken = over || self.time < self.settles;
         if agrees && moved && self.used > 0 {
             while self.trail.front().is_some_and(|t| t.0 + 1 < self.used) {
                 self.trail.pop_front();
@@ -705,9 +731,11 @@ impl Guest {
             {
                 agrees = at.distance(feet) < 0.12;
             }
-            // Casting one thing here and another there: a beat of that is the network's, more is not.
+            // Casting one thing here and another there, or with another thing in hand or under them: a beat of that is the
+            // network's, more is not.
             let casting = sim.state.game.as_ref().and_then(|g| g.actors.get(&id)).and_then(|a| a.cast.as_ref()).map(|c| c.skill);
-            self.unlike = if casting == self.hero.as_ref().and_then(|h| h.casting()) { 0 } else { self.unlike + 1 };
+            let alike = self.hero.as_ref().is_some_and(|h| h.casting() == casting && h.holds() == sim.holds(id));
+            self.unlike = if alike { 0 } else { self.unlike + 1 };
             agrees &= self.unlike < 30;
         }
         let total = self.mine_from + self.mine.len() as u32;
@@ -719,7 +747,7 @@ impl Guest {
             self.unlike = 0;
             self.taken += 1;
             let start = self.used.max(self.mine_from);
-            let start = start.max(total.saturating_sub(AHEAD_MOST as u32));
+            let start = start.max(total.saturating_sub(AHEAD_MOST * 2));
             let last = total.saturating_sub(fresh as u32).max(start);
             self.step_ahead(sim, start..last, &mut Vec::new());
             self.step_ahead(sim, last..total, events);
@@ -731,7 +759,7 @@ impl Guest {
                 self.now = self.hero.as_ref().map(|h| h.pose());
                 self.was = self.now.clone();
             }
-        } else if total - self.used.min(total) <= AHEAD_MOST as u32 {
+        } else {
             self.step_ahead(sim, total - (fresh as u32).min(total)..total, events);
         }
     }
@@ -907,51 +935,55 @@ mod tests {
         seats.iter().filter_map(|s| Some((*s, sim.feet(sim.character_of(*s)?)?))).collect()
     }
 
-    /// Three seconds in which nothing of a guest's gets through: their hero waits after a second of it, goes on soon after
-    /// the line is back, and is nowhere else from one picture to the next.
+    /// Three seconds in which nothing gets through, on the way there, on the way back or both, twice and once as it all begins:
+    /// a guest's hero waits after a second of it, goes on soon after the line is back, and is nowhere else from one picture
+    /// to the next.
     #[test]
     fn a_break_in_the_line_is_over_when_it_is_over() {
-        let seats = [0u32, 1];
-        let (mut host, mut guest) = (Host::new(seats.to_vec(), Some(0)), Guest::new(seats.to_vec(), Some(1)));
-        let mut sims = [build("shardfall", &seats), build("shardfall", &seats)];
-        let mut net = Net::new(5);
-        let (cut, back) = (6.0, 9.0);
-        let mut track: Vec<(f64, Vec3)> = Vec::new();
-        for n in 0..60 * 14 {
-            let now = n as f64 / 60.0;
-            let dt = 1.0 / 60.0;
-            net.arrived(now, 0).into_iter().for_each(|(_, text)| host.message(&text, 1));
-            net.arrived(now, 1).into_iter().for_each(|(_, text)| guest.message(&text));
-            // (Walking round and round, and nothing else.)
-            let a = now as f32 * 0.9;
-            let input = InputFrame { move_dir: Vec2::new(a.cos(), a.sin()), ..Default::default() };
-            host.frame(&mut sims[0], dt, &InputFrame::default(), &mut |_| {});
-            guest.frame(&mut sims[1], dt, &input, &mut |_| {}, &mut Vec::new());
-            for o in host.send(dt) {
-                net.send(now, 0, 1, &o);
-            }
-            for o in guest.send(dt) {
-                if !(cut..back).contains(&now) {
-                    net.send(now, 1, 0, &o);
+        for (up, down, breaks) in
+            [(true, false, [6.0, 13.0]), (false, true, [6.0, 13.0]), (true, true, [6.0, 13.0]), (false, true, [0.3, 9.0])]
+        {
+            let seats = [0u32, 1];
+            let (mut host, mut guest) = (Host::new(seats.to_vec(), Some(0)), Guest::new(seats.to_vec(), Some(1)));
+            let mut sims = [build("shardfall", &seats), build("shardfall", &seats)];
+            let mut net = Net::new(5);
+            let cut = |now: f64| breaks.iter().any(|b| (*b..b + 3.0).contains(&now));
+            let (mut track, mut world): (Vec<(f64, Vec3)>, Vec<Vec3>) = Default::default();
+            for n in 0..60 * 20 {
+                let now = n as f64 / 60.0;
+                let dt = 1.0 / 60.0;
+                net.arrived(now, 0).into_iter().for_each(|(_, text)| host.message(&text, 1));
+                net.arrived(now, 1).into_iter().for_each(|(_, text)| guest.message(&text));
+                // (Walking round and round, and nothing else.)
+                let a = now as f32 * 0.9;
+                let input = InputFrame { move_dir: Vec2::new(a.cos(), a.sin()), ..Default::default() };
+                host.frame(&mut sims[0], dt, &InputFrame::default(), &mut |_| {});
+                guest.frame(&mut sims[1], dt, &input, &mut |_| {}, &mut Vec::new());
+                let (to, from) = (host.send(dt), guest.send(dt));
+                to.iter().filter(|_| !(down && cut(now))).for_each(|o| net.send(now, 0, 1, o));
+                from.iter().filter(|_| !(up && cut(now))).for_each(|o| net.send(now, 1, 0, o));
+                if let Some(h) = guest.hero() {
+                    track.push((now, h.pos));
                 }
+                world.push(sims[0].feet(sims[0].character_of(1).unwrap()).unwrap());
             }
-            if let Some(h) = guest.hero() {
-                track.push((now, h.pos));
-            }
+            let step = |from: f64, to: f64| {
+                let of = track.windows(2).filter(|w| w[0].0 >= from && w[1].0 < to);
+                of.map(|w| (w[0].1.distance(w[1].1), w[0].0)).collect::<Vec<_>>()
+            };
+            let what = format!("there {up}, back {down}, from {breaks:?}");
+            let last = breaks[1];
+            let (stood, went) = (step(last + 1.4, last + 3.0), step(last + 4.0, 20.0));
+            assert!(stood.iter().filter(|d| d.0 < 0.005).count() > stood.len() * 9 / 10, "{what}: they wait for the host");
+            // (Now and then there is a wall before them, in the host's world as well.)
+            let still = went.iter().filter(|d| d.0 < 0.005).count();
+            let there = world[world.len() - went.len()..].windows(2).filter(|w| w[0].distance(w[1]) < 0.005).count();
+            assert!(still < there + 15, "{what}: and go on: {still} pictures the same as the last, {there} there");
+            let behind = guest.mine_from + guest.mine.len() as u32 - guest.used;
+            assert!(behind < 45, "{what}: {behind} inputs behind four seconds later");
+            let most = step(0.5, 20.0).into_iter().fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a });
+            assert!(most.0 < 0.75, "{what}: {} m from one picture to the next, at {:.2} s", most.0, most.1);
         }
-        let step = |from: f64, to: f64| {
-            let of = track.windows(2).filter(|w| w[0].0 >= from && w[1].0 < to);
-            of.map(|w| w[0].1.distance(w[1].1)).collect::<Vec<f32>>()
-        };
-        let (stood, went) = (step(7.3, back), step(back + 0.6, 14.0));
-        assert!(stood.iter().filter(|d| **d < 0.005).count() > stood.len() * 9 / 10, "they wait for the host");
-        // (Now and then they slide along a wall.)
-        let still = went.iter().filter(|d| **d < 0.005).count();
-        assert!(still < 40, "and go on: {still} pictures of {} the same as the last", went.len());
-        let behind = guest.mine_from + guest.mine.len() as u32 - guest.used;
-        assert!(behind < 45, "{behind} inputs behind five seconds later");
-        let most = step(3.0, 14.0).into_iter().fold(0.0, f32::max);
-        assert!(most < 0.75, "{most} m from one picture to the next");
     }
 
     /// What a guest carries is in their hands on their own screen, where their hero is ahead of the world.
@@ -988,6 +1020,60 @@ mod tests {
             }
         }
         assert!(hands < 0.08 && world > 0.2, "{hands} m from their hands, {world} where the world has it");
+    }
+
+    /// What somebody else has taken from a guest isn't in their hands any more on their own screen either, though they stand
+    /// where they stood.
+    #[test]
+    fn what_is_taken_from_a_guest_is_gone() {
+        let seats = [0u32, 1];
+        let (mut host, mut guest) = (Host::new(seats.to_vec(), Some(0)), Guest::new(seats.to_vec(), Some(1)));
+        let mut sims = [build("starter", &seats), build("starter", &seats)];
+        let carry = |sim: &mut Sim, seat: u32, urn: EntityId| {
+            let who = sim.character_of(seat).unwrap();
+            sim.carry(who, urn, Vec3::new(0.0, 0.9, 0.5));
+        };
+        let urn = sims.each_mut().map(|sim| sim.put("LIB/core/urn", Vec3::Y, 0.0).unwrap())[0];
+        sims.iter_mut().for_each(|sim| carry(sim, 1, urn));
+        let (mut net, dt) = (Net::new(5), 1.0 / 60.0);
+        // (Handed over at the same tick of both worlds.)
+        let (mut at, mut done) = (None, false);
+        for n in 0..60 * 5 {
+            let now = n as f64 * dt;
+            net.arrived(now, 0).into_iter().for_each(|(_, text)| host.message(&text, 1));
+            net.arrived(now, 1).into_iter().for_each(|(_, text)| guest.message(&text));
+            host.frame(&mut sims[0], dt, &InputFrame::default(), &mut |_| {});
+            guest.frame(&mut sims[1], dt, &InputFrame::default(), &mut |_| {}, &mut Vec::new());
+            if n == 130 {
+                carry(&mut sims[0], 0, urn);
+                at = Some(host.tick);
+            }
+            if !done && at.is_some_and(|at| guest.run >= at) {
+                carry(&mut sims[1], 0, urn);
+                done = true;
+            }
+            host.send(dt).iter().for_each(|o| net.send(now, 0, 1, o));
+            guest.send(dt).iter().for_each(|o| net.send(now, 1, 0, o));
+            if n == 125 {
+                assert_eq!(guest.hero().unwrap().has.len(), 1);
+            }
+        }
+        assert!(done && guest.mended == 0 && guest.hero().unwrap().has.is_empty(), "it is with the other now");
+    }
+
+    /// A host called once a second (its page is out of sight) keeps the world on time, in what it takes of a second.
+    #[test]
+    fn a_host_out_of_sight_keeps_time() {
+        let seats = [0u32, 1];
+        let (mut host, mut sim) = (Host::new(seats.to_vec(), Some(0)), build("starter", &seats));
+        for _ in 0..60 {
+            host.frame(&mut sim, 1.0 / 60.0, &InputFrame::default(), &mut |_| {});
+        }
+        let mut shown = 0;
+        for _ in 0..6 {
+            host.frame(&mut sim, 1.0, &InputFrame::default(), &mut |_| shown += 1);
+        }
+        assert!((410..=420).contains(&host.tick) && shown == 12, "{} ticks, {shown} shown", host.tick);
     }
 
     /// Plays `secs` of a round with two guests at their own frame rates over a poor network.

@@ -121,6 +121,16 @@ score in a sweep, `page.py` finding its Playwright.
 
 ## Games
 
+### Sky Ferry, a platformer seen from the side — 2027-01-01
+- **Result:** run and jump, a ferry, hazards, coins, a checkpoint, an end; two players on a split screen, its own look; the next day shorter, heavier jumps, fewer
+  lives and a boss to be jumped on three times. Its bot wins every seed for one and for two; a phone in emulation too.
+- **Agent:** the outside auditor (Astra, ultra), from `docs/MAKE_A_GAME.md`. **5 minutes 8 seconds** to the first page that plays, **5 minutes 30** for the changes, two failed builds of the page among
+  them. Read: the guide (5,600 tokens), the starter (4,600), the room template (4,900), six looks into the API (3,400). Its rules are 2,000 tokens.
+- **Verdict (agent's):** the camera and the hook bore a wholly different kind of game without a change to the application; gravity, jump, platform and colours were changed without a build.
+  What was dear: finding out why a jump fell short (positions sampled by hand), and a map that only knows the floor from above.
+- **Fixed the same day:** `play trace=N`, `play side=true`, the numbers of a jump together in the guide, honest build times and what to do when the linker misses a symbol, a message on each
+  player's own part of a split screen, labels that stay in the picture.
+
 ### Tide Bell, an errand for two — 2027-01-01
 - **Result:** a quay and a vault across the water, a keeper who remembers what she has told you, a bell to carry over and a door it
   opens, a beetle, a gesture and a sound of its own; one or two players, by keyboard and controller. 7,900 characters in five files.

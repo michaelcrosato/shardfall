@@ -156,6 +156,8 @@ pub enum Act {
     /// The player's saved hero, and the others waiting in the hall.
     Hero(Box<Hero>),
     Roster(BTreeMap<String, Hero>),
+    /// Who the first player goes on as: the one they stood before on the plaza (`Sim::play_as`).
+    As(String),
     /// Another player's hero by seat: they come as a character, at a level, play, and go.
     Join(u32, String),
     Level(u32, u32),

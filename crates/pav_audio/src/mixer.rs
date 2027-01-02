@@ -105,6 +105,10 @@ struct Talk {
 }
 
 const BLOCK: usize = 64;
+/// Samples rendered ahead for each one played: while a track waits for its first bar (a tenth of a desktop's core, for a
+/// second or three), and otherwise.
+const HURRY: f32 = 60.0;
+const CALM: f32 = 9.0;
 const MOST: usize = 72;
 /// How many syllables are kept for the next time somebody says them (some 16 KB each).
 const SAID: usize = 400;
@@ -115,8 +119,11 @@ pub struct Mixer {
     pub volumes: Volumes,
     pub space: Space,
     takes: HashMap<Key, Arc<Take>>,
-    /// Renders to do ahead of time, a little in every block.
+    /// Renders to do ahead of time, a little in every block; and those for a track that may come, when there are no others.
     jobs: VecDeque<(Key, Render)>,
+    spare: VecDeque<(Key, Render)>,
+    /// Tracks that may come, whose first bars are not made ready yet (`Track::next`).
+    foreseen: Vec<String>,
     voices: Vec<Voice>,
     decks: Vec<Deck>,
     decks_made: u32,
@@ -146,6 +153,8 @@ impl Mixer {
             space: Space::default(),
             takes: HashMap::new(),
             jobs: VecDeque::new(),
+            spare: VecDeque::new(),
+            foreseen: Vec::new(),
             voices: Vec::new(),
             decks: Vec::new(),
             decks_made: 0,
@@ -178,6 +187,7 @@ impl Mixer {
         self.bank = bank;
         self.takes.clear();
         self.jobs.clear();
+        self.spare.clear();
         self.talks.clear();
         self.said.clear();
         self.warm();
@@ -194,8 +204,8 @@ impl Mixer {
 
     fn later(&mut self, key: Key, s: &Sound) {
         if !self.takes.contains_key(&key) && !self.jobs.iter().any(|j| j.0 == key) {
-            let r = Self::render_of(&key, s);
-            self.jobs.push_back((key, r));
+            let begun = self.spare.iter().position(|j| j.0 == key).and_then(|i| self.spare.remove(i));
+            self.jobs.push_back(begun.unwrap_or_else(|| (key.clone(), Self::render_of(&key, s))));
         }
     }
 
@@ -203,10 +213,8 @@ impl Mixer {
         if let Some(t) = self.takes.get(key) {
             return t.clone();
         }
-        let r = match self.jobs.iter().position(|j| j.0 == *key) {
-            Some(i) => self.jobs.remove(i).unwrap().1,
-            None => Self::render_of(key, s),
-        };
+        let begun = |jobs: &mut VecDeque<(Key, Render)>| jobs.iter().position(|j| j.0 == *key).and_then(|i| jobs.remove(i));
+        let r = begun(&mut self.jobs).or_else(|| begun(&mut self.spare)).map_or_else(|| Self::render_of(key, s), |j| j.1);
         self.keep(key.clone(), r)
     }
 
@@ -249,7 +257,8 @@ impl Mixer {
             wait: (p.delay.max(0.0) * self.rate) as u64,
             gain: [a.cos() * gain, a.sin() * gain],
             wet: s.wet,
-            over: s.over,
+            // (As far as it is heard itself.)
+            over: s.over * (p.gain * 2.0).clamp(0.0, 1.0),
             part: None,
         });
     }
@@ -334,13 +343,22 @@ impl Mixer {
         self.voices.push(v);
     }
 
-    /// The track to play from now on (None: silence). The one before fades out under it.
+    /// The track to play from now on (None: silence). The one before plays on until it is ready, and fades out under it.
     pub fn music(&mut self, name: Option<&str>) {
-        if self.decks.iter().any(|d| !d.leaving && Some(d.name.as_str()) == name) {
+        if self.playing() == name {
             return;
         }
-        self.decks.iter_mut().for_each(|d| d.leaving = true);
-        let Some(music) = name.and_then(|n| self.bank.music.get(n)).cloned() else { return };
+        // (What was to come instead doesn't.)
+        self.decks.retain(|d| d.until.is_some());
+        let here = self.decks.iter().position(|d| !d.leaving && Some(d.name.as_str()) == name);
+        if let Some(i) = here {
+            (0..self.decks.len()).filter(|k| *k != i).for_each(|k| self.decks[k].leaving = true);
+            return;
+        }
+        let Some(music) = name.and_then(|n| self.bank.music.get(n)).cloned() else {
+            return self.decks.iter_mut().for_each(|d| d.leaving = true);
+        };
+        self.foreseen = music.track.next.clone();
         self.decks_made += 1;
         let parts = music.track.parts.iter().map(|p| p.heard(self.toward)).collect();
         let deck = Deck {
@@ -357,9 +375,9 @@ impl Mixer {
         self.decks.push(deck);
     }
 
-    /// What is being played.
+    /// What is being played, or about to be.
     pub fn playing(&self) -> Option<&str> {
-        self.decks.iter().find(|d| !d.leaving).map(|d| d.name.as_str())
+        self.decks.iter().rfind(|d| !d.leaving).map(|d| d.name.as_str())
     }
 
     /// How intense the play is (0 calm .. 1): parts of the track come and go by it.
@@ -367,8 +385,7 @@ impl Mixer {
         self.toward = v.clamp(0.0, 1.0);
     }
 
-    fn note_key(d: &Deck, part: usize, n: &crate::music::Note, s: &Sound) -> Key {
-        let t = &d.music.track;
+    fn note_key(t: &crate::music::Track, part: usize, n: &crate::music::Note, s: &Sound) -> Key {
         let bar = 60.0 / t.bpm * t.beats;
         let held = s.layers.iter().any(|l| l.sustain > 0.0);
         let hold = if held { (n.len * bar * t.parts[part].gate * 100.0).round().max(1.0) as u32 } else { 0 };
@@ -381,8 +398,33 @@ impl Mixer {
         for (i, bars) in d.music.bars.iter().enumerate() {
             for n in &bars[d.bar % bars.len()] {
                 if let Some(s) = bank.sounds.get(&n.sound) {
-                    self.later(Self::note_key(d, i, n, s), s);
+                    self.later(Self::note_key(&d.music.track, i, n, s), s);
                 }
+            }
+        }
+    }
+
+    /// With nothing else to do: the first bar of a track that may come next.
+    fn foresee(&mut self, mut budget: usize) {
+        let bank = self.bank.clone();
+        while budget > 0 {
+            let Some((_, r)) = self.spare.front_mut() else {
+                let Some(m) = self.foreseen.pop().and_then(|n| bank.music.get(&n)) else { return };
+                for (i, bars) in m.bars.iter().enumerate() {
+                    for (n, s) in bars[0].iter().filter_map(|n| Some((n, bank.sounds.get(&n.sound)?))) {
+                        let key = Self::note_key(&m.track, i, n, s);
+                        if !self.takes.contains_key(&key) && !self.spare.iter().any(|j| j.0 == key) {
+                            let r = Self::render_of(&key, s);
+                            self.spare.push_back((key, r));
+                        }
+                    }
+                }
+                continue;
+            };
+            budget = budget.saturating_sub(r.more(budget).max(1));
+            if r.done() {
+                let (key, r) = self.spare.pop_front().unwrap();
+                self.keep(key, r);
             }
         }
     }
@@ -399,7 +441,7 @@ impl Mixer {
                 if n.chance < 1.0 && self.random() > n.chance {
                     continue;
                 }
-                let key = Self::note_key(d, i, n, s);
+                let key = Self::note_key(&d.music.track, i, n, s);
                 let take = self.take(&key, s);
                 // Nobody plays quite on time, or twice as loud.
                 let late = self.random() * 0.012;
@@ -431,8 +473,9 @@ impl Mixer {
         self.intensity +=
             (self.toward - self.intensity) * (1.0 - (-secs / if self.toward > self.intensity { 0.5 } else { 2.5 }).exp());
         let mut decks = std::mem::take(&mut self.decks);
+        let mut begins = None;
         for d in &mut decks {
-            let aim = if d.leaving { 0.0 } else { 1.0 };
+            let aim = if d.leaving || d.until.is_none() { 0.0 } else { 1.0 };
             d.gain += (aim - d.gain).clamp(-secs / 2.5, secs / 1.2);
             for (g, p) in d.parts.iter_mut().zip(&d.music.track.parts) {
                 *g += (p.heard(self.intensity) - *g) * (1.0 - (-secs / 0.35).exp());
@@ -442,6 +485,7 @@ impl Mixer {
                     // It begins once its first bar is ready.
                     if self.jobs.is_empty() || !self.waits_for(d) {
                         d.until = Some(self.rate as f64 * 0.05);
+                        begins = Some(d.id);
                     }
                 }
                 Some(u) => {
@@ -457,6 +501,9 @@ impl Mixer {
                 }
             }
         }
+        if let Some(new) = begins {
+            decks.iter_mut().filter(|d| d.id != new).for_each(|d| d.leaving = true);
+        }
         decks.retain(|d| !(d.leaving && d.gain <= 0.0));
         self.decks = decks;
         self.voices.retain(|v| v.part.is_none_or(|(id, _)| self.decks.iter().any(|d| d.id == id)));
@@ -466,7 +513,7 @@ impl Mixer {
         d.music.bars.iter().enumerate().any(|(i, bars)| {
             bars[d.bar % bars.len()].iter().any(|n| {
                 self.bank.sounds.get(&n.sound).is_some_and(|s| {
-                    let key = Self::note_key(d, i, n, s);
+                    let key = Self::note_key(&d.music.track, i, n, s);
                     self.jobs.iter().any(|j| j.0 == key)
                 })
             })
@@ -482,8 +529,12 @@ impl Mixer {
 
     fn block(&mut self, out: &mut [f32]) {
         let n = out.len() / 2;
-        // What is needed later, a little now: music first (it is on the clock).
-        let mut budget = (n as f32 * 9.0 * RATE / self.rate) as usize;
+        // What is needed later, a little now: music first (it is on the clock), and quickly when nothing plays without it.
+        let waits = self.decks.iter().any(|d| d.until.is_none());
+        let mut budget = (n as f32 * if waits { HURRY } else { CALM } * RATE / self.rate) as usize;
+        if self.jobs.is_empty() {
+            self.foresee(budget);
+        }
         while budget > 0
             && let Some(i) = self.jobs.iter().position(|j| j.0.freq > 0).or(if self.jobs.is_empty() { None } else { Some(0) })
         {
@@ -502,8 +553,9 @@ impl Mixer {
         // The effects' level a moment ago: the music steps back up to a third for it.
         let duck = 1.0 - 0.35 * (self.level * 3.0).min(1.0);
         // (Back at once, and forward again over a quarter of a second.)
+        // (Not for one that the player has turned off.)
         let begins = self.voices.iter().filter(|v| v.wait == 0 && v.at < BACK * RATE as f64);
-        let room = 1.0 - begins.map(|v| v.over).fold(0.0, f32::max);
+        let room = 1.0 - begins.map(|v| v.over).fold(0.0, f32::max) * (self.volumes.sfx * 2.0).clamp(0.0, 1.0);
         self.room += (room - self.room) * if room < self.room { 0.5 } else { 0.006 };
         for v in &mut self.voices {
             let mut from = 0;
@@ -619,7 +671,7 @@ mod tests {
     #[test]
     fn what_matters_is_heard_over_the_rest() {
         let bank = Arc::new(Bank::load(""));
-        let quiet = Play { gain: 0.3, ..Default::default() };
+        let quiet = Play { gain: 0.5, ..Default::default() };
         let of = |names: &[&str]| -> Vec<f32> {
             let mut m = Mixer::new(bank.clone(), 24_000.0);
             m.space = Space { wet: 0.0, ..Default::default() };
@@ -636,6 +688,68 @@ mod tests {
         let at = |secs: [f32; 2]| (secs[0] * 48_000.0) as usize..(secs[1] * 48_000.0) as usize;
         let share = |t: [f32; 2]| level(&under[at(t)]) / level(&rest[at(t)]).max(1e-6);
         assert!(share([0.03, 0.2]) < 0.6, "{} of it is left", share([0.03, 0.2]));
+    }
+
+    /// Music begins soon after it is asked for, one track hands over to the next without a gap, and what was likely to come is
+    /// there at once.
+    #[test]
+    fn music_begins_soon_and_leaves_no_gap() {
+        let bank = Arc::new(Bank::load(""));
+        // Seconds from now until a track's own notes sound, and the longest silence until then.
+        let until = |m: &mut Mixer, most: f32| {
+            let (mut out, mut secs, mut still, mut gap) = (vec![0.0f32; 512], 0.0f32, 0.0f32, 0.0f32);
+            loop {
+                m.render(&mut out);
+                secs += 256.0 / 48_000.0;
+                still = if out.iter().all(|s| s.abs() < 1e-4) { still + 256.0 / 48_000.0 } else { 0.0 };
+                gap = gap.max(still);
+                let new = m.decks.last().is_some_and(|d| d.until.is_some() && d.gain > 0.0);
+                if new && still == 0.0 || secs > most {
+                    return (secs, gap);
+                }
+            }
+        };
+        for name in bank.music.keys() {
+            let mut m = Mixer::new(bank.clone(), 48_000.0);
+            m.music(Some(name));
+            let (secs, _) = until(&mut m, 9.0);
+            assert!(secs < 4.0, "{name} begins after {secs} s");
+        }
+        let mut m = Mixer::new(bank.clone(), 48_000.0);
+        m.space = Space { wet: 0.0, ..Default::default() };
+        m.music(Some("plaza"));
+        let mut out = vec![0.0f32; 48_000 * 2];
+        (0..40).for_each(|_| m.render(&mut out));
+        for (name, soon) in [("depths", 0.3), ("trials", 4.0), ("town", 0.3)] {
+            m.music(Some(name));
+            let (secs, gap) = until(&mut m, 9.0);
+            assert!(secs < soon && gap < 0.3, "{name}: after {secs} s, {gap} s of them silent");
+            assert_eq!(m.playing(), Some(name));
+            (0..4).for_each(|_| m.render(&mut out));
+            assert_eq!(m.decks.iter().filter(|d| !d.leaving).count(), 1);
+        }
+        // Somebody who changes their mind goes on with what was playing.
+        m.music(Some("boss"));
+        m.music(Some("town"));
+        assert!(m.playing() == Some("town") && m.decks.len() == 1 && m.decks[0].bar > 0);
+    }
+
+    /// What makes the rest step back does so as far as it is heard: one far off a little, one turned off not at all.
+    #[test]
+    fn nothing_steps_back_for_what_nobody_hears() {
+        let bank = Arc::new(Bank::load(""));
+        let least = |sfx: f32, gain: f32| {
+            let mut m = Mixer::new(bank.clone(), 24_000.0);
+            m.volumes.sfx = sfx;
+            m.play("hurt", Play { gain, ..Default::default() });
+            let (mut out, mut least) = (vec![0.0f32; 128], 1.0f32);
+            for _ in 0..60 {
+                m.render(&mut out);
+                least = least.min(m.room);
+            }
+            least
+        };
+        assert!(least(1.0, 1.0) < 0.5 && least(0.0, 1.0) > 0.99 && least(1.0, 0.06) > 0.9);
     }
 
     /// A line is heard from its first syllable to its last, whoever speaks again drops what they were saying, and a

@@ -105,6 +105,16 @@ impl Game {
         heroes.into_iter().find(|h| h.bounty.is_some())
     }
 
+    /// A crowd that took too long over the next begins anew, for all to see.
+    pub(crate) fn crowd_disperses(&mut self) {
+        let now = self.time;
+        for h in self.party.iter_mut().map(|m| &mut m.hero).chain([&mut self.hero]) {
+            if let Some(b) = h.bounty.as_mut().filter(|b| b.deed == Deed::Crowd && !(0.0..=CROWD).contains(&(now - b.last))) {
+                b.done = 0;
+            }
+        }
+    }
+
     /// The hero did `deed`: it may count toward their bounty, and end it.
     pub(crate) fn did(&mut self, sim: &mut Sim, deed: Deed, at: Vec3, events: &mut Vec<SimEvent>) {
         if !self.keeps_hero() {

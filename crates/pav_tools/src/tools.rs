@@ -401,7 +401,9 @@ pub static TOOLS: &[Tool] = &[
             arg("versus", "boolean", "they play against each other"),
             arg("set", "string", "go to this place of it, or place/marker"),
             arg("map", "boolean", "the walkable floor as text, a letter a metre, with who stands where"),
+            arg("side", "boolean", "the same from the side: what is solid where the player is, and how high"),
             arg("log", "boolean", "with bot or ticks: what happened when: status, sounds, words"),
+            arg("trace", "integer", "with bot or ticks: where the player (seat=) was every N ticks"),
         ],
         run: crate::play_tools::t_play,
     },
@@ -470,17 +472,18 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "game_cmd",
-        help: "A menu action as the player does it (in the input frame: replays include it): pickup|equip|unequip|drop|sell|buy|stash|take|sell_all|bar|travel|use|auto_loot|sort|character with id/slot/skill/place/spot/name.",
+        help: "A menu action as the player does it (replays include it): buy, sell, temper, gamble, brew, equip, learn, travel, hardness ... do=help lists them all and what each goes by.",
         args: &[
-            arg("do", "string", "the action"),
-            arg("id", "integer", "item id"),
+            arg("do", "string", "the action, or help"),
+            arg("id", "integer", "item or tree node id"),
             arg("slot", "string", "equip slot (weapon, offhand, helmet, ring1...) or bar slot 0-5"),
+            arg("option", "integer", "a mastery's option, from 0"),
             arg("skill", "string", "skill key for bar"),
             arg("place", "string", "town | arena | lab | level for travel"),
             arg("depth", "integer", "depth for place=level"),
             arg("spot", "integer", "spot for use (the way down, a chest)"),
             arg("rarity", "integer", "sell_all up to / auto_loot from this rarity (0 normal .. 3 unique, 4 off)"),
-            arg("name", "string", "character: a game/heroes.toml key (in town)"),
+            arg("name", "string", "a character (game/heroes.toml), a brew, a difficulty"),
         ],
         run: crate::game_tools::t_game_cmd,
     },
@@ -1903,7 +1906,7 @@ fn t_room_check(_: &mut Session, a: &Args) -> Result<Output> {
                 if !apart.is_empty() {
                     out["apart"] = json!(apart);
                     out["apart_means"] = json!(
-                        "nobody can walk there from the start as the level begins: right behind a shut door, else something is in the way (`play map=true` draws the floor)"
+                        "nobody can walk there from the start as the level begins: right behind a shut door or over a jump, else something is in the way (`play map=true` draws the floor, `side=true` the heights)"
                     );
                 }
             }

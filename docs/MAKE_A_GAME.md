@@ -19,12 +19,15 @@ command, a REPL line and an MCP tool.
 | After editing | See it with | Takes |
 |---|---|---|
 | the level, its `[game]` numbers, your models | `pav play scene=<key>`, `pav capture ..` | no build at all |
-| the rules | `cargo build -p pav_tools --bin pav`, then the same | 6 seconds |
+| the rules | `cargo build -p pav_tools --bin pav`, then the same | 6 seconds (in a fresh copy 1-2 minutes the first time; 45 s with `CARGO_INCREMENTAL=0`) |
 | anything: does it still play? | `pav play scene=<key> bot=true seeds=20` | a second (seeds run side by side) |
 | a number of the rules, several at once | the same with `vary="bow.cost=40,50,60; lives=8,12"` | a second or two, no build: `[game]` of the level as if it said so |
 | a click, a button, a menu | `pav ui click=[x,y]`, `pav play take=..` | nothing (the same code as the window's) |
 | the page | `scripts/build-web.sh --single-file --quick ..` | 10 seconds (the first time 1-2 minutes) |
 | the page in a browser | `python3 -P scripts/page.py out/mygame.html ..` | 7 seconds, at full speed |
+| why a jump falls short, where somebody got stuck | `pav play .. ticks=120 trace=4` (or `bot=true`) | no build: `[tick, x, y, z, on the ground]` |
+
+(If the linker misses a symbol after a build that was cut short: `cargo clean -p pav_core`, and build again.)
 
 So do everything with `pav`; build the page once it plays well, and check it once. Don't write your own
 browser script, and don't read engine source to find a function: **`pav api find="spawn prop"`** gives
@@ -186,6 +189,8 @@ s.camera = Some(Camera { fov: 70.0, ..Camera::new(eye, looked_at) }); // instead
 | Moving platforms, emitters | `Behavior::Move`, `Rotate`, `Emitter`, `Spawner`, or `[[object]]` in the level |
 | Vehicles | `vehicle = { kind = "car" }` (`"boat"`, `"helicopter"`) on an `[[object]]`, or `sim.spawn_vehicle(..)`. E gets in and out, `sim.enter_vehicle(who, id)` seats them. A bot holds `sim.stick_to(id, point)`; `sim.drive_to(id, point, pace)` is a rival's driver |
 | Shots | `sim.state.projectiles.spawn(Projectile { pos, vel, radius, life, color, knockback, gravity, owner, team, damage })`, stopped by walls; `Team::Enemy` shots hit characters (a `Hit` event; with `knockback: 0.0` nobody is thrown or stunned and every shot counts), `Team::Player` shots things with `health` |
+| Running and jumping | the level's `[params]`: `"movement.speed"` (6 m/s), `"movement.jump_height"` (1.35 m), `"movement.gravity"` (32: more of it is a shorter, heavier jump of the same height), `"movement.air_control"` (0.55), `coyote_time`, `jump_buffer`, `jump_cut`. No build; `pav params prefix=movement` has them all |
+| Seen from the side | in `screen`: `s.camera = Some(Camera::new(at + Vec3::new(0.0, 2.0, 12.0), at))`, `at` being who it follows; `play side=true` draws the level's heights as text, `play trace=4` tells where a jump went |
 | Pathfinding | `nav::NavGrid::for_room(sim)` (the level's walkable grid); `grid.path(from, to)`; `grid.flow(goal, reach)` steers many chasers at once |
 | Effects | push `SimEvent`s: `Coin`, `Pickup`, `Hit`, `Explosion`, `Shot`, `Land`...: seen and heard. In a colour and size of yours, silent: `SimEvent::burst(pos, "#ffcc66", 0.8)`. A thing for a moment: `Spawn::new(..).visual(..).lasting(0.3)` |
 | Sounds | `events.push(SimEvent::sound("name", pos))`, of `sound/sounds.toml` or your `SOUNDS` (`[sound.NAME]`, the same format). `audio_capture sound=NAME picture=out/s.png` shows it |

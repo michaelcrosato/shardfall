@@ -157,12 +157,17 @@ impl Bindings {
 /// Shardfall's touch controls, in the language in use: what each does, and the gesture or
 /// on-screen control for it (game lines `controls.*`). Keys and pads: `game_rows`.
 /// (In a game on the hook its own buttons, on the screen, say the rest.)
-pub fn touch_guide(hook: bool) -> Vec<(String, String)> {
+pub fn touch_guide(hook: bool, auto_attack: bool) -> Vec<(String, String)> {
+    // (The big button is for what one does most: the roll, or the attack where that doesn't happen by itself.)
+    let (attack, dodge) = match auto_attack {
+        true => ("controls.touch.attack", "controls.touch.dodge_potion"),
+        false => ("controls.touch.attack.button", "controls.touch.dodge_potion.small"),
+    };
     let rows: &[(&str, &str)] = &[
         ("controls.move", "controls.touch.move"),
-        ("controls.attack", "controls.touch.attack"),
+        ("controls.attack", attack),
         ("controls.skills", "controls.touch.skills"),
-        ("controls.dodge_potion", "controls.touch.dodge_potion"),
+        ("controls.dodge_potion", dodge),
         ("controls.use", "controls.touch.use"),
         ("controls.touch_panels", "controls.touch.panels"),
         ("controls.swipe", "controls.touch.swipe"),

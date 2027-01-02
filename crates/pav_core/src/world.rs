@@ -1024,7 +1024,7 @@ impl Sim {
             // have got out, and whoever else drives sleeps with it.)
             .filter(|e| sets || e.vehicle.as_ref().is_none_or(|v| v.driver.is_none()))
             // (Nor does what somebody has with them stay behind.)
-            .filter(|e| !self.state.carried.get(&e.id).is_some_and(|c| self.plays(c.by)))
+            .filter(|e| !self.goes_along(e.id))
             .filter(|e| match area {
                 Some((lo, hi)) => {
                     let p = e.pos;

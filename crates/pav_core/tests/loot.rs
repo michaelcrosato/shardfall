@@ -217,6 +217,154 @@ fn unique_powers_work() {
     assert_eq!(game(&sim).shots.iter().filter(|s| s.orbit.is_some()).count(), 0);
 }
 
+/// Every unique item with a power, in the same small fight with the power and without it: each does what it says.
+#[test]
+fn every_unique_does_what_it_says() {
+    use pav_core::arpg::combat::BuffKind;
+    use pav_core::arpg::powers::PowerKind as P;
+    use pav_core::arpg::skills::try_cast;
+    let d = data();
+    // A hero of level 50 who wears it, and foes who stand there: where, and with how much life.
+    let stage = |it: &pav_core::arpg::items::Item, foes: &[(Vec2, f32)]| {
+        let mut sim = Sim::new("arena", 15).unwrap();
+        let mut g = sim.state.game.take().unwrap();
+        (g.arena, g.hero.level) = (None, 50);
+        let to = EquipSlot::ALL.into_iter().find(|s| s.slot() == it.slot(&d)).unwrap();
+        g.hero.equipment[to.index()] = Some(it.clone());
+        pav_core::arpg::refresh_hero(&mut sim, &mut g, true);
+        let (hero, feet) = (g.hero_id.unwrap(), hero_feet(&sim));
+        let a = g.actors.get_mut(&hero).unwrap();
+        (a.mana, a.sheet.mana_max, a.sheet.evasion, a.sheet.block) = (1e3, 1e3, 0.0, 0.0);
+        let ghoul = d.family("ghoul").unwrap().spec();
+        let stand = |(at, life): &(Vec2, f32)| {
+            let at = feet + Vec3::new(at.x, 0.0, at.y);
+            let id = pav_core::arpg::spawn_spec_into(&mut sim, &mut g, &ghoul, 30, Rarity::Normal, at, 9).unwrap();
+            let a = g.actors.get_mut(&id).unwrap();
+            (a.brain, a.life, a.sheet.life_max, a.sheet.armor) = (None, *life, 1e6, 0.0);
+            id
+        };
+        let ids: Vec<_> = foes.iter().map(stand).collect();
+        sim.state.game = Some(g);
+        sim.run(20, &InputFrame::default());
+        (sim, hero, ids)
+    };
+    let act = |sim: &mut Sim, who, skill: &str, at: Vec3| {
+        let mut g = sim.state.game.take().unwrap();
+        assert!(try_cast(&mut g, sim, who, d.skill_id(skill).unwrap(), at), "{skill}");
+        sim.state.game = Some(g);
+    };
+    let life = |sim: &Sim, id| game(sim).actors.get(&id).map_or(0.0, |a| a.life);
+    let crowd: Vec<(Vec2, f32)> =
+        (0..12).map(|i| (Vec2::from_angle(i as f32 * 0.14 - 0.8) * 3.9, 1.0)).chain([(Vec2::X * 5.8, 1e6)]).collect();
+    // What the power comes to in a fight made for it: a number that is larger with it.
+    let worth = |it: &pav_core::arpg::items::Item, kind: P| -> f32 {
+        let near = [(Vec2::X * 1.5, 1e6)];
+        let here = |sim: &Sim| hero_feet(sim) + Vec3::X * 1.5;
+        // How often it is hurt by one skill.
+        let blows = |skill: &str, far: f32| {
+            let (mut sim, hero, foes) = stage(it, &[(Vec2::X * far, 1e6)]);
+            let at = hero_feet(&sim) + Vec3::X * far;
+            act(&mut sim, hero, skill, at);
+            let (mut falls, mut was) = (Vec::new(), life(&sim, foes[0]));
+            for _ in 0..120 {
+                sim.step(&InputFrame::default());
+                let now = life(&sim, foes[0]);
+                falls.push(was - now);
+                was = now;
+            }
+            // (Not what it burns or bleeds from then on.)
+            let most = falls.iter().copied().fold(0.0, f32::max);
+            falls.iter().filter(|f| **f > most * 0.1).count() as f32
+        };
+        let slay = |ready: fn(&mut pav_core::arpg::combat::Actor)| {
+            let (mut sim, hero, foes) = stage(it, &crowd);
+            ready(sim.state.game.as_mut().unwrap().actors.get_mut(&hero).unwrap());
+            let at = hero_feet(&sim);
+            act(&mut sim, hero, "frost_nova", at);
+            sim.run(50, &InputFrame::default());
+            assert!(life(&sim, foes[0]) <= 0.0, "the crowd is down");
+            (sim, hero, foes)
+        };
+        match kind {
+            P::EchoStrike => blows("slash", 1.5),
+            P::StormCall => blows("fireball", 5.0),
+            P::MeteorSlam => blows("leap_slam", 5.0),
+            P::OrbitBlades | P::IgniteAura => {
+                let (mut sim, _, foes) = stage(it, &[(Vec2::X * 2.2, 1e6)]);
+                sim.run(150, &InputFrame::default());
+                1e6 - life(&sim, foes[0])
+            }
+            P::CorpseBurst => {
+                let (sim, _, foes) = slay(|_| ());
+                1e6 - life(&sim, foes[12])
+            }
+            P::DodgeReset => {
+                let (sim, hero, _) = slay(|a| a.dodge_cd = 99.0);
+                99.0 - game(&sim).actors[&hero].dodge_cd
+            }
+            P::Quickening => {
+                let blink = data().skill_id("blink").unwrap();
+                let (sim, hero, _) = slay(|a| a.set_cooldown(data().skill_id("blink").unwrap(), 99.0));
+                99.0 - game(&sim).actors[&hero].cooldown(blink)
+            }
+            P::Frenzy => {
+                let (sim, hero, _) = slay(|_| ());
+                game(&sim).actors[&hero].buffs.iter().filter(|b| b.kind == BuffKind::Frenzy).count() as f32
+            }
+            P::FireTrail => {
+                let (mut sim, _, foes) = stage(it, &near);
+                sim.step(&InputFrame { move_dir: Vec2::X, pressed: buttons::DODGE, held: buttons::DODGE, ..Default::default() });
+                sim.run(60, &InputFrame::default());
+                1e6 - life(&sim, foes[0])
+            }
+            P::FrostCrits => {
+                let (mut sim, hero, foes) = stage(it, &near);
+                sim.state.game.as_mut().unwrap().actors.get_mut(&hero).unwrap().sheet.crit_flat = 100.0;
+                let at = here(&sim);
+                act(&mut sim, hero, "slash", at);
+                sim.run(25, &InputFrame::default());
+                game(&sim).actors[&foes[0]].frozen() as u32 as f32
+            }
+            P::Execute => {
+                let (mut sim, hero, foes) = stage(it, &[(Vec2::X * 1.5, 0.1e6)]);
+                let at = here(&sim);
+                act(&mut sim, hero, "slash", at);
+                sim.run(40, &InputFrame::default());
+                (life(&sim, foes[0]) <= 0.0) as u32 as f32
+            }
+            P::BloodMagic => {
+                let (mut sim, hero, _) = stage(it, &near);
+                let (was, at) = (life(&sim, hero), here(&sim));
+                act(&mut sim, hero, "fireball", at);
+                was - life(&sim, hero)
+            }
+            P::BlockNova | P::ManaShield | P::StandFirm => {
+                let (mut sim, hero, foes) = stage(it, &near);
+                let g = sim.state.game.as_mut().unwrap();
+                let a = g.actors.get_mut(&hero).unwrap();
+                (a.life, a.sheet.life_max, a.sheet.block) = (1e5, 1e5, if kind == P::BlockNova { 100.0 } else { 0.0 });
+                let at = hero_feet(&sim);
+                act(&mut sim, foes[0], "smash", at);
+                sim.run(110, &InputFrame::default());
+                match kind {
+                    P::BlockNova => 1e6 - life(&sim, foes[0]),
+                    P::ManaShield => 1e3 - game(&sim).actors[&hero].mana,
+                    _ => 1.0 / (0.1 + hero_feet(&sim).distance(at)),
+                }
+            }
+            other => panic!("{other:?} on a unique: say here what it does"),
+        }
+    };
+    let mut rng = pav_core::rng::Rng::new(4);
+    for u in d.uniques.iter() {
+        let Some(p) = u.power else { continue };
+        let it = unique_item(&d, &mut rng, u, 50, 777);
+        let plain = pav_core::arpg::items::Item { unique: String::new(), ..it.clone() };
+        let (with, without) = (worth(&it, p.kind), worth(&plain, p.kind));
+        assert!(with > without * 1.2 + 0.01, "{}: {:?} comes to {with}, and to {without} without it", u.name, p.kind);
+    }
+}
+
 /// Blood Magic pays in life: the bar shows what life can pay for, and the skill goes off.
 #[test]
 fn blood_magic_pays_in_life_and_the_bar_says_so() {

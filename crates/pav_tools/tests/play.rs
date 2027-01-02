@@ -120,6 +120,9 @@ fn a_level_is_checked() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Which device the words are for is one for the program: who asks `ui` for it takes turns.
+static UI: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Several things asked for at once: all of them, or none when one can't be had.
 #[test]
 fn a_command_that_fails_has_not_happened() {
@@ -140,6 +143,7 @@ fn a_recording_knows_who_is_against_whom() {
     assert_eq!(call(&mut s, "record_save", json!({"path": path})).unwrap()["matches"], true);
     assert_eq!(call(&mut s, "replay", json!({"path": path})).unwrap()["matches"], true);
     // A level gained is told with the key of whoever reads it, and is the same world for all.
+    let _one = UI.lock().unwrap();
     let mut s = Session::new("level/1", 3).unwrap();
     let told = |s: &mut Session, device: &str| {
         call(s, "ui", json!({"device": device})).unwrap();
@@ -211,9 +215,28 @@ fn a_call_can_be_another_players() {
     assert_eq!(r["status"]["up"], json!([2]), "{r}");
 }
 
+/// The level from the side and where somebody went, for a game that is seen so: a jump has its height in both.
+#[test]
+fn a_jump_can_be_seen_from_the_side() {
+    let mut s = Session::new("starter", 1).unwrap();
+    s.step(30);
+    let r = call(&mut s, "play", json!({"side": true})).unwrap();
+    let rows: Vec<String> = r["side"].as_array().unwrap().iter().map(|r| r.as_str().unwrap().into()).collect();
+    let me = rows.iter().rposition(|r| r.contains('@')).expect("the player is in it");
+    let x = rows[me].find('@').unwrap();
+    assert!(rows[me + 1].as_bytes()[x] == b'#' && rows.iter().all(|r| r.len() == rows[0].len()), "{rows:#?}");
+    call(&mut s, "input", json!({"press": "jump", "ticks": 1})).unwrap();
+    let r = call(&mut s, "play", json!({"ticks": 60, "trace": 2})).unwrap();
+    let trace: Vec<Vec<f64>> = serde_json::from_value(r["trace"].clone()).unwrap();
+    let top = trace.iter().map(|t| t[2]).fold(0.0, f64::max);
+    assert!(trace.len() == 30 && top > 0.3 && trace.iter().any(|t| t[4] == 0.0) && trace[29][4] == 1.0, "{top}: {trace:?}");
+    assert!(call(&mut s, "play", json!({"trace": 2})).is_err(), "of what?");
+}
+
 /// What a game says is in the tools' answers as it is on the player's screen: for as long as it is up there.
 #[test]
 fn what_is_said_is_told() {
+    let _one = UI.lock().unwrap();
     let mut s = Session::new("starter", 1).unwrap();
     s.step(5);
     s.sim.say("Mio: take my bell across the water.");

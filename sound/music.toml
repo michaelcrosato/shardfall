@@ -1,7 +1,8 @@
 # The music, as text (pav_audio::music). Hear a track with
 # `pav audio_capture music=NAME intensity=0.6 seconds=30 out=out/x.wav picture=out/x.png`.
 #
-# [music.NAME]   bpm, beats (in a bar), volume, wet (reverb), swing (0..0.33)
+# [music.NAME]   bpm, beats (in a bar), volume, wet (reverb), swing (0..0.33); next = ["NAME", ..], what may come
+#   after it: made ready meanwhile, the last first, so that it begins at once
 # [[music.NAME.part]]
 #   sound = an instrument of sounds.toml, with notes by name; or kit = { k = "drum.kick" }, words
 #   notes   bars split by |, what is in a bar shares it evenly:
@@ -14,6 +15,7 @@
 # The Pavilion's plaza at evening, and the title: calm and open, a little hopeful. D major.
 [music.plaza]
 bpm = 72
+next = ["town", "depths"]
 volume = 1.35
 wet = 0.4
 
@@ -59,6 +61,7 @@ notes = "~ ~ ~ b? | ~ | ~ b? ~ ~ | @3 ~ | b? ~ ~ ~ | ~"
 # Emberwatch: a hearth, a lute and a drum. D dorian, three to the bar.
 [music.town]
 bpm = 96
+next = ["abyss", "forge", "depths"]
 beats = 3
 volume = 1.5
 wet = 0.28
@@ -102,6 +105,7 @@ notes = "d ~ s d s s | d ~ s d? s ~ | d ~ s d s s | d c? s ~ s c?"
 # The upper levels: cold stone, water somewhere, something listening. C minor.
 [music.depths]
 bpm = 92
+next = ["boss"]
 volume = 1.25
 wet = 0.45
 
@@ -191,6 +195,7 @@ notes = "[k h] h s h k [h k] s h | [k h] h s h [k k] h s [h h]"
 # The middle levels: forges and fever. E phrygian, iron on iron.
 [music.forge]
 bpm = 104
+next = ["boss"]
 volume = 1.15
 wet = 0.32
 
@@ -273,6 +278,7 @@ notes = "[k h] [h h] s h [k k] h s [h k] | [k h] [h h] s h k [k h] s [s s]"
 # The deep and the endless dark. F# minor, slow tread, wide and empty.
 [music.abyss]
 bpm = 84
+next = ["boss"]
 volume = 1.15
 wet = 0.55
 

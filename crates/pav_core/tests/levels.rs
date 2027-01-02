@@ -804,4 +804,15 @@ fn the_descent_has_an_end() {
     slay(&mut sim);
     sim.run(240, &InputFrame::default());
     assert_eq!((told(&sim), game(&sim).hero.done.unwrap().secs), (None, done.secs), "once");
+    // Who goes home in the middle of it isn't followed there, nor told the rest of it another day.
+    let g = sim.state.game.as_mut().unwrap();
+    g.hero.done.as_mut().unwrap().told = 4.0;
+    sim.run(2, &InputFrame::default());
+    assert!(told(&sim).is_some());
+    sim.step(&InputFrame { cmd: Some(GameCmd::Travel(Place::Town.code())), ..Default::default() });
+    sim.run(5, &InputFrame::default());
+    assert_eq!((game(&sim).place, told(&sim)), (Place::Town, None));
+    sim.step(&InputFrame { cmd: Some(GameCmd::Travel(Place::Level(3).code())), ..Default::default() });
+    sim.run(5, &InputFrame::default());
+    assert_eq!((game(&sim).place, told(&sim)), (Place::Level(3), None));
 }

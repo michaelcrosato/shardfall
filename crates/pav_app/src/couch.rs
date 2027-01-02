@@ -187,6 +187,13 @@ impl Couch {
         host.exec(move |sim| sim.leave(seat));
     }
 
+    /// The first player wants a controller, and every one of them is somebody's: who came last gives theirs up, and leaves.
+    pub fn give_up_one(&mut self, host: &SimHost) {
+        if let Some(seat) = self.players.last().map(|p| p.seat).filter(|_| self.waiting.is_empty()) {
+            self.remove(seat, host);
+        }
+    }
+
     /// The feet of everybody to be in the picture, by seat: who is up.
     fn standing(now: &RenderFrame) -> Vec<(u32, Vec3)> {
         let up = |id| now.game.as_ref().is_none_or(|g| g.actors.iter().any(|a| a.id == id && !a.dead));
@@ -471,6 +478,27 @@ mod tests {
         frame(&mut couch, &[Pad::Cross], &[]);
         let up = host.query(|sim| sim.play().unwrap().status(sim)["up"].clone()).unwrap();
         assert_eq!(up, serde_json::json!([to - 10]), "the stone they were on is turned");
+    }
+
+    /// With the only controller a friend's, who takes one in hand themselves takes that.
+    #[test]
+    fn a_controller_goes_back_to_the_first() {
+        let host = SimHost::start(pav_core::Sim::new("town", 1).unwrap());
+        let (mut couch, rig) = (Couch::default(), CameraRig::default());
+        let now = |host: &SimHost| host.query(|sim| sim.frame()).unwrap();
+        let mut pads = vec![ExtraPad { id: 4, taps: vec![Pad::Cross], state: Default::default() }];
+        couch.frame(&pads, &now(&host), &host, &rig, 1.78, 0.1, true, false);
+        assert_eq!(couch.players.len(), 1);
+        pads[0].taps.clear();
+        couch.frame(&pads, &now(&host), &host, &rig, 1.78, 0.1, true, false);
+        couch.give_up_one(&host);
+        assert!(couch.players.is_empty());
+        // One that nobody has is theirs, and nobody has to go.
+        pads[0].taps = vec![Pad::Cross];
+        pads.push(ExtraPad { id: 5, taps: Vec::new(), state: Default::default() });
+        couch.frame(&pads, &now(&host), &host, &rig, 1.78, 0.1, true, false);
+        couch.give_up_one(&host);
+        assert_eq!(couch.players.len(), 1);
     }
 
     /// Into a game with fewer seats come as many as it has; the others' controllers wait to join again.

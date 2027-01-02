@@ -32,11 +32,14 @@ pub struct TimeControl {
     pub rewind_speed: u32,
     /// Jump to this tick (timeline scrubbing), keeping the future until play resumes.
     pub scrub: Option<u64>,
+    /// A round on 52in1 goes by the clock, however seldom this is called (its page out of sight, once a second): what was
+    /// missed is made up for, not dropped.
+    pub on_time: bool,
 }
 
 impl Default for TimeControl {
     fn default() -> Self {
-        Self { paused: false, speed: 1.0, step_requests: 0, rewinding: false, rewind_speed: 1, scrub: None }
+        Self { paused: false, speed: 1.0, step_requests: 0, rewinding: false, rewind_speed: 1, scrub: None, on_time: false }
     }
 }
 
@@ -312,6 +315,8 @@ struct Clock {
     window_start: Instant,
     window_ticks: u32,
     busy: Duration,
+    /// Seconds a tick takes to run, about.
+    cost: f32,
     rewound: bool,
     studio_mode: pav_core::prop_preview::StudioMode,
 }
@@ -323,6 +328,7 @@ impl Clock {
             window_start: Instant::now(),
             window_ticks: 0,
             busy: Duration::ZERO,
+            cost: 0.0,
             rewound: false,
             studio_mode: pav_core::prop_preview::StudioMode::World,
         }
@@ -369,8 +375,10 @@ impl Clock {
                 publish_events(sim, sh);
             }
         };
+        // (As many as it can run in a twentieth of a second, where none may be lost.)
+        let most = if ctl.on_time { (0.05 / self.cost.max(1e-5)).clamp(8.0, 120.0) as u32 } else { 8 };
         let due = |now: Instant, next: Instant| {
-            if now < next { 0 } else { ((now - next).as_secs_f32() / tick_wall.max(1e-4)) as u32 + 1 }.min(8)
+            if now < next { 0 } else { ((now - next).as_secs_f32() / tick_wall.max(1e-4)) as u32 + 1 }.min(most)
         };
 
         let now = Instant::now();
@@ -433,8 +441,13 @@ impl Clock {
                 self.next += Duration::from_secs_f32(tick_wall);
                 tick_once(sim, at, k + 2 >= n);
             }
-            if n == 8 && now > self.next {
-                self.next = now; // too far behind: drop time instead of spiralling
+            if n > 0 {
+                self.cost += (now.elapsed().as_secs_f32() / n as f32 - self.cost) * 0.2;
+            }
+            // Too far behind: drop time instead of spiralling. (A round owes two seconds at most.)
+            let late = now.saturating_duration_since(self.next);
+            if n == most && late > Duration::from_secs(if ctl.on_time { 2 } else { 0 }) {
+                self.next = now - if ctl.on_time { Duration::from_secs(2) } else { Duration::ZERO };
             }
         }
 
@@ -541,6 +554,23 @@ mod tests {
         let f = shared.frames.lock().unwrap();
         assert_eq!((f.prev.tick, f.curr.tick, f.curr_at), (2, 3, at));
         assert!((f.curr.player.unwrap() == id) && f.curr.objects.iter().any(|o| o.id == id && (o.pos.x - 1.0).abs() < 0.01));
+    }
+
+    /// A round keeps time when it is called once a second; otherwise what was missed is missed.
+    #[test]
+    fn a_round_out_of_sight_keeps_time() {
+        for (on_time, ticks) in [(true, 290..=310), (false, 35..=45)] {
+            let mut sim = Sim::new("starter", 1).unwrap();
+            let shared = shared_for(&mut sim);
+            shared.control.lock().unwrap().on_time = on_time;
+            let mut clock = Clock::new();
+            clock.advance(&mut sim, &shared);
+            for _ in 0..5 {
+                clock.next -= Duration::from_secs(1);
+                clock.advance(&mut sim, &shared);
+            }
+            assert!(ticks.contains(&sim.state.tick), "{on_time}: {} ticks in five seconds", sim.state.tick);
+        }
     }
 
     /// Going back goes as far as the time it is held, however few pictures are drawn meanwhile.

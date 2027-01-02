@@ -297,3 +297,15 @@ fn everybody_has_a_gift_of_their_own() {
     assert_eq!(has("kestrel"), (false, true, false));
     assert_eq!(has("wanderer"), (false, false, true));
 }
+
+/// Who goes in as another than the saved one is that one in a recording of it as well.
+#[test]
+fn a_recording_knows_who_went_in() {
+    let mut sim = Sim::new("town", 3).unwrap();
+    sim.load_hero(pav_core::arpg::hero::Hero { level: 9, ..Default::default() });
+    sim.play_as("kestrel");
+    sim.run(40, &InputFrame { move_dir: Vec2::X, ..Default::default() });
+    assert_eq!(game(&sim).hero.character, "kestrel");
+    let again = Sim::replay(&sim.recorded().unwrap()).unwrap();
+    assert_eq!((again.state.game.as_ref().unwrap().hero.character.as_str(), again.state_hash()), ("kestrel", sim.state_hash()));
+}

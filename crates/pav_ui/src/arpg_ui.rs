@@ -684,7 +684,7 @@ pub fn hud(
     // Floating numbers.
     for f in &g.floaters {
         let Some(s) = proj.to_screen(f.pos) else { continue };
-        let fade = (1.0 - (f.age - 0.6).max(0.0) / 0.5).clamp(0.0, 1.0);
+        let fade = ((f.life() - f.age) / 0.5).clamp(0.0, 1.0);
         let pop = 1.0 + (0.15 - f.age).max(0.0) * 3.0;
         let (value, color, size) = match f.kind {
             FloatKind::Damage(e) => (short(f.value), element_color(e, fade), 15.0),

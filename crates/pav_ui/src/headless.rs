@@ -222,7 +222,7 @@ impl Headless {
                         commands = given;
                     }
                 }
-                crate::course::course_hud(&ctx, hud_lines, self.now.0, self.now.1);
+                crate::course::course_hud(&ctx, hud_lines, beside, self.now.0, self.now.1);
                 crate::game_lines(&ctx, hud_lines);
                 let part = crate::screen::Part::first(&ctx, beside);
                 crate::screen::prompts(&ctx, &part, &hud_lines.prompts);

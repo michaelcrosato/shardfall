@@ -324,6 +324,17 @@ layer = [
 ]
 
 # --- Shardfall: finds and fortunes
+[sound.smith.temper]
+vary = 0.3
+wet = 0.25
+layer = [
+  { wave = "fm", freq = 940, fm = [2.76, 2.6, 0.06], decay = 0.5, volume = 0.16 },
+  { wave = "noise", decay = 0.02, volume = 0.12, cutoff = 5200 },
+  { wave = "fm", freq = 1010, fm = [2.76, 2.6, 0.06], delay = 0.24, decay = 0.5, volume = 0.16 },
+  { wave = "noise", delay = 0.24, decay = 0.02, volume = 0.12, cutoff = 5200 },
+  { wave = "fm", freq = 1260, fm = [2.76, 3.0, 0.1], delay = 0.52, decay = 1.1, volume = 0.18 },
+  { wave = "noise", delay = 0.52, decay = 0.35, volume = 0.05, cutoff = 7000 },
+]
 [sound.coin]
 takes = 1
 vary = 0.8

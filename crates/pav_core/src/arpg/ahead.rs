@@ -61,6 +61,14 @@ impl Ahead {
         }
     }
 
+    /// What it rides and carries.
+    pub fn holds(&self) -> Vec<EntityId> {
+        match &self.kind {
+            Kind::Hero(_) => Vec::new(),
+            Kind::World(w) => w.holds(self.id),
+        }
+    }
+
     pub fn dead(&self) -> bool {
         matches!(&self.kind, Kind::Hero(h) if h.actor.dead)
     }

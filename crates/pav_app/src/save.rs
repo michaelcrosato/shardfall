@@ -73,13 +73,11 @@ impl Slot {
         kept
     }
 
-    /// Where a record goes, and is read from: here, or beside it while something lies here that can't be read. (Nobody was
-    /// asked whether that may go.)
-    fn readable(&self, reads: fn(&str) -> bool) -> Slot {
-        match self.get() {
-            Some(t) if !reads(&t) => Slot(format!("{}_2", self.0).into()),
-            _ => self.clone(),
-        }
+    /// Where a record goes, and is read from: here, or the first place beside it (`_2`, `_3`) that is free or has one that
+    /// reads. What can't be read is left as it is: nobody was asked whether that may go.
+    fn readable(&self, reads: impl Fn(&str) -> bool) -> Slot {
+        let at = |n: u32| if n == 1 { self.clone() } else { Slot(format!("{}_{n}", self.0).into()) };
+        (1..9).map(at).find(|s| s.get().is_none_or(|t| reads(&t))).unwrap_or_else(|| at(9))
     }
 
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
@@ -265,10 +263,13 @@ fn kept(key: &str) -> Slot {
 pub fn save_from(sim: &pav_core::Sim) {
     retry();
     if let Some((key, Some(v))) = sim.play().map(|g| (g.key(), g.keep())) {
-        let (new, mut last) = ((key.to_string(), v.to_string()), LAST.lock().unwrap());
-        if *last != new {
-            kept(key).readable(is_object).put(&new.1);
-            *last = new;
+        let (text, mut last) = (v.to_string(), LAST.lock().unwrap());
+        if last.0 != key {
+            *last = (key.to_string(), String::new(), kept(key).readable(is_object));
+        }
+        if last.1 != text {
+            last.2.put(&text);
+            last.1 = text;
         }
     }
     let Some(g) = &sim.state.game else { return };
@@ -280,23 +281,41 @@ pub fn save_from(sim: &pav_core::Sim) {
     }
 }
 
-/// What a `games` game kept last, by its key: nothing is written until that is another.
-static LAST: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+/// What a `games` game kept last, by its key, and where: nothing is written until that is another.
+static LAST: Mutex<(String, String, Slot)> = Mutex::new((String::new(), String::new(), Slot(std::borrow::Cow::Borrowed(""))));
+
+/// Whether a game can make something of what was kept (by this build, another, or nobody knows who): it comes back with
+/// it, every part as what it was.
+fn makes_sense(g: &pav_core::games::GameBox, text: &str) -> bool {
+    use serde_json::Value;
+    let Ok(Value::Object(was)) = serde_json::from_str(text) else { return false };
+    let mut tried = g.clone();
+    let fresh = tried.keep();
+    let was = Value::Object(was);
+    tried.restore(&was);
+    let (Some(was), now) = (was.as_object(), tried.keep()) else { return false };
+    if was.is_empty() || fresh.as_ref().and_then(Value::as_object) == Some(was) {
+        return true;
+    }
+    let alike = |a: &Value, b: &Value| a.is_null() || b.is_null() || std::mem::discriminant(a) == std::mem::discriminant(b);
+    now != fresh
+        && now.as_ref().and_then(Value::as_object).is_some_and(|n| n.iter().all(|(k, v)| was.get(k).is_none_or(|w| alike(v, w))))
+}
 
 /// Puts what was saved into a freshly built game scene: the player's hero, a run's best.
 pub fn restore_into(sim: &mut pav_core::Sim) -> Option<u32> {
     if let Some(g) = &mut sim.state.play {
         // (Before 2027-01-01 both had the one name: what is there goes over to its own with the next save.)
-        let text = kept(g.key()).readable(is_object).get();
+        let slot = kept(g.key()).readable(|t| makes_sense(g, t));
+        let text = slot.get();
         let old = text.is_none();
         let text = text.or_else(|| Slot(format!("{}_save", g.key()).into()).get());
         if let Some(v) = text.as_ref().and_then(|t| serde_json::from_str(t).ok()) {
             g.restore(&v);
         }
         // (Opened and left alone, the save stays as it was.)
-        if let Some(v) = g.keep().filter(|_| !(old && text.is_some())) {
-            *LAST.lock().unwrap() = (g.key().to_string(), v.to_string());
-        }
+        let now = g.keep().filter(|_| !(old && text.is_some()));
+        *LAST.lock().unwrap() = (g.key().to_string(), now.map_or(String::new(), |v| v.to_string()), slot);
     }
     let g = sim.state.game.as_mut()?;
     if let Some(run) = &mut g.run {
@@ -582,6 +601,23 @@ mod tests {
         let mut again = pav_core::Sim::new("starter", 1).unwrap();
         restore_into(&mut again);
         assert_eq!(again.play().unwrap().keep(), sim.play().unwrap().keep(), "a best time to keep");
+        // One beside it that can't be read either (a newer build's) is as safe; and so is one a game can make nothing of.
+        BEST.put("x");
+        slot("shardfall_best_2").put(r#"{"version":99,"run":"new format"}"#);
+        keep_best(9);
+        assert_eq!((best().run, slot("shardfall_best_2").get().as_deref()), (9, Some(r#"{"version":99,"run":"new format"}"#)));
+        for odd in [r#"{"best":"7.50"}"#, r#"{"coins":3}"#, "[1]"] {
+            SHELF.with_borrow_mut(|s| s.items.clear());
+            kept("starter").put(odd);
+            let mut sim = pav_core::Sim::new("starter", 1).unwrap();
+            restore_into(&mut sim);
+            sim.run_bot(3600);
+            save_from(&sim);
+            assert_eq!(kept("starter").get().as_deref(), Some(odd));
+            let mut again = pav_core::Sim::new("starter", 1).unwrap();
+            restore_into(&mut again);
+            assert_eq!(again.play().unwrap().keep(), sim.play().unwrap().keep());
+        }
     }
 
     /// No room on the device: the hero goes from place to place as they are, not as they were last saved, and

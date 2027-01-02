@@ -312,6 +312,13 @@ impl Hero {
         before && d.told >= 0.0
     }
 
+    /// They go elsewhere: what was being told of the end has been.
+    pub(crate) fn end_told(&mut self) {
+        if let Some(d) = self.done.as_mut().filter(|d| d.told >= 0.0) {
+            d.told = Done::SECS;
+        }
+    }
+
     /// The last of the designed levels is behind them, the first time.
     pub(crate) fn finish(&mut self) {
         let (secs, falls, kills) = (self.played, self.deaths, self.kills);

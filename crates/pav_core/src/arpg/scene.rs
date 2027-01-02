@@ -527,20 +527,22 @@ impl Npc {
     }
 }
 
-/// Gambling: a mystery item of a slot for this much gold.
+/// Gambling: a mystery item of a slot for this much gold. (Always more than what comes out of a box sells for, one with
+/// another: `value` by how often each rarity comes.)
 pub fn gamble_price(level: u32, slot: super::items::Slot) -> u64 {
     let l = level as f32;
-    let base = 40.0 + 8.0 * l + 0.35 * l * l;
+    let base = (40.0 + 8.0 * l + 0.35 * l * l).max(54.0 + 18.0 * l);
     (base * if slot == super::items::Slot::Weapon { 1.6 } else { 1.0 }).round() as u64
 }
 
-/// Brews: 0 = one more potion (up to 6), 1 = stronger potions (+20%, five times). None = maxed.
-pub fn brew_price(hero: &Hero, kind: u8) -> Option<u64> {
+/// Brews: 0 = one more potion (up to 6), 1 = stronger potions (+20%, five times). None = maxed. (`potion`: how strong the
+/// hero's are with all they have: one that heals them whole can't be made better.)
+pub fn brew_price(hero: &Hero, potion: f32, kind: u8) -> Option<u64> {
     match kind {
         0 if hero.potion_max < 6 => Some(150 * 2u64.pow(hero.potion_max.saturating_sub(3))),
         1 => {
             let n = (hero.mods.get(super::stats::Stat::PotionInc) / 20.0).round() as u64;
-            (n < 5).then(|| 200 * (n + 1) * (n + 1))
+            (n < 5 && potion * super::POTION < 1.0).then(|| 200 * (n + 1) * (n + 1))
         }
         _ => None,
     }

@@ -422,6 +422,7 @@ impl Sim {
             Act::Level(seat, level) => self.set_party_level(seat, level),
             Act::Input(seat, input) => self.steer(seat, input),
             Act::Leave(seat) => self.leave(seat),
+            Act::As(key) => self.play_as(&key),
             Act::Enter(key, at) => drop(self.enter_set(&key, &at)),
             Act::Carry(who, item, at) => self.carry(who, item, at),
             Act::LetGo(item) => drop(self.let_go(item)),

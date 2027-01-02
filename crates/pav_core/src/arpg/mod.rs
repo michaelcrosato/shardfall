@@ -124,6 +124,8 @@ impl Hardness {
     }
 }
 
+/// What a potion gives back, of a hero's life, before what makes it stronger.
+pub const POTION: f32 = 0.45;
 /// Dodge: speed (m/s), duration (s) and recovery (s).
 pub const DODGE_SPEED: f32 = 17.0;
 pub const DODGE_TIME: f32 = 0.26;
@@ -167,6 +169,9 @@ pub struct Game {
     pub actors: BTreeMap<EntityId, Actor>,
     pub shots: Vec<Shot>,
     pub effects: Vec<Effect>,
+    /// Whom a wave has struck (`Behavior::Wave`): which one, by who sent it and how old it is now.
+    #[serde(default)]
+    pub(crate) struck: Vec<(EntityId, (Option<EntityId>, f32))>,
     pub floaters: Vec<Floater>,
     /// Hit-stop (seconds of near-frozen time left) and screen shake (decaying strength).
     pub hitstop: f32,
@@ -262,6 +267,9 @@ pub struct Game {
     /// changes with it.
     #[serde(default)]
     lives: Option<[f32; 2]>,
+    /// How hard the world is: as the first player has it (`relive`), whoever's turn it is.
+    #[serde(default)]
+    hard: Hardness,
 }
 
 /// Seconds a message is up when another waits for its place.
@@ -275,6 +283,7 @@ impl Game {
             actors: BTreeMap::new(),
             shots: Vec::new(),
             effects: Vec::new(),
+            struck: Vec::new(),
             floaters: Vec::new(),
             hitstop: 0.0,
             shake: 0.0,
@@ -321,6 +330,7 @@ impl Game {
             fallen: Vec::new(),
             charges: Vec::new(),
             lives: None,
+            hard: Hardness::default(),
         }
     }
 
@@ -365,7 +375,7 @@ impl Game {
             respec_cost: self.hero.respec_cost(),
             tweaks: self.hero_actor().map(|a| a.tweaks.clone()).unwrap_or_default(),
             max_depth: self.hero.max_depth,
-            brew: [scene::brew_price(&self.hero, 0), scene::brew_price(&self.hero, 1)],
+            brew: [0, 1].map(|k| scene::brew_price(&self.hero, self.potion(), k)),
             potion_max: self.hero.potion_max,
             character: self.hero.character_key(&d).to_string(),
         }
@@ -373,7 +383,7 @@ impl Game {
 
     /// As hard as the first player has it; a trial and a round are the same for everybody.
     pub fn hardness(&self) -> Hardness {
-        if self.trial.is_some() || self.round_seed.is_some() { Hardness::Normal } else { self.hero.hardness }
+        if self.trial.is_some() || self.round_seed.is_some() { Hardness::Normal } else { self.hard }
     }
 
     /// The settings, with how hard the player has it on top.
@@ -383,6 +393,16 @@ impl Game {
         d.enemy_life *= k;
         d.enemy_speed *= 1.0 + (k - 1.0) * 0.12;
         d
+    }
+
+    /// What a blow comes to that goes by the life of whose it is (a burst, a burning aura). How hard it is counts once: a
+    /// monster's life has it in it already.
+    pub(crate) fn by_life(&self, c: &crate::sim::SimConfig, team: Team, life: f32) -> f32 {
+        let d = self.difficulty(c);
+        match team {
+            Team::Hero => life * d.player_damage,
+            _ => life / d.enemy_life.max(0.01) * d.enemy_damage,
+        }
     }
 
     pub fn hero_actor(&self) -> Option<&Actor> {
@@ -456,6 +476,7 @@ impl Sim {
         g.actors.clear();
         g.shots.clear();
         g.effects.clear();
+        g.struck.clear();
         g.floaters.clear();
         g.loot.clear();
         g.gold.clear();
@@ -474,6 +495,7 @@ impl Sim {
         g.shake = 0.0;
         g.travel = None;
         g.hero.potions = g.hero.potion_max;
+        g.hero.end_told();
         g.fit_bounty();
         g.spawn = self.state.spawn;
         let mut a = Actor::new(Team::Hero, &g.hero.name, g.hero.level, g.hero.sheet());
@@ -493,10 +515,12 @@ impl Sim {
         self.note(|| crate::history::Act::Hero(Box::new(hero.clone())));
         let Some(mut g) = self.state.game.take() else { return false };
         g.hero = hero;
+        g.hero.end_told();
         g.buyback.clear();
         g.fit_bounty();
         g.hero.potions = g.hero.potion_max;
         refresh_hero(self, &mut g, true);
+        g.relive(self);
         if g.place == Place::Town {
             g.restock(self);
         }
@@ -504,6 +528,12 @@ impl Sim {
         g.inv_changed();
         self.state.game = Some(g);
         true
+    }
+
+    /// In a freshly built place of the game: who is played is the character `key` from here on (nothing, if they are already).
+    pub fn play_as(&mut self, key: &str) {
+        self.note(|| crate::history::Act::As(key.into()));
+        hall::play_as(self, key);
     }
 
     /// Puts the heroes of the other playable characters (a save's) in the Hall of Heroes.
@@ -594,7 +624,7 @@ pub fn refresh_hero(sim: &mut Sim, g: &mut Game, heal: bool) {
     g.hero.weapon = gear.weapon.clone();
     g.hero.powers = powers.clone();
     let mut sheet = Sheet::compute(g.hero.base(), &mods);
-    if let Some(p) = powers.iter().find(|p| p.kind == powers::PowerKind::BloodMagic) {
+    if let Some(p) = powers::combined(&powers, powers::PowerKind::BloodMagic) {
         sheet.life_max += sheet.mana_max * p.a / 100.0;
         sheet.mana_max = 0.0;
     }
@@ -704,7 +734,7 @@ pub fn spawn_spec_into(
         Rarity::Rare => 2 + sim.state.rng.below(2) as usize,
         _ => 0,
     };
-    let affixes = genome::roll_affixes(&d, &mut sim.state.rng, level, n_affixes);
+    let affixes = genome::roll_affixes(&d, &mut sim.state.rng, level, n_affixes, &spec.skills);
     let mut affixes = affixes;
     // (What its omen gives every foe of the level.)
     if let Some(a) = g.omen_here(&d).and_then(|o| o.affix.as_ref()).filter(|a| !affixes.contains(a)) {
@@ -737,6 +767,7 @@ pub(crate) fn spawn_actor(
     let facing = sim.state.rng.range(-3.1, 3.1);
     let id = sim.spawn_npc(name, feet, facing, look.clone(), None, None);
     let diff = g.difficulty(&sim.config);
+    g.lives.get_or_insert([diff.player_life, diff.enemy_life]);
     let d = data();
     let omen = g.omen_here(&d);
     let times = |of: fn(&omens::Omen) -> f32| omen.map_or(1.0, of);
@@ -774,9 +805,10 @@ pub(crate) fn spawn_actor(
 }
 
 impl Game {
-    /// Another difficulty holds for everyone there is, at once: each has as much of their new life left as they had of
-    /// the old.
-    fn relive(&mut self, sim: &mut Sim) {
+    /// The first player's difficulty is the world's. Another one holds for everyone there is, at once: each has as much of
+    /// their new life left as they had of the old.
+    pub fn relive(&mut self, sim: &mut Sim) {
+        self.hard = self.hero.hardness;
         let now = self.difficulty(&sim.config);
         let now = [now.player_life, now.enemy_life];
         let Some(was) = self.lives.replace(now).filter(|was| *was != now) else { return };
@@ -1031,8 +1063,9 @@ impl Game {
             let a = self.actors.get_mut(&hid).unwrap();
             if a.life < a.sheet.life_max {
                 self.hero.potions -= 1;
-                let heal = a.sheet.life_max * 0.45 * a.sheet.potion;
-                a.life = (a.life + heal).min(a.sheet.life_max);
+                let was = a.life;
+                a.life = (a.life + a.sheet.life_max * POTION * a.sheet.potion).min(a.sheet.life_max);
+                let heal = a.life - was;
                 self.float(feet + Vec3::Y * 2.0, heal, FloatKind::Heal);
                 events.push(SimEvent::Potion { pos: feet });
             }
@@ -1174,7 +1207,7 @@ impl Game {
             f.age += raw_dt;
             f.pos.y += raw_dt * (1.4 - f.age).max(0.2);
         }
-        self.floaters.retain(|f| f.age < 1.1);
+        self.floaters.retain(|f| f.age < f.life());
         for words in self.party.iter_mut().map(|m| &mut m.words).chain([&mut self.words]) {
             // (With more to say, a line is there as long as it takes to read.)
             let more = words.len() > 1;
@@ -1194,6 +1227,7 @@ impl Game {
         self.hitstop = (self.hitstop - raw_dt).max(0.0);
         self.gib_load = (self.gib_load - 30.0 * dt).max(0.0);
         self.tick_streak(sim, dt, events);
+        self.crowd_disperses();
         self.shake *= (-9.0 * raw_dt).exp();
         self.level_flash += raw_dt;
         self.party.iter_mut().for_each(|m| m.level_flash += raw_dt);
@@ -1418,7 +1452,7 @@ impl Game {
         let src_powers = dmg.source.and_then(|s| self.actors.get(&s)).map(|s| s.powers.clone()).unwrap_or_default();
         let Some(t) = self.actors.get_mut(&target) else { return 0.0 };
         if dmg.crit {
-            if let Some(p) = src_powers.iter().find(|p| p.kind == powers::PowerKind::FrostCrits) {
+            if let Some(p) = powers::combined(&src_powers, powers::PowerKind::FrostCrits) {
                 if t.frozen() {
                     dmg.to_mut().amount.iter_mut().for_each(|x| *x *= 1.0 + p.a / 100.0);
                 }
@@ -1454,7 +1488,8 @@ impl Game {
         }
         // Ailments.
         let rng = &mut sim.state.rng;
-        let am = dmg.ailment_mult.max(0.1);
+        // (What is taken off each of their hurts is taken off a wound's as well, as it goes on hurting: once, then.)
+        let am = dmg.ailment_mult.max(0.1) / t.sheet.taken.max(0.05);
         if parts[0] > 0.0 && rng.f32() < dmg.ailment[0] {
             let dps = parts[0] * 0.7 / 4.0 * am;
             if dps > t.ailments.bleed.dps || t.ailments.bleed.time <= 0.0 {
@@ -1486,7 +1521,7 @@ impl Game {
                 t.cast = None;
             }
         }
-        if let Some(p) = src_powers.iter().find(|p| p.kind == powers::PowerKind::Execute) {
+        if let Some(p) = powers::combined(&src_powers, powers::PowerKind::Execute) {
             if !boss && t.life > 0.0 && t.life < life_max * p.a / 100.0 {
                 t.life = 0.0;
             }
@@ -2248,7 +2283,7 @@ impl Game {
             hardness: self.hardness(),
             dead: a.dead,
             respawn: self.respawn,
-            done: self.hero.done.filter(|d| (0.0..hero::Done::SECS).contains(&d.told)),
+            done: self.hero.done.filter(|d| (0.0..hero::Done::SECS).contains(&d.told) && matches!(self.place, Place::Level(_))),
             fell_to: a.fell_to.as_ref().filter(|_| a.dead).map(|(who, blow)| lines::fell_to(&d, who, *blow)),
             dodge_cd: a.dodge_cd,
             level_flash: self.level_flash,

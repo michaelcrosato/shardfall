@@ -56,6 +56,12 @@ impl Sim {
         self.state.carried.iter().filter(move |(_, c)| c.by == who).map(|(i, _)| *i)
     }
 
+    /// What somebody rides and carries.
+    pub fn holds(&self, who: EntityId) -> Vec<EntityId> {
+        let ride = self.state.entities.get(who).and_then(|e| e.character.as_ref()).and_then(|c| c.riding);
+        ride.into_iter().chain(self.carried_by(who)).collect()
+    }
+
     /// Everything that is carried is where its carrier is. What they had who are no more lies on the ground.
     pub(crate) fn hold_carried(&mut self) {
         let all: Vec<(EntityId, Carried)> = self.state.carried.iter().map(|(i, c)| (*i, *c)).collect();
@@ -67,8 +73,9 @@ impl Sim {
                     // (Whoever looks along +Z has their right at -X.)
                     self.place_carried(item, feet + turned * Vec3::new(-c.at.x, c.at.y, c.at.z), turned);
                 }
-                // (Asleep with the place they are in, both of them: they go on when it wakes.)
-                _ if self.sleeps(c.by) => {}
+                // (Asleep with the place it is in, as who has it is: they go on when it wakes. Who woke up without them, or went
+                // on, is nobody's.)
+                (false, _) if self.sleeps(item) => {}
                 _ => self.put_down(item),
             }
         }
@@ -91,6 +98,26 @@ impl Sim {
         let ground = self.raycast(at, Vec3::NEG_Y, 50.0, Some(c.by)).map_or(at.y - 0.6, |h| h.point.y);
         self.place_carried(item, Vec3::new(at.x, ground + lift, at.z), turned);
         self.solid(item, true);
+    }
+
+    /// Whether it goes where the players go: somebody of them has it, or has who has it.
+    pub(crate) fn goes_along(&self, mut id: EntityId) -> bool {
+        while let Some(by) = self.carrier(id) {
+            if self.plays(by) {
+                return true;
+            }
+            id = by;
+        }
+        false
+    }
+
+    /// The players go elsewhere: who of them was carried by somebody that stays is let go of.
+    pub(crate) fn part_from_carriers(&mut self) {
+        for p in self.players() {
+            if self.carrier(p.id).is_some_and(|by| !self.plays(by)) && !self.goes_along(p.id) {
+                self.put_down(p.id);
+            }
+        }
     }
 
     fn sleeps(&self, id: EntityId) -> bool {

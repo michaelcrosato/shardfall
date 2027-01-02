@@ -1,7 +1,7 @@
 //! Shared-world co-op (arpg::party): several heroes in one world, each driven by its own
 //! input, and the same inputs giving the same world (what keeps players' copies together).
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use pav_core::arpg::round::round_sim;
 use pav_core::input::buttons;
 use pav_core::{InputFrame, Sim};
@@ -477,4 +477,25 @@ fn gold_between_two_goes_to_one() {
         let g = sim.state.game.as_ref().unwrap();
         assert!(g.gold.is_empty() && g.hero.gold + g.party[0].hero.gold == 25);
     }
+}
+
+/// Who plays along has as much of a harder world's pay as who chose it.
+#[test]
+fn friends_are_paid_alike() {
+    use pav_core::arpg::combat::{Dot, Rarity};
+    use pav_core::arpg::{GameCmd, Hardness};
+    let mut sim = Sim::new("arena", 4).unwrap();
+    sim.state.game.as_mut().unwrap().arena = None;
+    sim.join(1, "wanderer");
+    sim.step(&InputFrame { cmd: Some(GameCmd::Hardness(Hardness::Nightmare as u8)), ..Default::default() });
+    sim.run(3, &InputFrame::default());
+    let at = sim.feet(sim.state.player.unwrap()).unwrap() + Vec3::X * 3.0;
+    let foe = sim.spawn_monster("ghoul", 5, Rarity::Normal, at, 7).unwrap();
+    let g = sim.state.game.as_mut().unwrap();
+    (g.hero.level, g.hero.xp, g.party[0].hero.level, g.party[0].hero.xp) = (30, 0.0, 30, 0.0);
+    let a = g.actors.get_mut(&foe).unwrap();
+    (a.life, a.ailments.ignite) = (0.01, Dot { dps: 1e6, time: 1.0, source: None });
+    sim.run(3, &InputFrame::default());
+    let g = sim.state.game.as_ref().unwrap();
+    assert!(g.hero.xp > 0.0 && (g.party[0].hero.xp / g.hero.xp - 1.0).abs() < 0.01, "{} and {}", g.hero.xp, g.party[0].hero.xp);
 }

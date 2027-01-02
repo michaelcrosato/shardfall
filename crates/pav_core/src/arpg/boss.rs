@@ -419,10 +419,8 @@ impl Game {
     pub(crate) fn death_burst(&mut self, sim: &mut Sim, team: Team, at: Vec3, life: f32, p: Power) {
         let d = data();
         let skill = d.skill_id("power_corpse").unwrap_or(0);
-        let diff = self.difficulty(&sim.config);
-        let k = if team == Team::Hero { diff.player_damage } else { diff.enemy_damage };
         let mut dmg = Damage { skill, knockback: 2.5, ailment_mult: 1.0, ..Default::default() };
-        dmg.amount[1] = life * p.a / 100.0 * k;
+        dmg.amount[1] = self.by_life(&sim.config, team, life) * p.a / 100.0;
         dmg.ailment[1] = 0.3;
         self.effects.push(Effect {
             kind: EffectKind::Delayed,

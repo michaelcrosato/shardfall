@@ -399,6 +399,94 @@ fn what_is_thrown_strikes_every_kind_of_body() {
     }
 }
 
+/// What makes a magic or rare monster special changes something for who has it: no more missiles for who throws none.
+#[test]
+fn every_affix_is_of_use_to_who_has_it() {
+    use pav_core::arpg::data::Behavior as B;
+    use pav_core::arpg::genome::roll_affixes;
+    let d = data();
+    let mut rng = pav_core::rng::Rng::new(8);
+    let mut met = std::collections::BTreeSet::new();
+    for f in &d.families {
+        let skills = &f.spec().skills;
+        for _ in 0..300 {
+            let got = roll_affixes(&d, &mut rng, 40, 3, skills);
+            assert_eq!(got.len(), 3);
+            let more = got.iter().filter_map(|k| d.monster_affixes.iter().find(|a| &a.key == k)).flat_map(|a| &a.skills);
+            let all: Vec<_> = skills.iter().copied().chain(more.filter_map(|s| d.skill_id(s))).map(|s| d.skill(s)).collect();
+            let has = |k: &str| got.iter().any(|g| g == k);
+            let throws = all.iter().any(|s| matches!(s.behavior, B::Projectile | B::Wave | B::Rain));
+            assert!(!has("multishot") || throws, "{} {got:?}", f.key);
+            assert!(!has("echoing") || all.iter().any(|s| s.has("melee")), "{} {got:?}", f.key);
+            assert!(!has("quickcast") || all.iter().any(|s| !s.is_attack() || s.cooldown > 0.0), "{} {got:?}", f.key);
+            met.extend(got);
+        }
+    }
+    assert_eq!(met.len(), d.monster_affixes.len(), "and each is somebody's");
+}
+
+/// However many missiles a hero throws at once, one goes where it is aimed: two used to part for either side of whoever stood
+/// farther off than a few steps.
+#[test]
+fn one_more_missile_is_no_worse() {
+    let d = data();
+    for more in 0..4 {
+        for wait in [0, 16] {
+            let mut sim = arena(5);
+            sim.run(wait, &InputFrame::default());
+            let feet = hero_feet(&sim);
+            let mut g = sim.state.game.take().unwrap();
+            let at = feet + Vec3::X * 13.0;
+            let f = d.family("ghoul").unwrap();
+            let id = pav_core::arpg::spawn_spec_into(&mut sim, &mut g, &f.spec(), 20, Rarity::Normal, at, 50).unwrap();
+            let a = g.actors.get_mut(&id).unwrap();
+            (a.brain, a.life, a.sheet.life_max) = (None, 1e6, 1e6);
+            let hero = g.hero_id.unwrap();
+            let h = g.actors.get_mut(&hero).unwrap();
+            (h.mana, h.sheet.mana_max, h.sheet.proj_count) = (1e4, 1e4, more);
+            let fireball = d.skill_id("fireball").unwrap();
+            assert!(pav_core::arpg::skills::try_cast(&mut g, &mut sim, hero, fireball, at));
+            sim.state.game = Some(g);
+            sim.run(110, &InputFrame::default());
+            assert!(game(&sim).actors[&id].life < 1e6 - 1.0, "{} of them all miss", more + 1);
+        }
+    }
+}
+
+/// A fissure strikes whoever stands in its way once, wherever on it, and nobody beside its mark.
+#[test]
+fn a_wave_strikes_once() {
+    let d = data();
+    for along in 0..14 {
+        for (aside, struck) in [(0.0, 1), (1.6, 1), (1.85, 0)] {
+            let mut sim = arena(5);
+            let feet = hero_feet(&sim);
+            let mut g = sim.state.game.take().unwrap();
+            let at = feet + Vec3::new(1.0 + along as f32 * 0.83, 0.0, aside);
+            let f = d.family("ghoul").unwrap();
+            let id = pav_core::arpg::spawn_spec_into(&mut sim, &mut g, &f.spec(), 20, Rarity::Normal, at, 50).unwrap();
+            let a = g.actors.get_mut(&id).unwrap();
+            (a.brain, a.life, a.sheet.life_max, a.radius) = (None, 1e6, 1e6, 0.42);
+            let hero = g.hero_id.unwrap();
+            let h = g.actors.get_mut(&hero).unwrap();
+            (h.mana, h.sheet.mana_max, h.sheet.area) = (1e4, 1e4, 1.0);
+            let quake = d.skill_id("earthsplitter").unwrap();
+            assert!(pav_core::arpg::skills::try_cast(&mut g, &mut sim, hero, quake, feet + Vec3::X * 5.0));
+            sim.state.game = Some(g);
+            let (mut blows, mut was) = (0, 1e6);
+            for _ in 0..120 {
+                sim.step(&InputFrame::default());
+                let now = game(&sim).actors[&id].life;
+                // (What bleeds from then on is no blow.)
+                blows += (now < was - 1.0) as u32;
+                was = now;
+            }
+            let now = sim.feet(id).unwrap() - feet;
+            assert_eq!(blows, struck, "{along} along, {aside} m aside: put at {}, now at {now}", at - feet);
+        }
+    }
+}
+
 /// Whatever a monster does is marked where it will land, and comes late enough to be stepped out of: what it has from the
 /// heroes' skills no sooner than half a second after.
 #[test]
@@ -417,7 +505,9 @@ fn every_blow_can_be_seen_coming() {
         let a = &g.actors[&id];
         let c = a.cast.as_ref().unwrap();
         assert!(skills::telegraph(a, c, at).is_some(), "{} is not marked", s.key);
-        assert!(c.hit_at >= if s.telegraph { 0.33 } else { 0.5 } && c.dur > c.hit_at, "{}: {} s", s.key, c.hit_at);
+        // (The heavier, the longer: a cleave takes three quarters of a second.)
+        let least = if s.telegraph { 0.33 } else { (0.34 + 0.22 * s.effect).clamp(0.49, 0.99) };
+        assert!(c.hit_at >= least && c.dur > c.hit_at, "{}: {} s", s.key, c.hit_at);
     }
 }
 
@@ -538,6 +628,91 @@ fn a_harder_game_is_harder_at_once_and_pays() {
     assert_eq!(g.hardness(), Hardness::Normal);
 }
 
+/// What goes by a monster's own life (its burst as it falls, the air that burns around it) is as much harder as its blows
+/// are, not that much of that much more; and who stands there before the hero is known is as hard as who comes after.
+#[test]
+fn hard_is_counted_once_and_from_the_start() {
+    use pav_core::arpg::powers::{Power, PowerKind};
+    use pav_core::arpg::{Hardness, hero::Hero};
+    // How much a hero loses to a monster of the same kind by its fire, its burst, and its blow.
+    let hurts = |hard: Hardness, what: usize| {
+        let mut sim = arena(5);
+        let mut g = sim.state.game.take().unwrap();
+        g.hero.hardness = hard;
+        g.relive(&mut sim);
+        let (hero, feet) = (g.hero_id.unwrap(), hero_feet(&sim));
+        let ghoul = data().family("ghoul").unwrap().spec();
+        let at = feet + Vec3::X * 1.4;
+        let id = pav_core::arpg::spawn_spec_into(&mut sim, &mut g, &ghoul, 20, Rarity::Normal, at, 50).unwrap();
+        let a = g.actors.get_mut(&id).unwrap();
+        a.brain = None;
+        let kind = [PowerKind::IgniteAura, PowerKind::DeathBurst][what.min(1)];
+        if what < 2 {
+            a.powers = vec![Power { kind, a: if what == 0 { 4.0 } else { 30.0 }, b: if what == 0 { 5.0 } else { 3.0 } }];
+        }
+        if what == 1 {
+            (a.life, a.ailments.ignite) = (0.01, pav_core::arpg::combat::Dot { dps: 1e9, time: 1.0, source: None });
+        }
+        let h = g.actors.get_mut(&hero).unwrap();
+        (h.life, h.sheet.life_max, h.sheet.life_regen, h.sheet.evasion, h.sheet.block) = (1e5, 1e5, 0.0, 0.0, 0.0);
+        if what == 2 {
+            assert!(pav_core::arpg::skills::try_cast(&mut g, &mut sim, id, data().skill_id("claw").unwrap(), feet));
+        }
+        sim.state.game = Some(g);
+        sim.run(55, &InputFrame::default());
+        1e5 - game(&sim).actors[&hero].life
+    };
+    for what in 0..3 {
+        let (normal, worst) = (hurts(Hardness::Normal, what), hurts(Hardness::Nightmare, what));
+        let times = worst / normal;
+        assert!(normal > 0.5 && (2.9..5.2).contains(&times), "{what}: {normal} at Normal, {times} times that at Nightmare");
+    }
+    let guardian = |early: bool| {
+        let mut sim = Sim::new("level/4", 7).unwrap();
+        if !early {
+            sim.step(&InputFrame::default());
+        }
+        sim.load_hero(Hero { level: 20, hardness: Hardness::Nightmare, ..Hero::default() });
+        sim.run(2, &InputFrame::default());
+        game(&sim).actors.values().find(|a| a.boss.is_some()).unwrap().sheet.life_max
+    };
+    assert!((guardian(true) / guardian(false) - 1.0).abs() < 0.01, "{} and {}", guardian(true), guardian(false));
+}
+
+/// What one pays for a skill with one's life is nobody's blow; and the burst of a molten monster is that, not a keg's.
+#[test]
+fn a_run_blames_nobody_for_nothing() {
+    use pav_core::arpg::powers::{Power, PowerKind};
+    let mut sim = arena(5);
+    sim.step(&InputFrame { cmd: Some(GameCmd::AutoLoot(4)), ..Default::default() });
+    let hero = game(&sim).hero_id.unwrap();
+    let mut bot = pav_core::arpg::bot::Bot::default();
+    bot.input(&sim);
+    let a = sim.state.game.as_mut().unwrap().actors.get_mut(&hero).unwrap();
+    a.powers.push(Power { kind: PowerKind::BloodMagic, a: 100.0, b: 0.0 });
+    let mut g = sim.state.game.take().unwrap();
+    let at = hero_feet(&sim) + Vec3::X * 5.0;
+    assert!(pav_core::arpg::skills::try_cast(&mut g, &mut sim, hero, data().skill_id("fireball").unwrap(), at));
+    sim.state.game = Some(g);
+    for _ in 0..60 {
+        bot.input(&sim);
+        sim.step(&InputFrame::default());
+    }
+    assert!(bot.stats.hurt_by.is_empty() && bot.stats.damage_taken == 0.0, "{:?}", bot.stats.hurt_by);
+    // A ghoul that bursts beside them, as it falls.
+    let id = sim.spawn_monster("ghoul", 20, Rarity::Normal, hero_feet(&sim) + Vec3::X * 1.2, 7).unwrap();
+    let a = sim.state.game.as_mut().unwrap().actors.get_mut(&id).unwrap();
+    (a.brain, a.life) = (None, 0.01);
+    a.powers = vec![Power { kind: PowerKind::DeathBurst, a: 35.0, b: 2.6 }];
+    a.ailments.ignite = pav_core::arpg::combat::Dot { dps: 1e6, time: 1.0, source: None };
+    for _ in 0..90 {
+        bot.input(&sim);
+        sim.step(&InputFrame::default());
+    }
+    let most = bot.stats.hurt_by.iter().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
+    assert_eq!(most.0, "power_corpse", "{:?}", bot.stats.hurt_by);
+}
+
 /// A bot's run tells what hurt the hero and what felled them, all of it, by names the files of game/ know.
 #[test]
 fn a_run_tells_what_hurt_and_who_felled() {
@@ -551,8 +726,9 @@ fn a_run_tells_what_hurt_and_who_felled() {
     let own = ["burning", "poison", "bleeding", "spikes", "lava", "keg"];
     for k in stats.fell_to.keys().chain(stats.hurt_by.keys()) {
         let (who, what) = k.split_once(": ").unwrap_or(("", k));
-        let known =
-            ["", "generated"].contains(&who) || d.families.iter().any(|f| f.key == who) || d.bosses.iter().any(|b| b.key == who);
+        let known = ["", "generated", "grown_guardian"].contains(&who)
+            || d.families.iter().any(|f| f.key == who)
+            || d.bosses.iter().any(|b| b.key == who);
         assert!(known && (own.contains(&what) || d.skill_id(what).is_some()), "{k}");
     }
 }

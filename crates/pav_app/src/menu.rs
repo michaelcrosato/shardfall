@@ -105,7 +105,7 @@ pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
                         main_page(ui, w, hardness.is_some(), game, hook.is_some(), portal, guest, together.is_some(), &mut action)
                     }
                     Page::Settings => settings_page(ui, w, prefs, show_fps, scale, device, in_hub, hub, &mut action),
-                    Page::Controls => controls_page(ui, device, prefs.pad_style, game, hook),
+                    Page::Controls => controls_page(ui, device, prefs, game, hook),
                     Page::Together => together.into_iter().for_each(|t| together_page(ui, w, t, prefs.pad_style)),
                     Page::Difficulty => {
                         if let Some(now) = hardness {
@@ -358,7 +358,7 @@ fn voice_row(ui: &mut egui::Ui, w: f32, prefs: &mut crate::save::Prefs, hub: Opt
 }
 
 /// The controls for the device in use, one action to a row, its glyphs drawn.
-fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool, hook: Option<&[(String, String)]>) {
+fn controls_page(ui: &mut egui::Ui, device: Device, prefs: &crate::save::Prefs, game: bool, hook: Option<&[(String, String)]>) {
     let label = match device {
         Device::KeyboardMouse => t!("menu.controls.keyboard"),
         Device::Gamepad => t!("menu.controls.gamepad"),
@@ -366,7 +366,7 @@ fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool,
     };
     ui.label(RichText::new(label).size(18.0).strong());
     if device == Device::Touch {
-        for (a, k) in crate::input::touch_guide(hook.is_some()) {
+        for (a, k) in crate::input::touch_guide(hook.is_some(), prefs.auto_attack) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(a).size(17.0).strong());
                 ui.label(RichText::new(k).size(17.0));
@@ -382,7 +382,7 @@ fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool,
     let h = 26.0;
     egui::Grid::new("controls_grid").spacing([18.0, 10.0]).show(ui, |ui| {
         for (glyphs, what) in rows {
-            glyph_cell(ui, &glyphs, h, style);
+            glyph_cell(ui, &glyphs, h, prefs.pad_style);
             ui.label(RichText::new(what).size(18.0));
             ui.end_row();
         }

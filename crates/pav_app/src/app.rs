@@ -1161,7 +1161,8 @@ impl App {
             return true;
         }
         let now = Instant::now();
-        let dt = self.round_at.map_or(0.0, |t| (now - t).as_secs_f32()).min(0.25);
+        // (Out of sight a page is called once a second: a round goes by the clock all the same.)
+        let dt = self.round_at.map_or(0.0, |t| (now - t).as_secs_f32()).min(2.0);
         self.round_at = Some(now);
         host.pump();
         let (_, curr, _, _) = host.frames();
@@ -2136,7 +2137,7 @@ impl App {
             if !menu_open && !hook {
                 crate::guide_ui::pad_note(&ctx, hud_ctx.hud, hud_ctx.tick, hud_ctx.dt, touch_ui.then_some(&mut touch.swipes));
             }
-            pav_ui::course::course_hud(&ctx, hud_ctx.hud, hud_ctx.tick, hud_ctx.dt);
+            pav_ui::course::course_hud(&ctx, hud_ctx.hud, &beside, hud_ctx.tick, hud_ctx.dt);
             pav_ui::game_lines(&ctx, hud_ctx.hud);
             let own = pav_ui::screen::Part::first(&ctx, &beside);
             pav_ui::screen::prompts(&ctx, &own, &hud_ctx.hud.prompts);
@@ -2267,6 +2268,9 @@ impl App {
         if keys_first != self.input.keys_first {
             self.input.keys_first = keys_first;
             self.input.last_device = if keys_first { Device::KeyboardMouse } else { self.input.last_device };
+            if let Some(host) = self.host.as_ref().filter(|_| !keys_first) {
+                self.couch.give_up_one(host);
+            }
         }
         self.couch.pointings = others;
         self.game_choice = self.game_choice.take().or(game_choice);
@@ -2768,7 +2772,7 @@ impl App {
                 }
                 // (As the one they stood before.)
                 if let (Some(who), Some(host)) = (pav_core::plaza::plays(key), &self.host) {
-                    host.exec(move |sim| pav_core::arpg::hall::play_as(sim, who));
+                    host.exec(move |sim| sim.play_as(who));
                 }
             }
             "trials" => lead(self, true),
@@ -3230,6 +3234,7 @@ fn round_frame(
     if round.info.is_none() && !crate::hub::waiting() && !crate::hub::active() {
         // No hub answered after all: play on as usual.
         *slot = None;
+        host.set_control(|c| c.on_time = false);
         return true;
     }
     let out = round.update(curr, dt);
@@ -3261,7 +3266,7 @@ fn round_frame(
         *scene_name = c.scene().into();
         round.built();
     }
-    host.set_control(|c| c.paused = out.hold);
+    host.set_control(|c| (c.paused, c.on_time) = (out.hold, !out.hold));
     let playing = round.phase == crate::round::Phase::Playing;
     let depth = round.standing.0;
     if let Some(c) = round.coop.as_mut() {

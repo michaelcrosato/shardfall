@@ -16,9 +16,11 @@ use crate::sim::Sim;
 const DASH_TIME: f32 = 0.18;
 const CHARGE_SPEED: f32 = 14.0;
 /// From the first sign of a monster's blow to the blow (s), at least, when it has the skill from the heroes: it is as quick
-/// as they like it in their hands, and quicker than anybody can see and step aside. (A monster's own skills, `telegraph`, have
-/// the time that suits them.)
-const WARNING: f32 = 0.55;
+/// as they like it in their hands, and quicker than anybody can see and step aside. The heavier it is, the longer. (A monster's
+/// own skills, `telegraph`, have the time that suits them.)
+fn warning(s: &SkillDef) -> f32 {
+    (0.35 + 0.22 * s.effect).clamp(0.5, 1.0)
+}
 
 fn yaw_dir(y: f32) -> Vec3 {
     Vec3::new(y.sin(), 0.0, y.cos())
@@ -268,7 +270,7 @@ pub fn try_cast(g: &mut Game, sim: &mut Sim, id: EntityId, skill: u16, target: V
     let mut dur = def.time / speed.max(0.1);
     let mut hit_at = dur * def.hit;
     if a.team == Team::Monster && !def.telegraph {
-        let wait = (WARNING / speed.max(0.1) - hit_at).max(0.0);
+        let wait = (warning(def) / speed.max(0.1) - hit_at).max(0.0);
         (dur, hit_at) = (dur + wait, hit_at + wait);
     }
     if def.behavior == Behavior::Channel {
@@ -682,8 +684,11 @@ pub(crate) fn fire_cast(
             let base_yaw = c.dir.x.atan2(c.dir.z);
             let from = feet + Vec3::Y * (height * 0.65) + c.dir * 0.5;
             let speed = def.speed * if is_hero { sheet.proj_speed } else { 1.0 };
+            // (However many there are, one goes where it is aimed. Of an even number the odd one is now on this side, now on
+            // that: two that flew to either side of the mark both missed it.)
+            let odd = if n % 2 == 1 { 0.0 } else { [0.5, -0.5][(sim.state.tick / 16 % 2) as usize] };
             for i in 0..n {
-                let off = (i as f32 - (n - 1) as f32 * 0.5) * spread;
+                let off = (i as f32 - (n - 1) as f32 * 0.5 + odd) * spread;
                 let dir = yaw_dir(base_yaw + off);
                 let dmg = roll_damage(g, sim, id, def, mult);
                 g.shots.push(Shot {
@@ -715,7 +720,7 @@ pub(crate) fn fire_cast(
             let r = size.radius;
             let n = def.count.max(1);
             for i in 0..n {
-                let at = feet + c.dir * (1.2 + i as f32 * r * 1.45);
+                let at = feet + c.dir * (1.2 + i as f32 * r * STRETCH);
                 let dmg = roll_damage(g, sim, id, def, mult);
                 g.effects.push(Effect {
                     kind: EffectKind::Delayed,
@@ -727,7 +732,7 @@ pub(crate) fn fire_cast(
                     team,
                     dmg: Some(dmg),
                     dir: c.dir,
-                    angle: -1.0,
+                    angle: WAVE,
                 });
             }
             center = feet + c.dir * (1.2 + n as f32 * r * 0.7);
@@ -837,7 +842,7 @@ pub(crate) fn fire_cast(
                     team,
                     dmg: Some(dmg),
                     dir: c.dir,
-                    angle: -1.0,
+                    angle: RAIN,
                 });
             }
             center = c.target;
@@ -1034,7 +1039,16 @@ pub fn update_shots(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEv
             if s.explode > 0.0 {
                 boom = Some(at);
             }
-            if s.pierce > 0 {
+            // (Through whom it strikes when there is somebody behind them, or nobody to leap to: one that could do both used to
+            // fly on through the first of a row abreast into nothing.)
+            let behind = |o: &EntityId, a: &Actor| {
+                let Some((f, _)) = feet_of(sim, *o) else { return false };
+                let (along, left) = (flat(f - at).dot(dir), s.vel.length() * s.life);
+                let aside = (flat(f - at) - flat(dir) * along).length();
+                *o != id && along > 0.0 && along < left && aside <= a.radius + s.radius
+            };
+            let mut others = g.actors.iter().filter(|(o, a)| a.within_reach() && s.team.hostile(a.team) && !s.hit.contains(o));
+            if s.pierce > 0 && (s.chain == 0 || others.any(|(o, a)| behind(o, a))) {
                 s.pierce -= 1;
             } else if s.chain > 0 {
                 // Chain to the nearest other enemy.
@@ -1137,6 +1151,8 @@ fn explode(
 /// Ground effects: rings fade, delayed hits land.
 pub fn update_effects(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEvent>) {
     let mut effects = std::mem::take(&mut g.effects);
+    g.struck.iter_mut().for_each(|s| s.1.1 += dt);
+    g.struck.retain(|s| s.1.1 < 2.0);
     for e in &mut effects {
         let before = e.t;
         e.t += dt;
@@ -1150,8 +1166,23 @@ pub fn update_effects(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<Sim
         }
         if matches!(e.kind, EffectKind::Delayed | EffectKind::Meteor) && before < e.dur && e.t >= e.dur {
             if let Some(dmg) = e.dmg.clone() {
-                let hit = targets(g, sim, e.team, |f, r| flat(f - e.pos).length() <= e.radius + r);
+                // (A wave's pieces strike all along its mark, and nobody twice: those of one wave are as old as each other.)
+                let wave = (e.angle == WAVE).then_some((dmg.source, e.t));
+                let side = Vec3::new(-e.dir.z, 0.0, e.dir.x);
+                let hit = targets(g, sim, e.team, |f, r| {
+                    let to = flat(f - e.pos);
+                    match wave {
+                        Some(_) => to.dot(e.dir).abs() <= e.radius && to.dot(side).abs() <= e.radius + r,
+                        None => to.length() <= e.radius + r,
+                    }
+                });
                 for (t, _) in hit {
+                    if let Some(w) = wave {
+                        if g.struck.contains(&(t, w)) {
+                            continue;
+                        }
+                        g.struck.push((t, w));
+                    }
                     g.hit(sim, t, &dmg, e.pos, events);
                 }
                 events.push(SimEvent::Slam { pos: e.pos, radius: e.radius });
@@ -1162,6 +1193,12 @@ pub fn update_effects(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<Sim
     effects.append(&mut g.effects);
     g.effects = effects;
 }
+
+/// A wave's pieces: how far one is from the next (of their radius), and what tells them and the drops of a rain from other
+/// blows that come late (`Effect::angle`).
+const STRETCH: f32 = 1.45;
+const WAVE: f32 = -1.0;
+const RAIN: f32 = -2.0;
 
 /// How much of a missile's way is marked on the ground: past it there is time to see it come.
 const FAR_SHOT: f32 = 14.0;
@@ -1193,7 +1230,7 @@ pub fn telegraph(a: &Actor, c: &Cast, feet: Vec3) -> Option<Telegraph> {
         Behavior::Wave => TeleShape::Line {
             from: feet,
             dir: c.dir,
-            length: 1.2 + def.count.max(1) as f32 * def.radius * 1.45,
+            length: 1.2 + def.count.max(1) as f32 * def.radius * STRETCH,
             width: def.radius * 2.0,
         },
         // (It arrives there, and that hurts.)

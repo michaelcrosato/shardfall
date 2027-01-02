@@ -72,7 +72,8 @@ small generators, and every system has an agent tool to build and inspect it.
 - **What is better** (`arpg/worth.rs`): this hero's strength with everything they would wear, against what they wear now, by their
   own skills, passives and powers. The green frame, the gains under a find, the find on offer, where a ring goes, a friend's gear and passives on the same
   screen, and the bot go by it.
-- **Uniques** (`game/uniques.toml`, 19): fixed stats scaled to the drop level and a **power**.
+- **Uniques** (`game/uniques.toml`, 38): fixed stats scaled to the drop level and, most of them, a **power**
+  (`every_unique_does_what_it_says` tries each in a fight).
   Powers (`arpg/powers.rs`, 16 kinds: corpse burst, frost crits, blood magic, execute, fire
   trail, orbiting blades, echo strike, dodge reset, storm call, block nova, ignite aura, stand
   firm, meteor slam, frenzy, mana shield, quickening) belong to actors, not items, so passive
@@ -151,7 +152,7 @@ Five settings in the pause menu (`Hardness`): foes at 50%, 100%, 160%, 250% and 
 are at Normal. The tuning panel's `difficulty.*` multiplies on top, for trying things out.
 
 Whatever it is set to, a monster's blow can be seen coming: each is marked on the ground where it will land, and one that a monster has from the
-heroes' skills takes half a second at least (`skills::WARNING`). `campaign` tells what hurt the bot's hero and what felled them: what shows up
+heroes' skills takes half a second at least, a heavy one longer (`skills::warning`). `campaign` tells what hurt the bot's hero and what felled them: what shows up
 there more than its share is the next thing to look at.
 
 ## Sound
@@ -160,8 +161,10 @@ the track in, a boss brings its own, the town, the plaza and the trials have the
 (`Game::ambience`, `sound/music.toml`).
 
 ## World (G5)
-- **Emberwatch** (the town): Hilda the smith (vendor), Odo the gambler (a sealed box per slot:
-  magic 60%, rare 22%, unique 3%), Mother Wren the alchemist (up to 6 potions, stronger brews),
+- **Emberwatch** (the town): Hilda the smith (sells, buys, keeps the last dozen things sold, and tempers what one wears:
+  brings it up to the hero's level with its modifiers and its power, `Item::tempered`, for a price that grows with the
+  depth), Odo the gambler (a sealed box per slot: magic 60%, rare 22%, unique 3%; together they cost more than they
+  sell for), Mother Wren the alchemist (up to 6 potions, stronger brews),
   Captain Brannoc by the portal, villagers on their rounds and Biscuit the dog. The portal
   lists every depth you've reached. The Hall of Heroes (south side) has a pedestal for every
   playable character, each performing a showreel; use one to play as them.

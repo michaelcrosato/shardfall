@@ -152,21 +152,20 @@ fn num(v: f32) -> crate::lines::Arg {
     }
 }
 
+/// What the powers of one kind come to together: several sources add their `a`, `b` takes the largest. What turns all damage
+/// into an element's does so into one: the last of them.
+pub fn combined(all: &[Power], k: PowerKind) -> Option<Power> {
+    let mut of = all.iter().filter(|p| p.kind == k).copied();
+    if k == PowerKind::Convert {
+        return of.next_back();
+    }
+    of.reduce(|o, p| Power { kind: k, a: o.a + p.a, b: o.b.max(p.b) })
+}
+
 impl Actor {
-    /// The actor's power of a kind (several sources add their `a`; `b` takes the largest). What turns all damage into an
-    /// element's does so into one: the last of them.
+    /// The actor's power of a kind (`combined`).
     pub fn power(&self, k: PowerKind) -> Option<Power> {
-        if k == PowerKind::Convert {
-            return self.powers.iter().rfind(|p| p.kind == k).copied();
-        }
-        let mut out: Option<Power> = None;
-        for p in self.powers.iter().filter(|p| p.kind == k) {
-            out = Some(match out {
-                None => *p,
-                Some(o) => Power { kind: k, a: o.a + p.a, b: o.b.max(p.b) },
-            });
-        }
-        out
+        combined(&self.powers, k)
     }
     pub fn has_power(&self, k: PowerKind) -> bool {
         self.powers.iter().any(|p| p.kind == k)
@@ -389,9 +388,7 @@ impl Game {
             // Burning aura.
             let a = &self.actors[&id];
             if let Some(p) = a.power(PowerKind::IgniteAura).filter(|_| half_second) {
-                let dps = a.sheet.life_max * p.b / 100.0;
-                let diff = self.difficulty(&sim.config);
-                let k = if team == Team::Hero { diff.player_damage } else { diff.enemy_damage };
+                let dps = self.by_life(&sim.config, team, a.sheet.life_max) * p.b / 100.0;
                 let near: Vec<EntityId> = self
                     .actors
                     .iter()
@@ -402,7 +399,7 @@ impl Game {
                     .collect();
                 for o in near {
                     if let Some(t) = self.actors.get_mut(&o) {
-                        let dps = dps * k * (1.0 - t.sheet.res[1] / 100.0);
+                        let dps = dps * (1.0 - t.sheet.res[1] / 100.0);
                         // (A worse fire burns out by itself first; one that has is no measure for this one.)
                         if t.ailments.ignite.time <= 0.0 || t.ailments.ignite.dps <= dps {
                             t.ailments.ignite = Dot { dps, time: 1.0, source: Some(id) };

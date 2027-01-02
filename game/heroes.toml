@@ -29,7 +29,7 @@
 [wanderer]
 name = "Wanderer"
 title = "the Sellsword"
-about = "A sword for hire who learned a little of everything: blade, fire and frost. Moves with the engine's own procedural animation."
+about = "A sword for hire who learned a little of everything: blade, fire and frost. No master of any, and never without an answer."
 order = 1
 weapon = "rusted_sword"
 gift = { xp_gain = 10, potion_inc = 25 }

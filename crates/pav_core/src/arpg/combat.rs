@@ -76,10 +76,11 @@ impl Damage {
         }
         self
     }
-    /// What it is to whoever it strikes. (Of the level's own, `mechanics::hazard`, a keg's throws them back.)
+    /// What it is to whoever it strikes. (What is nobody's any more, the burst of one that fell, has its skill all the same.
+    /// Of the level's own, `mechanics::hazard`, a keg's throws them back.)
     pub fn blow(&self) -> Blow {
         match (self.source, self.main_element()) {
-            (Some(_), _) => Blow::Skill(self.skill),
+            _ if self.source.is_some() || self.skill > 0 => Blow::Skill(self.skill),
             (None, Element::Fire) if self.knockback > 0.0 => Blow::Keg,
             (None, Element::Fire) => Blow::Lava,
             _ => Blow::Spikes,
@@ -144,9 +145,14 @@ impl Ailments {
 
     /// Of what goes on hurting by itself, the worst now.
     pub fn worst(&self) -> Blow {
-        let of = |d: &Dot| if d.time > 0.0 { d.dps } else { 0.0 };
-        let each = [of(&self.bleed), of(&self.ignite), self.poison.iter().map(of).sum()];
+        let each = self.hurts();
         Blow::Wound((0..3).max_by(|a, b| each[*a].total_cmp(&each[*b])).map_or(0, |i| [0, 1, 4][i]))
+    }
+
+    /// Damage a second by bleeding, fire and poison, as they are now.
+    pub fn hurts(&self) -> [f32; 3] {
+        let of = |d: &Dot| if d.time > 0.0 { d.dps } else { 0.0 };
+        [of(&self.bleed), of(&self.ignite), self.poison.iter().map(of).sum()]
     }
 }
 
@@ -443,6 +449,15 @@ pub struct Floater {
     pub kind: FloatKind,
     pub text: String,
     pub age: f32,
+}
+
+impl Floater {
+    /// Seconds it is there: a number for a glance, words for as long as it takes to read them.
+    pub fn life(&self) -> f32 {
+        // (A sign of Chinese or Japanese says as much as two letters or three.)
+        let of = |c: char| if ('\u{2e80}'..='\u{9fff}').contains(&c) { 2.5 } else { 1.0 };
+        1.1 + (self.text.chars().map(of).sum::<f32>() - 10.0).max(0.0) * 0.06
+    }
 }
 
 /// Final damage to a target after armour, resistances and shock, per element.

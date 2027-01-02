@@ -953,6 +953,31 @@ mod tests {
         assert_eq!(for_rtl_shaper("12% abc"), "12% abc");
     }
 
+    /// A line nobody asks for is written in ten languages for nothing: each is named in the code, the page or the data, or
+    /// made there from how its name begins (`difficulty.{name}`), or ends.
+    #[test]
+    fn every_line_is_asked_for() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (mut all, mut dirs) = (String::new(), ["crates", "web", "scripts", "game", "rooms"].map(|d| root.join(d)).to_vec());
+        while let Some(dir) = dirs.pop() {
+            for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()) {
+                let kind = f.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if f.is_dir() {
+                    dirs.push(f);
+                } else if ["rs", "html", "js", "json", "py", "toml"].contains(&kind) && !f.ends_with("game/lines.toml") {
+                    all += &std::fs::read_to_string(f).unwrap_or_default();
+                }
+            }
+        }
+        let begun = |k: &str| k.match_indices('.').any(|(i, _)| all.contains(&format!("\"{}{{", &k[..=i])));
+        let asked = |k: &str| all.contains(&format!("\"{k}\"")) || all.contains(&format!("'{k}'")) || begun(k);
+        let ended = |k: &str| k.rsplit_once('.').is_some_and(|(b, e)| asked(b) && all.contains(&format!("}}.{e}\"")));
+        let text = std::fs::read_to_string(root.join("game/lines.toml")).unwrap();
+        let file: toml::Table = text.parse().unwrap();
+        let idle: Vec<&String> = file["lines"].as_table().unwrap().keys().filter(|k| !asked(k) && !ended(k)).collect();
+        assert!(idle.is_empty(), "nobody asks for {idle:?}: take them out of game/lines.toml");
+    }
+
     #[test]
     fn ids() {
         assert!(valid_id("menu.start") && valid_id("item.sword_1.name"));

@@ -78,7 +78,7 @@ stats! {
     Armor => "armor", "+{} to Armour";
     ArmorInc => "armor_inc", "{}% increased Armour";
     Evasion => "evasion", "{}% chance to Evade Attacks";
-    Block => "block", "{}% chance to Block Damage";
+    Block => "block", "{}% chance to Block Attacks";
     FireRes => "fire_res", "+{}% to Fire Resistance";
     ColdRes => "cold_res", "+{}% to Cold Resistance";
     LightningRes => "lightning_res", "+{}% to Lightning Resistance";

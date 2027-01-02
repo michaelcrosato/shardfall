@@ -62,6 +62,8 @@ pub enum GameCmd {
     Learn,
     /// How strong foes are from now on (`Hardness::ALL`).
     Hardness(u8),
+    /// The smith brings what is worn in a slot up to the hero's level (`Item::tempered`, `temper_price`).
+    Temper(u8),
 }
 
 /// Where the hero can be. Codes: 0 town, 1 arena, 2 the Menagerie, 100 + n depth n.
@@ -165,7 +167,30 @@ pub fn buy_price(it: &super::items::Item) -> u64 {
     it.value() * 4
 }
 
+/// What the smith asks to bring an item up to a level: what it would cost there, less what it costs as it is; and more of it
+/// the deeper they come from who ask, as the gold they bring is.
+pub fn temper_price(it: &super::items::Item, level: u32) -> u64 {
+    let more = buy_price(&super::items::Item { level, ..it.clone() }).saturating_sub(buy_price(it));
+    (more as f64 * (1.0 + (level as f64 / 25.0).powi(2))).round() as u64
+}
+
+/// How many of the things sold the smith keeps, for who wants them back.
+pub const BUYBACK: usize = 12;
+
 impl Game {
+    /// What was sold can be bought back: the last dozen, of many at once the dearest.
+    fn sold(&mut self, mut it: Vec<super::items::Item>) {
+        it.sort_by_key(|i| i.value());
+        self.buyback.extend(it);
+        let over = self.buyback.len().saturating_sub(BUYBACK);
+        self.buyback.drain(..over);
+    }
+
+    /// How strong their potions are with all they have.
+    pub(crate) fn potion(&self) -> f32 {
+        self.hero_actor().map_or(1.0, |a| a.sheet.potion)
+    }
+
     fn notify(&mut self, sim: &Sim, text: impl Into<String>) {
         let at = self.hero_id.and_then(|h| feet_of(sim, h)).map(|f| f.0).unwrap_or_default();
         self.float_text(at + Vec3::Y * 2.3, text);
@@ -239,19 +264,19 @@ impl Game {
                 let it = self.hero.inventory.remove(i);
                 self.hero.gold += it.value();
                 events.push(SimEvent::Coin { pos: self.spots.first().map(|s| s.pos).unwrap_or_default() });
-                // The vendor keeps the last few sold items for buy-back.
-                self.buyback.push(it);
-                if self.buyback.len() > 6 {
-                    self.buyback.remove(0);
-                }
+                self.sold(vec![it]);
             }
             GameCmd::SellAll(max) => {
                 if !self.near_kind(sim, SpotKind::Vendor) {
                     return Err(crate::t!("error.vendor_sell"));
                 }
                 let max = [Rarity::Normal, Rarity::Magic, Rarity::Rare, Rarity::Unique][(max as usize).min(3)];
-                let (sell, keep): (Vec<_>, Vec<_>) =
-                    std::mem::take(&mut self.hero.inventory).into_iter().partition(|it| it.rarity <= max);
+                // (Not what they would be better off wearing.)
+                let finds =
+                    super::items::upgrades(&self.hero.equipment, &self.hero.inventory, &d, &self.worth.to(&self.hero, &d));
+                let (sell, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.hero.inventory)
+                    .into_iter()
+                    .partition(|it| it.rarity <= max && finds.iter().all(|f| f.0 != it.id));
                 self.hero.inventory = keep;
                 let gold: u64 = sell.iter().map(|it| it.value()).sum();
                 if gold > 0 {
@@ -260,6 +285,7 @@ impl Game {
                     self.float(at + Vec3::Y * 2.0, gold as f32, super::FloatKind::Gold);
                     events.push(SimEvent::Coin { pos: at });
                 }
+                self.sold(sell);
             }
             GameCmd::Buy(id) => {
                 if !self.near_kind(sim, SpotKind::Vendor) {
@@ -279,6 +305,25 @@ impl Game {
                 self.hero.gold -= price;
                 let it = if list == 0 { self.vendor.remove(i) } else { self.buyback.remove(i) };
                 self.hero.inventory.push(it);
+            }
+            GameCmd::Temper(slot) => {
+                if !self.near_kind(sim, SpotKind::Vendor) {
+                    return Err(crate::t!("error.vendor_temper"));
+                }
+                let level = self.hero.level;
+                let worn = self.hero.equipment.get(slot as usize).and_then(|e| e.as_ref()).ok_or("nothing is worn there")?;
+                let better = worn.tempered(&d, level).ok_or_else(|| crate::t!("error.tempered"))?;
+                let price = temper_price(worn, level);
+                if self.hero.gold < price {
+                    return Err(crate::t!("error.gold", count = price));
+                }
+                self.hero.gold -= price;
+                let name = super::lines::item_name(&d, &better);
+                self.hero.equipment[slot as usize] = Some(better);
+                gear = true;
+                self.notify(sim, crate::t!("say.hilda.temper", item = name));
+                let at = self.hero_id.and_then(|h| feet_of(sim, h)).map_or(Vec3::ZERO, |f| f.0);
+                events.push(SimEvent::sound("smith.temper", at));
             }
             GameCmd::Stash(id) => {
                 if !self.near_kind(sim, SpotKind::Stash) {
@@ -384,7 +429,8 @@ impl Game {
                 if !self.near_kind(sim, SpotKind::Alchemist) {
                     return Err(crate::t!("error.wren_far"));
                 }
-                let price = super::scene::brew_price(&self.hero, kind).ok_or_else(|| crate::t!("error.brew_maxed"))?;
+                let price =
+                    super::scene::brew_price(&self.hero, self.potion(), kind).ok_or_else(|| crate::t!("error.brew_maxed"))?;
                 if self.hero.gold < price {
                     return Err(crate::t!("error.gold_needed", count = price));
                 }
