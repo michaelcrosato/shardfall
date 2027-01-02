@@ -139,10 +139,10 @@ pub struct Game {
     /// Hit-stop (seconds of near-frozen time left) and screen shake (decaying strength).
     pub hitstop: f32,
     pub shake: f32,
-    /// Banner message and seconds left: for everybody, and for the hero alone (a level gained).
+    /// Banner message and seconds left: for everybody, and for the hero alone (a level gained), one after another.
     pub message: Option<(String, f32)>,
     #[serde(default)]
-    pub word: Option<(String, f32)>,
+    pub words: party::Words,
     pub arena: Option<ArenaState>,
     /// Hero is down: seconds until respawning at `spawn`.
     pub respawn: f32,
@@ -232,6 +232,9 @@ pub struct Game {
     lives: Option<[f32; 2]>,
 }
 
+/// Seconds a message is up when another waits for its place.
+const TO_READ: f32 = 1.8;
+
 impl Game {
     pub fn new(hero: Hero) -> Self {
         Self {
@@ -244,7 +247,7 @@ impl Game {
             hitstop: 0.0,
             shake: 0.0,
             message: None,
-            word: None,
+            words: Default::default(),
             arena: None,
             respawn: 0.0,
             spawn: Vec3::ZERO,
@@ -349,9 +352,9 @@ impl Game {
         self.message = Some((text.into(), secs));
     }
 
-    /// Says it to the hero alone: in a party it is on their own player's screen.
+    /// Says it to the hero alone: in a party it is on their own player's screen. What there is to say besides waits its turn.
     pub fn tell(&mut self, text: impl Into<String>, secs: f32) {
-        self.word = Some((text.into(), secs));
+        self.words.push_back((text.into(), secs));
     }
 
     pub fn float(&mut self, pos: Vec3, value: f32, kind: FloatKind) {
@@ -420,7 +423,7 @@ impl Sim {
         g.arena = None;
         g.level = None;
         g.respawn = 0.0;
-        (g.message, g.word) = (None, None);
+        g.message = None;
         g.hitstop = 0.0;
         g.shake = 0.0;
         g.travel = None;
@@ -534,6 +537,7 @@ pub fn refresh_hero(sim: &mut Sim, g: &mut Game, heal: bool) {
     let mut mods = gear.mods.clone();
     mods.merge(&tree.mods);
     mods.merge(&g.hero.mods);
+    g.hero.gift(&d).into_iter().for_each(|gift| mods.merge(gift));
     let mut powers = gear.powers.clone();
     powers.extend(tree.powers.iter().copied());
     if let Some(a) = g.actors.get(&hid) {
@@ -1124,12 +1128,20 @@ impl Game {
             f.pos.y += raw_dt * (1.4 - f.age).max(0.2);
         }
         self.floaters.retain(|f| f.age < 1.1);
-        for said in self.party.iter_mut().map(|m| &mut m.word).chain([&mut self.word, &mut self.message]) {
-            if let Some((_, t)) = said {
-                *t -= raw_dt;
-                if *t <= 0.0 {
-                    *said = None;
-                }
+        for words in self.party.iter_mut().map(|m| &mut m.words).chain([&mut self.words]) {
+            // (With more to say, a line is there as long as it takes to read.)
+            let more = words.len() > 1;
+            let Some((_, t)) = words.front_mut() else { continue };
+            *t = if more { t.min(TO_READ) } else { *t } - raw_dt;
+            if *t <= 0.0 {
+                words.pop_front();
+            }
+        }
+        // (Everybody's waits for the hero's own to be over.)
+        if let Some((_, t)) = self.message.as_mut().filter(|_| self.words.is_empty()) {
+            *t -= raw_dt;
+            if *t <= 0.0 {
+                self.message = None;
             }
         }
         self.hitstop = (self.hitstop - raw_dt).max(0.0);
@@ -1286,6 +1298,10 @@ impl Game {
         }
         // What eats at it most is what fells it, and whoever laid that on gets the kill (also in the tick it
         // burns out).
+        let worst =
+            [(ail.bleed.time, ail.bleed.dps), (ail.ignite.time, ail.ignite.dps), (1.0, ail.poison.iter().map(|p| p.dps).sum())];
+        let worst = worst.map(|(time, dps)| if time > 0.0 { dps } else { 0.0 });
+        let wound = (0..3).max_by(|a, b| worst[*a].total_cmp(&worst[*b])).map_or(0, |i| [0, 1, 4][i]);
         let mut dot = 0.0;
         let mut eats: Vec<(EntityId, f32)> = Vec::new();
         for x in [&mut ail.ignite, &mut ail.bleed].into_iter().chain(&mut ail.poison).filter(|x| x.time > 0.0) {
@@ -1304,6 +1320,7 @@ impl Game {
         a.mana = (a.mana + a.sheet.mana_regen * dt).min(a.sheet.mana_max);
         if a.life <= 0.0 {
             a.last_hit = killer.or(a.last_hit);
+            a.last_blow = Blow::Wound(wound as u8);
             self.kill(sim, id, events);
         }
         if buffs_changed {
@@ -1369,6 +1386,7 @@ impl Game {
         t.life -= total;
         t.flash = 0.12;
         t.last_hit = dmg.source;
+        t.last_blow = dmg.blow();
         if let Some(b) = &mut t.brain {
             b.aggro = true;
         }
@@ -1719,6 +1737,13 @@ impl Game {
         a.life = 0.0;
         a.cast = None;
         a.ailments = Ailments::default();
+        let (by, blow) = (a.last_hit, a.last_blow);
+        if a.team == Team::Hero {
+            // (Whoever it was may be gone by the time it is told.)
+            let who = by.filter(|b| *b != id).and_then(|b| self.actors.get(&b)).map(|b| b.name.clone()).unwrap_or_default();
+            self.actors.get_mut(&id).unwrap().fell_to = Some((who, blow));
+        }
+        let a = &self.actors[&id];
         let (team, xp, level, rarity, radius, life_max, killer) =
             (a.team, a.xp, a.level, a.rarity, a.radius, a.sheet.life_max, a.last_hit);
         let was_boss = a.boss.is_some();
@@ -1894,6 +1919,8 @@ pub struct HeroHud {
     pub slots: Vec<SlotHud>,
     pub dead: bool,
     pub respawn: f32,
+    /// Who or what felled them and with what, and how to come through it next time.
+    pub fell_to: Option<(String, String)>,
     pub dodge_cd: f32,
     pub level_flash: f32,
     pub kills: u64,
@@ -2161,6 +2188,7 @@ impl Game {
                 .collect(),
             dead: a.dead,
             respawn: self.respawn,
+            fell_to: a.fell_to.as_ref().filter(|_| a.dead).map(|(who, blow)| lines::fell_to(&d, who, *blow)),
             dodge_cd: a.dodge_cd,
             level_flash: self.level_flash,
             kills: self.hero.kills,
@@ -2258,7 +2286,7 @@ impl Game {
             floaters: self.floaters.clone(),
             telegraphs,
             shake: self.shake,
-            message: self.word.as_ref().or(self.message.as_ref()).map(|m| crate::lines::labelled(&m.0)),
+            message: self.words.front().or(self.message.as_ref()).map(|m| crate::lines::labelled(&m.0)),
             wave: self.arena.as_ref().map(|a| a.wave).unwrap_or(0),
             monsters: self.monsters_alive(),
             trial: self.trial.as_ref().map(|m| m.view(self)),

@@ -10,6 +10,7 @@
 #   order                hall order (the first is who a new game starts as)
 #   weapon, gear         starting weapon and other worn items (game/items.toml base keys; worn
 #                        items colour the look, so leave out what the look should show itself)
+#   gift                 what they are better at than the others, for good (stats: arpg/stats.rs)
 #   bar                  the six skills of a new hero's bar (left, right, Q, E, R, F)
 #   deaths               captured falls they die with, in turn (anim/*.json clips)
 #   level_up, triumph    upper-body gestures for a level gained and a boss felled
@@ -31,6 +32,7 @@ title = "the Sellsword"
 about = "A sword for hire who learned a little of everything: blade, fire and frost. Moves with the engine's own procedural animation."
 order = 1
 weapon = "rusted_sword"
+gift = { xp_gain = 10, potion_inc = 25 }
 bar = ["slash", "fireball", "cleave", "leap_slam", "frost_nova", "blade_dash"]
 deaths = ["QUATERNIUS/Death01", "MESH2MOTION/Death_D", "MESH2MOTION/Death_C", "CMU/Fall_On_Face", "MESH2MOTION/Death_A"]
 level_up = "MESH2MOTION/Cheer_One_arm"
@@ -60,6 +62,7 @@ title = "the Brawler"
 about = "A pit fighter from the river docks who never needed a blade: wrapped fists, iron hooks for the mean nights, and a mohawk you can see across the square."
 order = 2
 weapon = "hooks"
+gift = { dodge_recovery = 25, evasion = 5 }
 bar = ["slash", "cleave", "leap_slam", "blade_dash", "war_cry", "earthsplitter"]
 deaths = ["CMU/Fall_On_Face", "MESH2MOTION/Death_B", "QUATERNIUS/Death01"]
 level_up = "MESH2MOTION/Victory Fist Pump"
@@ -104,6 +107,7 @@ title = "the Stormcaller"
 about = "A scholar of the drowned towers who argues with the weather. Tall and hooded, three motes of light circling her, a staff that never stops glowing."
 order = 3
 weapon = "quarterstaff"
+gift = { spell_inc = 100, mana_regen = 120, mana_cost = 25 }
 bar = ["slash", "fireball", "frost_nova", "ice_shards", "chain_lightning", "blizzard"]
 deaths = ["MESH2MOTION/Death_A", "MESH2MOTION/Death_C"]
 level_up = "MESH2MOTION/Cheering_Two_Hands"

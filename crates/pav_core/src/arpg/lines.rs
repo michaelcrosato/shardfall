@@ -16,8 +16,8 @@
 use crate::lines::{Arg, Book, logical, or_original_logical};
 
 use super::boss::BossDef;
-use super::combat::Rarity;
-use super::data::{CharacterDef, Data, Element, FamilyDef, SkillDef, data, source};
+use super::combat::{Blow, Rarity};
+use super::data::{Behavior, CharacterDef, Data, Element, FamilyDef, SkillDef, data, source};
 use super::items::{BaseDef, EquipSlot, Item, Slot, UniqueDef};
 use super::stats::Stat;
 use super::tree::{Node, NodeKind, Tree};
@@ -268,6 +268,33 @@ pub fn skill_name_of(d: &Data, key: &str) -> String {
     d.skill_id(key).map(|i| skill_name(d.skill(i))).unwrap_or_else(|| key.to_string())
 }
 
+/// What felled the hero, and how to come through it next time.
+pub fn fell_to(d: &Data, who: &str, blow: Blow) -> (String, String) {
+    let by = |what: String| if who.is_empty() { what } else { crate::t!("fell.to", foe = who, blow = what) };
+    match blow {
+        Blow::Skill(i) => {
+            let s = d.skill(i);
+            let tip = match s.behavior {
+                Behavior::Melee => crate::t!("fell.tip.swing"),
+                Behavior::Projectile | Behavior::Wave | Behavior::Charge | Behavior::Dash => crate::t!("fell.tip.line"),
+                _ => crate::t!("fell.tip.ring"),
+            };
+            (by(skill_name(s)), tip)
+        }
+        Blow::Wound(el) => {
+            let what = match el {
+                1 => crate::t!("element.fire"),
+                4 => crate::t!("element.poison"),
+                _ => crate::t!("fell.blood"),
+            };
+            (by(what), crate::t!("fell.tip.wound"))
+        }
+        Blow::Spikes => (crate::t!("mechanic.gauntlet.name"), crate::t!("mechanic.gauntlet.hint")),
+        Blow::Lava => (crate::t!("mechanic.molten_floor.name"), crate::t!("mechanic.molten_floor.hint")),
+        Blow::Keg => (crate::t!("feature.keg"), crate::t!("fell.tip.ring")),
+    }
+}
+
 pub fn hero_name(c: &CharacterDef) -> String {
     data_line(&format!("hero.{}.name", key_id(&c.key)), &c.name)
 }
@@ -390,6 +417,12 @@ pub fn element_name(e: Element) -> String {
 /// A boss's name: a designed boss's line; a grown boss's name is made in its language.
 pub fn boss_name(b: &BossDef) -> String {
     if b.key.starts_with("gen:") { b.name.clone() } else { data_line(&format!("boss.{}.name", key_id(&b.key)), &b.name) }
+}
+
+/// What a character is better at than the others, in a line.
+pub fn hero_gift(c: &super::data::CharacterDef) -> String {
+    let each: Vec<String> = c.gift_mods.0.iter().map(|(s, v)| super::stats::describe(*s, *v)).collect();
+    each.join(" · ")
 }
 
 /// The same where there is room for little: a grown boss's made-up name alone.

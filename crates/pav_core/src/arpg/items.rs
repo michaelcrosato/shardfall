@@ -506,9 +506,8 @@ impl Item {
 /// (`Worth`): a ring takes the place of the lesser one, a two-hander costs the off hand and an off-hand a two-hander.
 /// None when that is no better, or too little so to stop for.
 pub fn upgrade(worn: &[Option<Item>], it: &Item, d: &super::data::Data, worth: &Worth) -> Option<(EquipSlot, f32)> {
-    let of = |e: EquipSlot| worn.get(e.index()).and_then(|w| w.as_ref()).map_or(0.0, |w| worth.of(w, d));
     let to = super::hero::slot_among(worn, d, it, worth);
-    let gain = worth.of(it, d) - of(to) - super::hero::also_off(worn, d, it, to).map_or(0.0, of);
+    let gain = worth.wearing(it, to, d);
     (gain > super::worth::WORTHWHILE).then_some((to, gain))
 }
 

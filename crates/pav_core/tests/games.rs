@@ -478,7 +478,10 @@ fn late_ticks_are_joined_without_losing_a_deed() {
     let (fire, slash) = (press(buttons::SECONDARY, 5.0), press(buttons::PRIMARY, 1.0));
     assert!(joined(&fire, &slash).is_none(), "one after the other");
     let both = joined(&fire, &walk).unwrap();
-    assert_eq!((both.pressed, both.move_dir, both.aim), (fire.pressed, Vec2::X, fire.aim), "the press with its aim");
+    assert_eq!((both.pressed, both.aim), (fire.pressed, fire.aim), "the press with its aim");
+    let dodge = InputFrame { move_dir: Vec2::X, ..press(buttons::DODGE, 0.0) };
+    let both = joined(&dodge, &InputFrame::default()).unwrap();
+    assert_eq!((both.pressed, both.move_dir), (buttons::DODGE, Vec2::X), "a dodge goes the way they were going");
     assert_eq!(joined(&walk, &slash).unwrap().pressed, slash.pressed);
     let (mut turn, mut pick) = (InputFrame::default(), InputFrame::default());
     (turn.raw.look, pick.raw.look, pick.raw.taken) = (Vec2::new(0.1, 0.0), Vec2::new(0.2, 0.1), 12);

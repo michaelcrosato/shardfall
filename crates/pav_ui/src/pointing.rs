@@ -3,12 +3,12 @@
 //! finger, and gone through with the pad, which has no pointer: its stick and D-pad go to the nearest one
 //! that way, and a ring shows where it is.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2 as EVec2};
 use glam::{Vec2, Vec3};
 use pav_core::games::screen::{Anchor, Button, Place, Screen};
-use pav_core::input::buttons;
+use pav_core::input::{InputFrame, buttons};
 
 use crate::Device;
 use crate::arpg_ui::{GOLD, Projector};
@@ -31,6 +31,9 @@ struct Placed {
     ground: Option<Vec3>,
     shut: bool,
 }
+
+/// Where the others at this machine are on their screens, by seat: each goes about with a pad of their own.
+pub type Pointings = BTreeMap<u32, Pointing>;
 
 /// What a press fell on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +151,41 @@ impl Pointing {
             };
             Some((if b.shut { Hit::Shut } else { Hit::Take(b.id) }, bits))
         })
+    }
+
+    /// Another player's pad on this screen, for a frame: the stick and the D-pad (`push`, right and up) go from one to the
+    /// next, Cross takes what it is on, and an action of a button's own that one. What it meant for the screen goes into
+    /// `input.raw`, and is no longer a press in the world.
+    pub fn by_pad(&mut self, s: &Screen, input: &mut InputFrame, push: Vec2, dt: f32) {
+        let mut hit = self.by_key(s, input.pressed, |_| None);
+        if s.points {
+            self.steer(push.clamp_length_max(1.0), dt);
+            if hit.is_none() && input.pressed & buttons::JUMP != 0 {
+                hit = self.take().map(|h| (h, buttons::JUMP));
+            }
+            input.raw.over = self.on;
+        }
+        let Some((hit, bits)) = hit else { return };
+        (input.held, input.pressed) = (input.held & !bits, input.pressed & !bits);
+        if let Hit::Take(id) = hit {
+            input.raw.taken = id;
+        }
+    }
+
+    /// Another player's place among what `shown` has on the screen they share: a ring in their colour.
+    pub fn mark(&mut self, p: &Painter, s: &Screen, shown: &Pointing, k: f32, nth: usize, color: Color32) {
+        self.placed.clone_from(&shown.placed);
+        self.settle(s, p.clip_rect().center());
+        let Some(q) = self.placed.iter().find(|q| q.id == self.on) else { return };
+        // (Two on the same one are both to be seen.)
+        let out = (5.0 + 4.0 * nth as f32) * k;
+        match q.rim.is_empty() {
+            true => drop(p.rect_stroke(q.rect.expand(out), 8.0 * k + out, Stroke::new(3.0 * k, color), egui::StrokeKind::Middle)),
+            false => {
+                let rim = q.rim.iter().map(|c| *c + (*c - q.at).normalized() * out).collect();
+                p.add(Shape::closed_line(rim, Stroke::new(3.0 * k, color)));
+            }
+        }
     }
 
     /// Draws them over the game's HUD, a point of it `k` of ours. `mouse`: where that is, if it is used. `pause`:
@@ -357,6 +395,30 @@ mod tests {
         assert_eq!((q.on(), q.steer(Vec2::Y, 0.1)), (13, false));
         assert!(q.steer(Vec2::Y, 0.3));
         assert_eq!(q.on(), 11);
+    }
+
+    /// Another's pad goes about a screen it shares by itself: what it takes is theirs, and no press in the world.
+    #[test]
+    fn everybody_goes_about_with_their_own_pad() {
+        let mut s = Screen { points: true, ..Default::default() };
+        for (id, x) in [(10, -6.0), (11, 0.0), (12, 6.0)] {
+            s.spot(id, Vec3::new(x, 0.0, 0.0), 1.0);
+        }
+        s.button(1, Anchor::BottomCenter, 0.0, -60.0, 200.0, 40.0, "Go").key("bomb");
+        let (mut first, mut theirs) = (Pointing::default(), Pointing::default());
+        drawn(&mut first, &s);
+        let ctx = egui::Context::default();
+        theirs.mark(&ctx.debug_painter(), &s, &first, 1.0, 0, Color32::RED);
+        let press = |bits| InputFrame { held: bits | buttons::CROUCH, pressed: bits, ..Default::default() };
+        let mut frame = |push: Vec2, bits: u32| {
+            let mut input = press(bits);
+            theirs.by_pad(&s, &mut input, push, 0.016);
+            (input.raw.over, input.raw.taken, input.held, input.pressed)
+        };
+        assert_eq!(frame(Vec2::X, 0), (12, 0, buttons::CROUCH, 0), "to the right");
+        assert_eq!(frame(Vec2::ZERO, buttons::JUMP), (12, 12, buttons::CROUCH, 0), "Cross takes it, and doesn't jump as well");
+        assert_eq!(frame(Vec2::ZERO, buttons::USE).1, 1, "a button's own key");
+        assert_eq!(first.on(), 11, "the first player's stays where it was");
     }
 
     /// A button's own key takes it: an action's, or one of the keyboard; and in the top right corner it stands

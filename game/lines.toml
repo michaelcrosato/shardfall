@@ -371,6 +371,12 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hud.dodge" = "dodge {seconds}"
 "hud.level_up" = "LEVEL UP"
 "hud.fell" = "You fell   {seconds}"
+"fell.to" = "{foe}: {blow}"
+"fell.blood" = "Bleeding"
+"fell.tip.swing" = "Its swing is marked on the ground: step out of it, or roll."
+"fell.tip.ring" = "Where it lands is marked on the ground: be out of it in time."
+"fell.tip.line" = "It comes straight along its mark: step aside, not back."
+"fell.tip.wound" = "It goes on after the blow: a potion sees you through."
 "hud.points" = { one = "+{count} passive point  ({key:tree})", other = "+{count} passive points  ({key:tree})" }
 "hud.map_key" = "{key:map}: map"
 "hud.mechanic" = "{name}: {hint}"
@@ -445,6 +451,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "error.brew_maxed" = "That brew is as strong as it gets"
 "error.no_points" = "No passive points left"
 "error.not_connected" = "Not connected to your tree"
+"error.one_avatar" = "One Avatar at a time: refund the other first"
 "error.cut_off" = "That would cut off other nodes"
 "error.refund_cost" = { one = "Refunding costs {count} gold", other = "Refunding costs {count} gold" }
 "error.reset_cost" = { one = "A full reset costs {count} gold", other = "A full reset costs {count} gold" }
@@ -955,6 +962,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hud.dodge" = "Seconds until the dodge roll can be used again."
 "hud.level_up" = "Big, in the middle of the screen, when the hero gains a level."
 "hud.fell" = "Big, in the middle of the screen when the hero dies: seconds until they rise again."
+"fell.to" = "Under hud.fell, as the hero lies there: who or what felled them, and with which attack (skill.*.name) or wound (fell.blood, element.fire, element.poison): 'Hollow King: Earthsplitter'."
+"fell.tip.swing" = "Under fell.to, small: how to come through such an attack next time. At most 70 letters, as the other fell.tip lines."
 "hud.points" = "Above the experience bar: passive tree points to spend, and the key that opens the tree."
 "hud.wear" = "Over the skill bar: the hero has found something better than what they wear, and one press puts it on. {item} is its name, {key:use} the key to press."
 "spot.button.wear" = "On a touch screen, the button that puts on something better the hero has found (its name stands over the button). One word."
@@ -994,6 +1003,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "item.tier.local" = "A tier, for a modifier that changes the item itself (its damage or armour), not the hero."
 "slot.offhand" = "The slot for a shield or a focus, held in the other hand."
 "doll.weapon" = "Faint, inside an empty slot of the paper doll: what goes there. Lowercase, one short word."
+"error.one_avatar" = "Two of the passive tree's keystones are called Avatar of Flame and Avatar of Storm (data.*): each turns all damage into its element, so only one can be taken."
 "compare.stronger" = "First in an item's comparison, in green: what wearing it comes to, all in all."
 "compare.also" = "In an item's comparison: {item}, worn in the other hand, can't stay on with it (a shield and a two-handed weapon)."
 "compare.lose" = "In an item's comparison: something the hero loses by wearing it. {what} is a modifier (stat.*) or a power (power.*)."

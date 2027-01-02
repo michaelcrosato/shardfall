@@ -377,8 +377,10 @@ impl Clock {
         if previewing {
             let n = due(now, self.next);
             for k in 0..n {
+                // (A tick is of the moment it was due: the picture goes from the one before to it until the next is.)
+                let at = self.next;
                 self.next += Duration::from_secs_f32(tick_wall);
-                tick_once(sim, self.next, k + 2 >= n);
+                tick_once(sim, at, k + 2 >= n);
             }
             if n == 8 && now > self.next {
                 self.next = now;
@@ -421,8 +423,10 @@ impl Clock {
             }
             let n = due(now, self.next);
             for k in 0..n {
+                // (A tick is of the moment it was due: the picture goes from the one before to it until the next is.)
+                let at = self.next;
                 self.next += Duration::from_secs_f32(tick_wall);
-                tick_once(sim, self.next, k + 2 >= n);
+                tick_once(sim, at, k + 2 >= n);
             }
             if n == 8 && now > self.next {
                 self.next = now; // too far behind: drop time instead of spiralling
@@ -499,6 +503,21 @@ mod tests {
         shared.steer(1, press);
         shared.rest(1);
         assert_eq!(had(&shared)[0], (1, 0, 0));
+    }
+
+    /// The picture goes on between two ticks: drawn so long after one was due, it is that far on the way to it.
+    #[test]
+    fn the_picture_glides_from_tick_to_tick() {
+        let mut sim = Sim::new("starter", 1).unwrap();
+        let shared = shared_for(&mut sim);
+        let mut clock = Clock::new();
+        for late in [1u64, 8, 15] {
+            clock.next = Instant::now() - Duration::from_millis(late);
+            clock.advance(&mut sim, &shared);
+            let f = shared.frames.lock().unwrap();
+            let way = (Instant::now() - f.curr_at).as_secs_f32() / f.tick_wall;
+            assert!(way >= late as f32 / 1000.0 * 60.0 - 0.02, "{late} ms after it was due: {way} of the way");
+        }
     }
 
     /// A job between two ticks (a save, a teleport) doesn't make the picture skip: it is the same moment's.

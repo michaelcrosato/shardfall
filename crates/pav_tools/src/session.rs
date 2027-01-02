@@ -401,6 +401,8 @@ impl Session {
 
     /// The moment as it is seen: by everybody at this machine in a split screen, but not from a camera a tool put up.
     fn seen(&mut self) -> RenderFrame {
+        // (Its words name the keys or buttons of the device it is looked at on.)
+        pav_ui::controls::set_current(self.ui.device, pav_ui::controls::current().1);
         let mut frame = self.sim.frame();
         if self.free_camera.is_some() || self.preset {
             frame.beside.clear();
@@ -443,7 +445,7 @@ impl Session {
         let (frame, scenes) = self.scenes(width, height)?;
         let looks = |s: &Scene| s.camera.proj * s.camera.view;
         let beside: Vec<_> = (frame.beside.iter().zip(&scenes[1..]))
-            .map(|((_, f), (scene, part))| pav_ui::screen::Beside { hud: &f.hud, vp: looks(scene), part: *part })
+            .map(|((seat, f), (scene, part))| pav_ui::screen::Beside { seat: *seat, hud: &f.hud, vp: looks(scene), part: *part })
             .collect();
         let vp = looks(&scenes[0].0);
         let drawn = has_ui(&frame).then(|| self.ui.frame(frame.game.as_deref(), &frame.hud, vp, &beside, width, height, input));
@@ -530,7 +532,7 @@ impl Session {
         self.beside.follow(&camera, &frame, &frame, 1.0, None);
         let views = self.beside.views(&frame, size);
         let beside: Vec<_> = (frame.beside.iter().zip(views))
-            .map(|((_, f), (vp, part))| pav_ui::screen::Beside { hud: &f.hud, vp, part })
+            .map(|((seat, f), (vp, part))| pav_ui::screen::Beside { seat: *seat, hud: &f.hud, vp, part })
             .collect();
         let first = pav_view::split::of(&frame, size)[0];
         let vp = self.camera.view_proj(first[2] as f32 / first[3].max(1) as f32);

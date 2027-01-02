@@ -153,8 +153,12 @@ fn num(v: f32) -> crate::lines::Arg {
 }
 
 impl Actor {
-    /// The actor's power of a kind (several sources add their `a`; `b` takes the largest).
+    /// The actor's power of a kind (several sources add their `a`; `b` takes the largest). What turns all damage into an
+    /// element's does so into one: the last of them.
     pub fn power(&self, k: PowerKind) -> Option<Power> {
+        if k == PowerKind::Convert {
+            return self.powers.iter().rfind(|p| p.kind == k).copied();
+        }
         let mut out: Option<Power> = None;
         for p in self.powers.iter().filter(|p| p.kind == k) {
             out = Some(match out {
@@ -219,7 +223,9 @@ impl Game {
         let area = a.sheet.area.max(0.1).sqrt();
         let (echo_p, meteor_p, storm_p) =
             (a.power(PowerKind::EchoStrike), a.power(PowerKind::MeteorSlam), a.power(PowerKind::StormCall));
-        if !echo && def.behavior == Behavior::Melee {
+        // (A dash's and a whirl's echo is in their blows: `skills::strikes_again`.)
+        let again = matches!(def.behavior, Behavior::Melee | Behavior::Slam | Behavior::Leap | Behavior::Wave);
+        if !echo && again && def.has("melee") {
             if let Some(p) = echo_p {
                 self.echoes.push(Echo {
                     actor: id,
@@ -252,9 +258,18 @@ impl Game {
                     v.sort_by(|a, b| a.0.total_cmp(&b.0));
                     v.into_iter().take(p.a.max(1.0) as usize).map(|x| x.1).collect()
                 };
+                // (Of the spell itself. One in many pieces counts for several of them, a field's as they come: four a second.)
+                let share = match def.behavior {
+                    Behavior::Field => (def.duration.max(0.5) * 4.0).sqrt() * 0.25,
+                    _ => (def.count.max(1) as f32).sqrt(),
+                } * p.b
+                    / 100.0;
                 for at in near {
-                    if let Some((pd, dmg)) = power_damage(self, sim, id, "power_storm", p.b / 100.0) {
-                        delayed(self, team, at, 1.4, 0.3, pd.rgb(), dmg);
+                    let spell = super::skills::roll_damage(self, sim, id, def, share);
+                    if let Some((pd, mut bolt)) = power_damage(self, sim, id, "power_storm", 0.0) {
+                        bolt.amount = [0.0, 0.0, 0.0, spell.total(), 0.0];
+                        bolt.crit = spell.crit;
+                        delayed(self, team, at, 1.4, 0.3, pd.rgb(), bolt);
                     }
                 }
                 let _ = events;
@@ -387,8 +402,9 @@ impl Game {
                 for o in near {
                     if let Some(t) = self.actors.get_mut(&o) {
                         let dps = dps * k * (1.0 - t.sheet.res[1] / 100.0);
-                        if t.ailments.ignite.time < 0.6 || t.ailments.ignite.dps < dps {
-                            t.ailments.ignite = Dot { dps: dps.max(t.ailments.ignite.dps), time: 1.0, source: Some(id) };
+                        // (A worse fire burns out by itself first; one that has is no measure for this one.)
+                        if t.ailments.ignite.time <= 0.0 || t.ailments.ignite.dps <= dps {
+                            t.ailments.ignite = Dot { dps, time: 1.0, source: Some(id) };
                         }
                     }
                 }

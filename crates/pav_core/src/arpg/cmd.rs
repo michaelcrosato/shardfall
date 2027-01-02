@@ -9,6 +9,7 @@ use super::combat::Rarity;
 use super::data::data;
 use super::hero::STASH_SIZE;
 use super::items::{EquipSlot, RollSpec, Slot, roll_item};
+use super::powers::PowerKind;
 use super::{Game, feet_of, flat, refresh_hero};
 use crate::frame::SimEvent;
 use crate::sim::Sim;
@@ -425,6 +426,11 @@ impl Game {
                 }
                 if !t.can_allocate(&self.hero.tree, id) {
                     return Err(crate::t!("error.not_connected"));
+                }
+                // (All damage is of one element or another.)
+                let converts = |id: &u32| t.node(*id).is_some_and(|n| n.power.is_some_and(|p| p.kind == PowerKind::Convert));
+                if converts(&id) && self.hero.tree.iter().any(converts) {
+                    return Err(crate::t!("error.one_avatar"));
                 }
                 self.hero.tree.insert(id);
                 gear = true;

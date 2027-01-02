@@ -350,6 +350,14 @@ pub struct PadState {
     pub r2: f32,
 }
 
+impl PadState {
+    /// The D-pad as a stick: right and up.
+    pub fn dpad(&self) -> Vec2 {
+        let way = |a, b| self.held.contains(&a) as i32 as f32 - self.held.contains(&b) as i32 as f32;
+        Vec2::new(way(PadButton::Right, PadButton::Left), way(PadButton::Up, PadButton::Down))
+    }
+}
+
 /// How far a right stick turns a view in `dt` seconds (radians): slowly near its middle.
 pub fn turned(right: Vec2, dt: f32) -> Vec2 {
     right * right.length() * 3.2 * dt

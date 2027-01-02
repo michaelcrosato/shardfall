@@ -156,9 +156,6 @@ fn beside(part: Rect, panels: &[Rect], screen: Rect) -> f32 {
 fn portal(g: &GameFrame) -> Option<Vec3> {
     g.spots.iter().find(|s| s.kind == pav_core::arpg::SpotKind::Portal).map(|s| s.pos + Vec3::Y * 1.2)
 }
-fn portal_on(g: &GameFrame, proj: &Projector) -> Option<Pos2> {
-    Some(proj.to_screen(portal(g)?).unwrap_or(Pos2::new(f32::MIN, f32::MIN)))
-}
 
 const BRASS: Color32 = Color32::from_rgb(168, 134, 82);
 pub(crate) const GOLD: Color32 = Color32::from_rgb(255, 214, 140);
@@ -467,6 +464,16 @@ fn wide(p: &egui::Painter, line: &str, font: &FontId) -> f32 {
     p.layout_no_wrap(line.to_string(), font.clone(), Color32::WHITE).size().x
 }
 
+/// Moved as little as it takes to be read whole.
+pub(crate) fn inside(r: Rect, screen: Rect) -> Rect {
+    let room = screen.shrink(6.0);
+    let by = |lo: f32, hi: f32, a: f32, b: f32| if lo < a { a - lo } else { (b - hi).min(0.0) };
+    r.translate(EVec2::new(
+        by(r.left(), r.right(), room.left(), room.right()),
+        by(r.top(), r.bottom(), room.top(), room.bottom()),
+    ))
+}
+
 /// The font, smaller where the line would be wider than that.
 fn fitted(p: &egui::Painter, line: &str, font: FontId, width: f32) -> FontId {
     let k = width / wide(p, line, &font).max(1.0);
@@ -521,8 +528,8 @@ pub fn hud(
         }
     } else if let Some(l) = g.level.as_ref().filter(|_| g.boss.is_none()) {
         place_marks(&p, l.way.as_slice(), proj, open_part(screen, touch, g), l.time);
-    } else if g.place == pav_core::arpg::Place::Town && !screen.contains(portal_on(g, proj).unwrap_or(screen.center())) {
-        // The way down, while it is out of sight.
+    } else if g.place == pav_core::arpg::Place::Town {
+        // The way down: one of two portals.
         let at: Vec<Vec3> = portal(g).into_iter().collect();
         place_marks(&p, &at, proj, open_part(screen, touch, g), ctx.input(|i| i.time) as f32);
     }
@@ -622,10 +629,12 @@ pub fn hud(
             let font = FontId::proportional(12.0);
             let size = p.layout_no_wrap(name.clone(), font.clone(), Color32::WHITE).size();
             let at = r.center_top() - EVec2::new(0.0, 3.0);
+            // (One at the edge moves in, to be read whole.)
             let place = Rect::from_min_size(at - EVec2::new(size.x * 0.5, size.y), size);
+            let place = if screen.contains(at) { inside(place, screen) } else { place };
             if !named.iter().any(|n| n.intersects(place)) {
                 named.push(place);
-                text(&p, at, Align2::CENTER_BOTTOM, name, font, rgb(a.rarity.color(), 1.0));
+                text(&p, place.center_bottom(), Align2::CENTER_BOTTOM, name, font, rgb(a.rarity.color(), 1.0));
             }
         }
         let ail = [[0.8, 0.1, 0.1], [1.0, 0.5, 0.1], [0.5, 0.8, 1.0], [0.8, 0.95, 1.0], [1.0, 0.95, 0.3], [0.5, 0.9, 0.2]];
@@ -713,8 +722,7 @@ pub fn hud(
             text(&p, Pos2::new(18.0, 44.0), Align2::LEFT_TOP, line, FontId::proportional(15.0), INK);
         }
         if g.place == pav_core::arpg::Place::Town {
-            let depth = g.inv.as_ref().map_or(1, |i| i.max_depth.max(1));
-            goal(&p, Pos2::new(19.0, 48.0), t!("hud.goal.town", depth = depth), 15.0, INK);
+            goal(&p, Pos2::new(19.0, 48.0), town_goal(g), 15.0, INK);
         }
     }
     banners(&p, g, h, screen, 1.0, None);
@@ -776,6 +784,13 @@ fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, 
             crate::fonts::title(38.0 * k),
             Color32::from_rgb(230, 80, 70),
         );
+        // What it was, and how to come through it.
+        for (line, down, size, color) in h.fell_to.iter().flat_map(|(what, tip)| {
+            [(what, 40.0, 20.0, Color32::from_rgb(255, 205, 170)), (tip, 68.0, 16.0, Color32::from_white_alpha(225))]
+        }) {
+            let font = fitted(p, line, FontId::proportional(size * k), screen.width() * 0.94);
+            text(p, screen.center() + EVec2::new(0.0, down * k), Align2::CENTER_CENTER, line, font, color);
+        }
     }
 }
 
@@ -857,7 +872,14 @@ fn touch_vitals(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: 
         }
     } else if g.wave > 0 {
         line(y, t!("hud.wave.touch", wave = g.wave, count = g.monsters), Color32::from_rgba_unmultiplied(255, 214, 150, 210));
+    } else if g.place == pav_core::arpg::Place::Town {
+        line(y, town_goal(g), Color32::from_rgba_unmultiplied(255, 226, 170, 215));
     }
+}
+
+/// What to do in town.
+fn town_goal(g: &GameFrame) -> String {
+    t!("hud.goal.town", depth = g.inv.as_ref().map_or(1, |i| i.max_depth.max(1)))
 }
 
 /// A trial: its goal across the top, the time left as a draining bar, how far the player is,
@@ -1121,7 +1143,11 @@ fn level_hud(
             }
         }
     }
-    // The map: turned like the camera (world axes projected around the hero).
+    // The map: turned like the camera (world axes projected around the hero). (On an upright phone its place is the
+    // guardian's bar's, while they fight.)
+    if touch && !big && g.boss.is_some() && screen.width() < screen.height() {
+        return;
+    }
     let Some(hero) = g.my_hero() else { return };
     let (Some(o), Some(ex), Some(ez)) =
         (proj.to_screen(hero.feet), proj.to_screen(hero.feet + Vec3::X), proj.to_screen(hero.feet + Vec3::Z))

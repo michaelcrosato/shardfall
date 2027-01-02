@@ -5,6 +5,48 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## What an outside audit found, round eight — 2027-01-01
+Astra played the first ten minutes at five-second steps on a desk and a phone, all sixteen skills, the guardians of the Depths, built a
+board game for two, and read the newest code. 22 findings, all reproduced, all held, all fixed.
+- **Two things each better than the other** stopped the whole game: a friend on the same screen put one on, then the other, then the
+  first, and the tick never ended (so did the shopping bot, 5,401 times). The estimate priced stats at the margin of what was worn, and a
+  sword changes the prices. It compares wholes now: everything worn with the thing on, against everything worn now
+  (`Worth::wearing`), one number for each, so what is better is better both ways (tests: no two finds of 360 are each better than the
+  other). It sees wounds, echoes, storms and one element for all where the hero's skills have use of them: a chance to freeze is worth
+  nothing to who deals no cold. 0.55 ms for a full bag.
+- **The picture never glided.** A tick was stamped with the time the next was due, so every picture drawn before that showed the
+  tick before, still: a 144 Hz screen had 60 poses a second, and every screen was a tick late. It has been so since the browser build.
+  (`Clock::advance`; a test draws 1, 8 and 15 ms after a tick.)
+- **A dodge goes where it was meant to.** Ticks that come together over a network are joined two to one, and the press went with the
+  stick of the second: a roll to the side became one forward.
+- **What is thrown stays in its mark.** A Multishot foe marked one line and threw three; missiles fly 11 m and the mark ended at 8.
+- **Powers do what they say.** Two Avatars made poison of everything (1 and 3 are 4): one at a time now, and an old hero with two has the
+  last. An aura's fire woke a worse one that had gone out, nineteen times its strength. A whirl stood still for a second
+  when what quickened it wore off, and a quick weapon paid up to 15 mana a second for the 9 on the card. Stormcaller's bolts go by the
+  spell that called them (a field's by a second of it); every melee skill has its echo, in the blow where it goes on as it strikes.
+- **Who plays along at one machine.** A game where nobody walks could not be played by the second pad: each has a place of their own among
+  what there is to take now, on their picture or with a ring in their colour on a shared one (`Pointing::by_pad`, `marks`; the
+  template `pairs` seats four). A reset left them without a hero, and their pad without a way back in. The Cross that
+  joins doesn't roll as well.
+- **What the player is told.** Who fell reads what it was, whose, and how to come through it next time (`lines::fell_to`). A find on
+  offer says its two best gains. The guardian's passive point is paid as it falls and said after its name: it went
+  unsaid, for the message was wiped by going on. Messages wait for each other (`Game::words`). On a phone the town says where to go and marks that
+  portal, the way down's omens and names are read whole at the edge, the map makes way for a guardian's bar, and what lies out of the picture
+  has no label in the corner.
+- **For agents.** `input` and `play take=` can be another player's (`seat=1`). `ui` named the keys of the device asked for before. A game's
+  data is read again when any file changed, not only when the newest did. `campaign` counts gold in, gold out and minutes in town.
+- **On 52in1** the best of a game opened in the pavilion travels with Shardfall's saves (`shardfall_<key>_save`), and its menu leads back there.
+
+With it, of our own:
+- **Gifts** (`gift` in `game/heroes.toml`): the three heroes were the same but for looks, and the spellcaster's own skills were starved of
+  mana, so the estimate rightly made a spear fighter of her. Each is better at something now: the Wanderer learns faster and has more of a
+  flask, Kestrel dodges sooner and is hit less, Ysolde's spells hit twice as hard, cost a quarter less, and her mana comes back at over twice the pace. (Six
+  seeds each of eight gifts: less than that and she falls 5 to 7 times in twelve levels, with it 3; she casts in all of them.)
+- **Choose for me** in the passive tree spends the points as the bot would (`GameCmd::Learn`), for who would rather play; a comparison says
+  in a line what it comes to ("You are about 14% stronger").
+- The bot gives ground for a moment when a spell's mana is about to be there, and no longer walks into claws for want of it.
+- Twelve levels, three seeds each: 25, 20 and 34 minutes, 1.3, 1.3 and 4.7 falls. All eighteen moments on forty seeds: won each time, the wards 36 times.
+
 ## What an outside audit found, round seven — 2027-01-01
 Astra was sent to the two other heroes, the Depths, a game of its own on the hook (a race, four beacons, without reading
 the renderer or the window), all 48 rooms and the heaviest places. 16 findings; 15 held and are fixed, one was left.
@@ -15,7 +57,7 @@ the renderer or the window), all 48 rooms and the heaviest places. 16 findings; 
 - **What a thing is worth depends on who wears it** (`arpg/worth.rs`). Upgrades went by weapon damage for everybody, so the
   game told its spellcaster to carry a maul, and grew melee passives for her. Now each stat is weighed by what a little more
   of it adds to this hero: what their own skills deal in a second with the time and the mana there is, against how much they stand.
-  The estimate told all sampled items right (`the_estimate_holds_for_whole_things`) and takes 0.2 ms. It is behind the green
+  (Round eight found where that went wrong.) It is behind the green
   frame, the find on offer, where a ring goes, what a friend on the same screen wears and learns, and the bot, which also looks eight
   points ahead into the tree.
 - **The bot shops** (`Bot::shops`; `campaign town=false` for the old way): it kept a full bag from level 16 on and wore campaign gear in

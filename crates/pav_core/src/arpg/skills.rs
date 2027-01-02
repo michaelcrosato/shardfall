@@ -294,6 +294,7 @@ pub fn try_cast(g: &mut Game, sim: &mut Sim, id: EntityId, skill: u16, target: V
         side: if combo % 2 == 0 { 1.0 } else { -1.0 },
         hits: Vec::new(),
         pulses: 0,
+        next: 0.0,
         button: 0,
     });
     true
@@ -881,23 +882,23 @@ fn pulses(g: &mut Game, id: EntityId, def: &SkillDef) -> bool {
     let aps = g.profile(id).map_or(1.0, |h| h.weapon.aps / 1.4);
     let Some(a) = g.actors.get_mut(&id) else { return false };
     let Some(c) = a.cast.clone() else { return false };
-    let speed = if def.is_attack() { a.sheet.attack_speed * aps } else { a.sheet.cast_speed };
-    let interval = def.interval.max(0.05) / speed.max(0.2);
-    let due = if c.t < c.hit_at { 0 } else { 1 + ((c.t - c.hit_at) / interval) as u32 };
+    let speed = if def.is_attack() { a.sheet.attack_speed * aps } else { a.sheet.cast_speed }.max(0.2);
     if c.t >= c.dur {
         a.cast = None;
         return false;
     }
-    if due <= c.pulses {
+    // (One after the other, each as long after the last as they are quick now: faster or slower on the way.)
+    let due = if c.pulses == 0 { c.hit_at } else { c.next };
+    if c.t < due {
         return false;
     }
-    let cost = cost_of(a, def);
-    if c.pulses > 0 && !a.pay(cost) {
+    // By the second, however quick: what is quicker strikes more often for the same.
+    if c.pulses > 0 && !a.pay(cost_of(a, def) / speed) {
         a.cast = None;
         return false;
     }
     if let Some(c) = a.cast.as_mut() {
-        (c.pulses, c.fired) = (due, true);
+        (c.pulses, c.fired, c.next) = (c.pulses + 1, true, due + def.interval.max(0.05) / speed);
     }
     true
 }
@@ -910,8 +911,8 @@ fn channel(g: &mut Game, sim: &mut Sim, id: EntityId, def: &SkillDef, events: &m
     let Some(a) = g.actors.get(&id) else { return };
     let Some(c) = a.cast.clone() else { return };
     let team = a.team;
-    let r = sized(a, None, def).radius;
-    circle_hit(g, sim, id, def, feet, r, 1.0, events);
+    let (r, again) = (sized(a, None, def).radius, strikes_again(a, def));
+    circle_hit(g, sim, id, def, feet, r, 1.0 + again, events);
     g.effects.push(Effect {
         kind: EffectKind::Ring,
         pos: feet + Vec3::Y * (height * 0.5),
@@ -928,11 +929,18 @@ fn channel(g: &mut Game, sim: &mut Sim, id: EntityId, def: &SkillDef, events: &m
     g.power_on_fire(sim, id, def, &c, feet, true, events);
 }
 
+/// What a melee skill's echo adds (`PowerKind::EchoStrike`) where it goes on as it strikes, and can't come a moment later:
+/// it is in the blow.
+fn strikes_again(a: &Actor, def: &SkillDef) -> f32 {
+    a.power(super::powers::PowerKind::EchoStrike).filter(|_| def.has("melee")).map_or(0.0, |p| p.a / 100.0)
+}
+
 /// Dashes and charges: everything along the way, once each.
 fn sweep_hits(g: &mut Game, sim: &mut Sim, id: EntityId, def: &SkillDef, events: &mut Vec<SimEvent>) {
     let Some((feet, _)) = feet_of(sim, id) else { return };
     let Some(a) = g.actors.get(&id) else { return };
     let team = a.team;
+    let again = strikes_again(a, def);
     let already = a.cast.as_ref().map(|c| c.hits.clone()).unwrap_or_default();
     let width = def.radius.max(0.5);
     let hit: Vec<(EntityId, Vec3)> = targets(g, sim, team, |f, r| flat(f - feet).length() <= width + r)
@@ -943,7 +951,7 @@ fn sweep_hits(g: &mut Game, sim: &mut Sim, id: EntityId, def: &SkillDef, events:
         if let Some(c) = g.actors.get_mut(&id).and_then(|a| a.cast.as_mut()) {
             c.hits.push(t);
         }
-        let dmg = roll_damage(g, sim, id, def, 1.0);
+        let dmg = roll_damage(g, sim, id, def, 1.0 + again);
         g.hit(sim, t, &dmg, feet, events);
         if def.behavior == Behavior::Charge {
             // A charge stops at the first thing it hits.
@@ -1143,6 +1151,9 @@ pub fn update_effects(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<Sim
     g.effects = effects;
 }
 
+/// How much of a missile's way is marked on the ground: past it there is time to see it come.
+const FAR_SHOT: f32 = 14.0;
+
 /// Where a monster's wind-up will land.
 pub fn telegraph(a: &Actor, c: &Cast, feet: Vec3) -> Option<Telegraph> {
     if c.fired || a.team != Team::Monster {
@@ -1165,7 +1176,12 @@ pub fn telegraph(a: &Actor, c: &Cast, feet: Vec3) -> Option<Telegraph> {
         Behavior::Charge | Behavior::Dash => {
             TeleShape::Line { from: feet, dir: c.dir, length: def.range, width: def.radius.max(0.6) * 2.0 }
         }
-        Behavior::Projectile => TeleShape::Line { from: feet, dir: c.dir, length: def.range.min(8.0), width: 0.35 },
+        // (As far as they fly; several by all of the fan, and a little beside it.)
+        Behavior::Projectile if def.count > 1 => {
+            let angle = ((def.count - 1) as f32 * def.spread + 8.0).min(360.0);
+            TeleShape::Arc { center: feet, dir: c.dir, range: def.range.min(FAR_SHOT), angle }
+        }
+        Behavior::Projectile => TeleShape::Line { from: feet, dir: c.dir, length: def.range.min(FAR_SHOT), width: 0.35 },
         Behavior::Leap => TeleShape::Circle { center: c.target, radius: def.radius },
         Behavior::Meteor | Behavior::Field => TeleShape::Circle { center: c.target, radius: def.radius },
         Behavior::Rain => TeleShape::Circle { center: c.target, radius: def.scatter + def.radius },

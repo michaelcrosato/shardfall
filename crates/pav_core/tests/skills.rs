@@ -519,3 +519,227 @@ fn the_game_chooses_passives_for_who_would_rather_play() {
     cmd(&mut sim, GameCmd::Learn);
     assert_eq!(game(&sim).hero.tree, before);
 }
+
+/// Holds a whirlwind in the quiet arena; the ticks it struck at, and the mana it took in so many seconds.
+fn whirl(aps: f32, faster: f32, until: u32, ticks: u32) -> (Vec<u32>, f32) {
+    let mut sim = arena(5);
+    let g = sim.state.game.as_mut().unwrap();
+    g.hero.bar[0] = "whirlwind".into();
+    let id = g.hero_id.unwrap();
+    let (mut at, mut last, mut spent, mut mana) = (Vec::new(), 0, 0.0, 0.0);
+    for t in 0..ticks {
+        let g = sim.state.game.as_mut().unwrap();
+        g.hero.weapon.aps = aps;
+        let a = g.actors.get_mut(&id).unwrap();
+        a.sheet.attack_speed = if t < until { faster } else { 1.0 };
+        (a.sheet.mana_regen, a.sheet.mana_max) = (0.0, 1e5);
+        if t == 0 {
+            (a.mana, mana) = (1e5, 1e5);
+        }
+        sim.step(&InputFrame {
+            held: buttons::PRIMARY,
+            pressed: if t == 0 { buttons::PRIMARY } else { 0 },
+            ..Default::default()
+        });
+        let a = &game(&sim).actors[&id];
+        if let Some(n) = a.cast.as_ref().map(|c| c.pulses).filter(|n| *n > last) {
+            at.push(t);
+            last = n;
+        }
+        spent = mana - a.mana;
+    }
+    (at, spent)
+}
+
+/// A whirl goes on evenly when what made it quicker wears off, and takes the mana it says a second, whatever spins.
+#[test]
+fn a_whirl_neither_stops_nor_costs_more_than_it_says() {
+    let (at, _) = whirl(1.4, 1.15, 300, 480);
+    let gaps: Vec<u32> = at.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(gaps.iter().all(|g| (12..=18).contains(g)), "{gaps:?}");
+    let each: Vec<f32> = [(1.4, 1.0), (1.6, 1.0), (1.6, 1.5)].map(|(aps, k)| whirl(aps, k, 1000, 300).1).to_vec();
+    assert!(each.iter().all(|m| (m - 45.0).abs() < 5.0), "in five seconds at 9 a second: {each:?}");
+}
+
+/// One Avatar at a time; a hero of an older save with two has the one, and not a third element.
+#[test]
+fn two_avatars_are_not_a_third_element() {
+    use pav_core::arpg::powers::PowerKind;
+    let d = data();
+    let mut sim = arena(5);
+    let avatars: Vec<u32> =
+        d.tree.nodes.iter().filter(|n| n.power.is_some_and(|p| p.kind == PowerKind::Convert)).map(|n| n.id).collect();
+    assert_eq!(avatars.len(), 2);
+    sim.state.game.as_mut().unwrap().hero.level = 60;
+    for id in &avatars {
+        let way = d.tree.path_to(&game(&sim).hero.tree, *id).unwrap();
+        for n in way {
+            cmd(&mut sim, GameCmd::Allocate(n));
+        }
+    }
+    let have = |sim: &Sim| avatars.iter().filter(|a| game(sim).hero.tree.contains(a)).count();
+    assert_eq!(have(&sim), 1, "the second is refused");
+    sim.state.game.as_mut().unwrap().hero.tree.extend(&avatars);
+    let mut g = sim.state.game.take().unwrap();
+    pav_core::arpg::refresh_hero(&mut sim, &mut g, true);
+    let to = g.hero_actor().unwrap().power(PowerKind::Convert).unwrap().a;
+    assert!(to == 1.0 || to == 3.0, "element {to}");
+}
+
+/// A burning foe's aura burns as it is, and doesn't wake a worse fire that had gone out.
+#[test]
+fn a_fire_gone_out_stays_out() {
+    use pav_core::arpg::combat::Dot;
+    let mut sim = arena(5);
+    let hero = sim.state.player.unwrap();
+    let foe = sim.spawn_monster("ghoul", 1, Rarity::Normal, hero_feet(&sim) + Vec3::X * 1.5, 7).unwrap();
+    let g = sim.state.game.as_mut().unwrap();
+    let a = g.actors.get_mut(&foe).unwrap();
+    a.brain = None;
+    a.powers.push(pav_core::arpg::powers::Power { kind: pav_core::arpg::powers::PowerKind::IgniteAura, a: 4.0, b: 1.5 });
+    g.actors.get_mut(&hero).unwrap().ailments.ignite = Dot { dps: 40.0, time: 0.0, source: None };
+    sim.run(90, &InputFrame::default());
+    let fire = &game(&sim).actors[&hero].ailments.ignite;
+    assert!(fire.time > 0.0 && fire.dps < 5.0, "{fire:?}");
+}
+
+/// What a staff's storm does goes by the spell that called it; and every melee skill has its echo.
+#[test]
+fn storms_and_echoes_do_as_they_say() {
+    use pav_core::arpg::powers::{Power, PowerKind};
+    let does = |skill: &str, power: Option<Power>| -> f32 {
+        let mut sim = arena(5);
+        let feet = hero_feet(&sim);
+        let foe = sim.spawn_monster("ghoul", 60, Rarity::Normal, feet + Vec3::X * 1.6, 7).unwrap();
+        let hero = sim.state.player.unwrap();
+        let g = sim.state.game.as_mut().unwrap();
+        g.hero.bar[0] = skill.into();
+        let a = g.actors.get_mut(&foe).unwrap();
+        (a.brain, a.immovable, a.sheet.life_max, a.life) = (None, true, 1e7, 1e7);
+        (a.sheet.res, a.sheet.armor) = ([0.0; 5], 0.0);
+        let a = g.actors.get_mut(&hero).unwrap();
+        a.powers = power.into_iter().collect();
+        (a.sheet.crit_inc, a.sheet.crit_flat, a.sheet.ailment, a.tweaks) = (0.0, 0.0, [0.0; 5], Vec::new());
+        let aim = Some(feet + Vec3::X * 1.6);
+        // (A whirl goes on while it is held; of the others, one.)
+        let held = if skill == "whirlwind" { buttons::PRIMARY } else { 0 };
+        sim.step(&InputFrame { pressed: buttons::PRIMARY, held: buttons::PRIMARY, aim, ..Default::default() });
+        sim.run(150, &InputFrame { aim, held, ..Default::default() });
+        1e7 - game(&sim).actors[&foe].life
+    };
+    for s in ["slash", "leap_slam", "blade_dash", "whirlwind", "earthsplitter"] {
+        let k = does(s, Some(Power { kind: PowerKind::EchoStrike, a: 50.0, b: 0.0 })) / does(s, None);
+        assert!((1.25..1.8).contains(&k), "{s}: with an echo of half, x{k}");
+    }
+    // The bolt itself, beside what the spell's own numbers say (the seeds roll both).
+    let bolt = |skill: &str| -> f32 {
+        let mut sim = arena(5);
+        let feet = hero_feet(&sim);
+        sim.spawn_monster("ghoul", 60, Rarity::Normal, feet + Vec3::X * 3.0, 7).unwrap();
+        let hero = sim.state.player.unwrap();
+        let g = sim.state.game.as_mut().unwrap();
+        g.hero.bar[0] = skill.into();
+        let a = g.actors.get_mut(&hero).unwrap();
+        (a.powers, a.mana) = (vec![Power { kind: PowerKind::StormCall, a: 1.0, b: 60.0 }], 1e4);
+        let storm = data().skill_id("power_storm").unwrap();
+        let input = InputFrame {
+            pressed: buttons::PRIMARY,
+            held: buttons::PRIMARY,
+            aim: Some(feet + Vec3::X * 3.0),
+            ..Default::default()
+        };
+        for _ in 0..90 {
+            sim.step(&input);
+            if let Some(d) = game(&sim).effects.iter().filter_map(|e| e.dmg.as_ref()).find(|d| d.skill == storm) {
+                return d.total() / if d.crit { 1.5 } else { 1.0 };
+            }
+        }
+        panic!("{skill}: no bolt");
+    };
+    let (meteor, shards, storm) = (bolt("meteor"), bolt("ice_shards"), bolt("blizzard"));
+    assert!(meteor > shards * 2.0 && shards > storm && storm * 12.0 > meteor, "{meteor}, {shards}, {storm}");
+}
+
+/// Who lies there learns what it was, whose, and how to come through it.
+#[test]
+fn a_fallen_hero_is_told_what_it_was() {
+    use pav_core::arpg::combat::{Blow, Damage, Dot};
+    let fell = |blow: fn(&mut Sim, pav_core::EntityId, pav_core::EntityId)| {
+        let mut sim = arena(5);
+        let hero = sim.state.player.unwrap();
+        let foe = sim.spawn_monster("ghoul", 1, Rarity::Normal, hero_feet(&sim) + Vec3::X * 1.5, 7).unwrap();
+        sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap().brain = None;
+        blow(&mut sim, hero, foe);
+        sim.step(&InputFrame::default());
+        let h = game(&sim).frame(&sim).hero.unwrap();
+        assert!(h.dead);
+        h.fell_to.unwrap()
+    };
+    let (what, tip) = fell(|sim, hero, foe| {
+        let skill = data().skill_id("earthsplitter").unwrap();
+        let d = Damage { amount: [1e5, 0.0, 0.0, 0.0, 0.0], source: Some(foe), skill, ..blank() };
+        strike(sim, hero, &d);
+    });
+    assert!(what.starts_with("Ghoul: ") && what.ends_with("Earthsplitter"), "{what}");
+    assert_eq!(tip, pav_core::t!("fell.tip.line"));
+    let lava = fell(|sim, hero, _| strike(sim, hero, &Damage { amount: [0.0, 1e5, 0.0, 0.0, 0.0], ..blank() }));
+    assert_eq!(lava.0, pav_core::t!("mechanic.molten_floor.name"));
+    let (what, _) = fell(|sim, hero, foe| {
+        let a = sim.state.game.as_mut().unwrap().actors.get_mut(&hero).unwrap();
+        a.ailments.poison.push(Dot { dps: 1e6, time: 1.0, source: Some(foe) });
+        assert_eq!(a.last_blow, Blow::default());
+    });
+    assert_eq!(what, format!("Ghoul: {}", pav_core::t!("element.poison")));
+}
+
+fn blank() -> pav_core::arpg::combat::Damage {
+    pav_core::arpg::combat::Damage {
+        amount: [0.0; 5],
+        crit: false,
+        ailment: [0.0; 5],
+        ailment_mult: 1.0,
+        knockback: 0.0,
+        source: None,
+        skill: 0,
+        attack: false,
+        melee: false,
+    }
+}
+
+fn strike(sim: &mut Sim, who: pav_core::EntityId, d: &pav_core::arpg::combat::Damage) {
+    let mut g = sim.state.game.take().unwrap();
+    pav_core::arpg::debug_hit(sim, &mut g, who, d, &mut Vec::new());
+    sim.state.game = Some(g);
+}
+
+/// A monster that throws one marks the way it flies, and one that throws several all of their ways, as far as they go.
+#[test]
+fn what_is_thrown_stays_in_its_mark() {
+    use pav_core::arpg::TeleShape;
+    use pav_core::arpg::skills::{Tweak, TweakField, advance_cast, telegraph, try_cast};
+    for more in [0.0f32, 2.0, 4.0] {
+        let mut sim = arena(5);
+        let at = hero_feet(&sim) + Vec3::X * 6.0;
+        let foe = sim.spawn_monster("spitter", 5, Rarity::Normal, at, 7).unwrap();
+        let mut g = sim.state.game.take().unwrap();
+        g.actors.get_mut(&foe).unwrap().tweaks.push(Tweak { skill: "*".into(), field: TweakField::Count, value: more });
+        assert!(try_cast(&mut g, &mut sim, foe, data().skill_id("spit").unwrap(), at - Vec3::X * 6.0));
+        let a = &g.actors[&foe];
+        let mark = telegraph(a, a.cast.as_ref().unwrap(), at).unwrap().shape;
+        advance_cast(&mut g, &mut sim, foe, 1.0, &mut Vec::new());
+        assert_eq!(g.shots.len(), 1 + more as usize);
+        for shot in &g.shots {
+            let to = Vec3::new(shot.vel.x, 0.0, shot.vel.z) * shot.life;
+            let inside = match mark {
+                TeleShape::Line { dir, length, width, .. } => {
+                    to.dot(dir) <= length + 0.01 && (to - dir * to.dot(dir)).length() <= width
+                }
+                TeleShape::Arc { dir, range, angle, .. } => {
+                    to.length() <= range + 0.01 && to.angle_between(dir).to_degrees() <= angle * 0.5
+                }
+                _ => false,
+            };
+            assert!(inside, "{} thrown: {to} in {mark:?}", 1.0 + more);
+        }
+    }
+}

@@ -21,6 +21,9 @@ use crate::history::Act;
 use crate::input::InputFrame;
 use crate::{Sim, SimEvent};
 
+/// Messages for one player alone, the first of them on their screen: each with the seconds it has left.
+pub type Words = std::collections::VecDeque<(String, f32)>;
+
 /// Another player's hero.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PartyMember {
@@ -38,9 +41,9 @@ pub struct PartyMember {
     /// itself (`Hero::grow`), and what they pick up and don't wear goes to the first player.
     #[serde(default)]
     pub local: bool,
-    /// What their own screen says: a message and its seconds left, seconds since a level gained.
+    /// What their own screen says, in turn, and seconds since a level gained.
     #[serde(default)]
-    pub word: Option<(String, f32)>,
+    pub words: Words,
     #[serde(default = "long_ago")]
     pub level_flash: f32,
     /// Their bags as shown (`Game::inv_cache`), and how often they changed.
@@ -85,7 +88,7 @@ impl Game {
         std::mem::swap(&mut self.hero, &mut m.hero);
         std::mem::swap(&mut self.hero_id, &mut m.id);
         std::mem::swap(&mut self.respawn, &mut m.respawn);
-        std::mem::swap(&mut self.word, &mut m.word);
+        std::mem::swap(&mut self.words, &mut m.words);
         std::mem::swap(&mut self.level_flash, &mut m.level_flash);
         std::mem::swap(&mut self.inv_rev, &mut m.inv_rev);
         std::mem::swap(&mut self.inv_cache, &mut m.inv_cache);
@@ -193,7 +196,7 @@ impl Sim {
             respawn: 0.0,
             input: InputFrame::default(),
             local: false,
-            word: None,
+            words: Words::new(),
             level_flash: long_ago(),
             inv_rev: 0,
             inv_cache: None,

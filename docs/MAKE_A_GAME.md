@@ -200,10 +200,12 @@ s.camera = Some(Camera { fov: 70.0, ..Camera::new(eye, looked_at) }); // instead
 `sim.me()`, the player whose screen it is. Friends on 52in1 then play in one world over any network,
 each one's own character answering at once, and more controllers join on one screen: one picture with
 everybody in it, or with `s.split = true` in `screen` one each, with the camera and HUD you say for them (two side
-by side, four in quarters; the starter: `split = true` in its level).
+by side, four in quarters; the starter: `split = true` in its level). Where the player points (`spot`, `button`), each goes
+about with their own pad, and what they take comes in their own `input.raw.taken` (`pairs`).
 `join` and `leave` have defaults; `games::players::seat_color(seat)` colours your HUD;
 `sim.state.players.versus`: they play against each other (`score` ranks them).
-`play players=3 bot=true seeds=10` plays it headless. The starter seats four.
+`play players=3 bot=true seeds=10` plays it headless; `input seat=1 move=[1,0]` and `play take=12 seat=1` are the second
+player's. Both templates seat four.
 
 ## Controls: controller first, the same game on every device
 Design for a controller on a TV; keyboard and mouse play the same game, touch is an add-on.
@@ -254,7 +256,6 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
   (https://52in1.com/lib/hub/publish.md: one call checks it, the same call publishes).
 
 ## Limits today
-- Several players on one screen share its camera (no split screen).
 - Drawing from game state without an entity (`pav_view::assets::emit_asset`) is code outside `pav_core`.
 
 ## Report back

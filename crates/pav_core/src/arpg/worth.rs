@@ -1,16 +1,18 @@
 //! What a thing is worth to a hero as they are: with their skills, their passives and what they wear. It tells an upgrade
 //! from a trinket (the green frame, the find on offer, where a ring goes) and chooses for whoever nobody chooses for:
-//! the bot, a friend on the first player's screen. It is an estimate of how strong they are (what they deal in a
-//! second against how much they stand), and of what a little more of each stat would add, in shares: 0.05 is a
-//! twentieth stronger.
+//! the bot, a friend on the first player's screen. It goes by an estimate of how strong they are: what they deal in a
+//! second against how much they stand. An item is worn for the sake of it, all in all (`Worth::wearing`), so no two can
+//! each be better than the other; for the hundreds of passives, what a little more of each stat would add does.
+//! Both in shares: 0.05 is a twentieth stronger.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::combat::{monster_damage, spell_scale};
 use super::data::{Behavior, Data, SkillDef};
-use super::hero::{Hero, WeaponStats};
-use super::items::{Item, ItemStats};
+use super::hero::{Hero, WeaponStats, also_off};
+use super::items::{EquipSlot, Item};
+use super::powers::{Power, PowerKind};
 use super::skills::{Tweak, TweakField, tuned};
 use super::stats::{Base, Mods, Sheet, Stat};
 use super::tree::{Node, NodeKind};
@@ -21,52 +23,81 @@ pub const WORTHWHILE: f32 = 0.02;
 const POWER: f32 = 0.12;
 const UNSEEN: f32 = 0.02;
 
-/// What each thing adds to a hero's strength, in shares of it.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A hero's strength, and what adds to it.
+#[derive(Clone, Debug, Default)]
 pub struct Worth {
-    /// By one of each stat.
+    /// What they are made of, but for what they wear; that; and how strong it makes them.
+    made: Made,
+    worn: Vec<Option<Item>>,
+    now: f32,
+    /// What one more of each stat adds, in shares.
     stats: BTreeMap<Stat, f32>,
-    /// By one more damage a second of the weapon in hand, and one percent of its critical strikes.
-    dps: f32,
-    crit: f32,
 }
 
 /// What the estimate goes by.
+#[derive(Clone, Debug, Default)]
 struct Made {
     level: f32,
     base: Base,
     skills: Vec<SkillDef>,
     weapon: WeaponStats,
     mods: Mods,
+    powers: Vec<Power>,
+}
+
+/// A skill as it is used: what one use deals, and what its wounds go on to do; its time, its mana, and how long until the
+/// next may come.
+struct Use {
+    deals: f32,
+    time: f32,
+    mana: f32,
+    every: f32,
+    /// How much of it slows who it is done to (freezing), and opens them to more (shock).
+    holds: f32,
+    opens: f32,
 }
 
 impl Made {
+    /// But for what they wear.
     fn of(h: &Hero, d: &Data, more: &[Tweak]) -> Made {
-        let (gear, tree) = (h.gear(d), d.tree.bonus(&h.tree, &h.masteries));
-        let mut mods = gear.mods;
-        mods.merge(&tree.mods);
+        let tree = d.tree.bonus(&h.tree, &h.masteries);
+        let mut mods = tree.mods;
         mods.merge(&h.mods);
+        h.gift(d).into_iter().for_each(|gift| mods.merge(gift));
         let tweaks: Vec<Tweak> = tree.tweaks.iter().chain(more).cloned().collect();
         let bar = h.bar.iter().filter_map(|k| d.skill_id(k));
         let skills = bar.map(|id| tuned(d.skill(id), &tweaks)).collect();
-        Made { level: h.level as f32, base: h.base(), skills, weapon: gear.weapon, mods }
+        Made { level: h.level as f32, base: h.base(), skills, weapon: WeaponStats::fists(), mods, powers: tree.powers }
     }
 
-    /// What they deal in a second, doing what they can with the time and the mana there is: what strikes hardest for
-    /// the time it takes first, as often as it may be used, and the rest after it.
-    fn deals(&self, s: &Sheet) -> f32 {
+    fn wearing<'a>(mut self, worn: impl Iterator<Item = &'a Option<Item>>, d: &Data) -> Made {
+        for it in worn.flatten() {
+            let s = it.stats(d);
+            self.mods.merge(&s.mods);
+            self.powers.extend(s.power);
+            if s.aps > 0.0 {
+                self.weapon = WeaponStats { phys: s.phys, aps: s.aps, crit: s.crit, reach: s.reach, ..self.weapon };
+            }
+        }
+        self
+    }
+
+    fn power(&self, k: PowerKind) -> Option<&Power> {
+        self.powers.iter().rfind(|p| p.kind == k)
+    }
+
+    fn uses(&self, s: &Sheet) -> Vec<Use> {
         let (w, get) = (&self.weapon, |k| s.mods.get(k));
-        let mut uses: Vec<(f32, f32, f32, f32)> = Vec::new(); // damage of one, its time, its mana, how long until the next
-        let mut mana = s.mana_regen + s.mana_max * 0.02 + s.mana_on_hit * 1.5;
-        for k in self.skills.iter().filter(|k| !matches!(k.behavior, Behavior::Blink | Behavior::Call)) {
+        let share = |k| self.power(k).map_or(0.0, |p| p.a / 100.0);
+        let (echo, slams) = (share(PowerKind::EchoStrike), share(PowerKind::MeteorSlam));
+        let storm = self.power(PowerKind::StormCall).map_or(0.0, |p| p.b / 100.0 * p.a.min(2.0) * 0.7);
+        let one = |k: &SkillDef| {
             let mut hit = [0.0f32; 5];
             let el = k.element.index();
             let (speed, crit) = if k.is_attack() {
                 hit[0] = (w.phys[0] + w.phys[1]) * 0.5 + get(Stat::AddedPhys);
-                for (i, a) in [Stat::AddedFire, Stat::AddedCold, Stat::AddedLightning, Stat::AddedPoison].into_iter().enumerate()
-                {
-                    hit[i + 1] = get(a);
-                }
+                let added = [Stat::AddedFire, Stat::AddedCold, Stat::AddedLightning, Stat::AddedPoison];
+                added.into_iter().enumerate().for_each(|(i, a)| hit[i + 1] = get(a));
                 if el != 0 {
                     hit[el] += std::mem::take(&mut hit[0]);
                 }
@@ -79,10 +110,15 @@ impl Made {
                 hit[el] = (k.base[0] + k.base[1]) * 0.5 * spell_scale(self.level + learnt) + get(Stat::AddedSpell);
                 (s.cast_speed, 6.0)
             };
+            let mut el = el;
+            if let Some(p) = self.power(PowerKind::Convert) {
+                el = (p.a.max(0.0) as usize).min(4);
+                let all = hit.iter().sum();
+                hit = [0.0; 5];
+                hit[el] = all;
+            }
             let tags = k.tag_refs();
-            let dealt: f32 = hit.iter().enumerate().map(|(i, x)| x * s.damage_mult(&tags, i)).sum();
-            let crits = ((crit * s.crit_inc + s.crit_flat) / 100.0).clamp(0.0, 1.0);
-            let dealt = dealt * (1.0 + crits * (s.crit_multi - 1.0));
+            hit.iter_mut().enumerate().for_each(|(i, x)| *x *= s.damage_mult(&tags, i));
             // How many it strikes at once, or how often one.
             let wide = 1.0 + 0.6 * s.area;
             let many = match k.behavior {
@@ -98,23 +134,43 @@ impl Made {
                 Behavior::Buff => 0.5,
                 _ => wide * (k.radius / 3.0).clamp(0.6, 1.6),
             };
+            let crits = ((crit * s.crit_inc + s.crit_flat) / 100.0).clamp(0.0, 1.0);
+            let again = if k.has("melee") { echo } else { 0.0 } + if k.has("spell") { storm } else { 0.0 };
+            let slam = if matches!(k.behavior, Behavior::Slam | Behavior::Leap) { slams } else { 0.0 };
+            let many = many * (1.0 + crits * (s.crit_multi - 1.0)) * (1.0 + again + slam);
+            // The wounds: of what is dealt, by the chance of each.
+            let chance = |i: usize| (s.ailment[i] + if i == el { k.ailment } else { 0.0 }).clamp(0.0, 1.0);
+            let wounds = (hit[0] * chance(0) * 0.35 + hit[1] * chance(1) * 0.45 + hit[4] * chance(4) * 0.3) * s.ailment_inc;
+            let all: f32 = hit.iter().sum();
+            let part = |i: usize| if all > 0.0 { hit[i] / all * chance(i) } else { 0.0 };
             let channel = k.behavior == Behavior::Channel;
-            let time = if channel { k.interval.max(0.05) } else { k.time } / speed.max(0.1);
-            let cost = k.cost * s.mana_cost * if channel { k.interval.max(0.05) } else { 1.0 };
-            if cost <= 0.0 {
-                mana += k.mana_gain;
-            }
-            uses.push((dealt * many, time.max(0.05), cost, time.max(k.cooldown / s.cooldown.max(0.1))));
+            let time = (if channel { k.interval.max(0.05) } else { k.time } / speed.max(0.1)).max(0.05);
+            let mana = k.cost * s.mana_cost * if channel { time } else { 1.0 };
+            let every = time.max(k.cooldown / s.cooldown.max(0.1));
+            Use { deals: (all + wounds) * many, time, mana, every, holds: part(2), opens: part(3) }
+        };
+        let used = self.skills.iter().filter(|k| !matches!(k.behavior, Behavior::Blink | Behavior::Call));
+        used.map(one).collect()
+    }
+
+    /// What they deal in a second, doing what they can with the time and the mana there is: what strikes hardest for
+    /// the time it takes first, as often as it may be used, and the rest after it. And how much of it holds its foes.
+    fn deals(&self, s: &Sheet) -> (f32, f32) {
+        let mut uses = self.uses(s);
+        uses.sort_by(|a, b| (b.deals / b.time).total_cmp(&(a.deals / a.time)));
+        let free = self.skills.iter().filter(|k| k.cost <= 0.0).map(|k| k.mana_gain).sum::<f32>();
+        let mut mana = s.mana_regen + s.mana_max * 0.02 + s.mana_on_hit * 1.5 + free;
+        let (mut left, mut dealt, mut opens, mut holds) = (1.0f32, 0.0, 0.0, 0.0);
+        for u in uses {
+            let paid = if u.mana > 0.0 { mana / u.mana } else { f32::MAX };
+            let times = (1.0 / u.every).min(left / u.time).min(paid).max(0.0);
+            left -= times * u.time;
+            mana -= times * u.mana;
+            let d = u.deals * times;
+            (dealt, opens, holds) = (dealt + d, opens + d * u.opens, holds + d * u.holds);
         }
-        uses.sort_by(|a, b| (b.0 / b.1).total_cmp(&(a.0 / a.1)));
-        let (mut left, mut dealt) = (1.0f32, 0.0);
-        for (damage, time, cost, period) in uses {
-            let times = (1.0 / period).min(left / time).min(if cost > 0.0 { mana / cost } else { f32::MAX }).max(0.0);
-            dealt += damage * times;
-            left -= times * time;
-            mana -= times * cost;
-        }
-        dealt.max(0.1)
+        let dealt = f32::max(dealt, 0.1);
+        (dealt * (1.0 + 0.25 * opens / dealt), holds / dealt)
     }
 
     /// What it takes to fell them: blows of their level's foes, two in five of them elemental.
@@ -130,10 +186,28 @@ impl Made {
 
     fn strength(&self) -> f32 {
         let s = Sheet::compute(self.base, &self.mods);
-        let deals = self.deals(&s);
-        // (What is leeched is a little of what they deal; going faster keeps them out of harm.)
-        let stands = self.stands(&s) * (1.0 + (s.life_leech * 2.0).min(0.5));
-        deals * stands.powf(0.8) * (1.0 + 0.35 * (s.move_speed - 1.0))
+        let (deals, holds) = self.deals(&s);
+        // (What is leeched is a little of what they deal; what is frozen doesn't strike; going faster keeps them out of harm.)
+        let stands = self.stands(&s) * (1.0 + (s.life_leech * 2.0).min(0.5) + 0.5 * holds);
+        let small: f32 = SMALL.iter().map(|(k, v)| self.mods.get(*k) * v).sum();
+        let powers = self.powers.iter().filter(|p| self.served_by(p.kind, &s)).count();
+        let besides = (1.0 + small).max(0.1) * (1.0 + POWER * powers as f32) * (1.0 + 0.35 * (s.move_speed - 1.0));
+        deals * stands.powf(0.8) * besides
+    }
+}
+
+impl Made {
+    /// Whether a unique power is of use to them, of those the estimate can't put a number to. (An echo, a storm, a meteor
+    /// and one element for all are in what they deal.)
+    fn served_by(&self, k: PowerKind, s: &Sheet) -> bool {
+        use PowerKind as P;
+        match k {
+            P::EchoStrike | P::StormCall | P::MeteorSlam | P::Convert | P::BloodMagic => false,
+            P::BlockNova => s.block > 0.0,
+            P::FrostCrits => s.crit_inc > 1.2 || s.crit_flat > 2.0,
+            P::ManaShield => s.mana_max > s.life_max * 0.5,
+            _ => true,
+        }
     }
 }
 
@@ -142,12 +216,6 @@ const SMALL: &[(Stat, f32)] = &[
     (Stat::ProjectileSpeed, 0.0004),
     (Stat::DurationInc, 0.0006),
     (Stat::Thorns, 0.0004),
-    (Stat::BleedChance, 0.0015),
-    (Stat::IgniteChance, 0.0015),
-    (Stat::FreezeChance, 0.0025),
-    (Stat::ShockChance, 0.0025),
-    (Stat::PoisonChance, 0.0015),
-    (Stat::AilmentInc, 0.0006),
     (Stat::ItemRarity, 0.0006),
     (Stat::GoldFind, 0.0003),
     (Stat::XpGain, 0.0012),
@@ -161,10 +229,11 @@ const SMALL: &[(Stat, f32)] = &[
 impl Worth {
     /// To this hero, now.
     pub fn to(h: &Hero, d: &Data) -> Worth {
-        let mut m = Made::of(h, d, &[]);
+        let made = Made::of(h, d, &[]);
+        let worn = h.equipment.to_vec();
+        let mut m = made.clone().wearing(worn.iter(), d);
         let now = m.strength();
-        let more = |m: &Made| m.strength() / now - 1.0;
-        let mut out = Worth::default();
+        let mut stats = BTreeMap::new();
         for &s in Stat::ALL {
             // (Of what comes in ones, one; of the rest, a handful.)
             let whole = matches!(
@@ -174,54 +243,54 @@ impl Worth {
             let by = if whole { 1.0 } else { 5.0 };
             let was = m.mods.0.get(&s).copied();
             m.mods.add(s, by);
-            let small = SMALL.iter().find(|x| x.0 == s).map_or(0.0, |x| x.1);
-            let v = more(&m) / by + small;
+            let v = (m.strength() / now - 1.0) / by;
             match was {
                 Some(v) => drop(m.mods.0.insert(s, v)),
                 None => drop(m.mods.0.remove(&s)),
             }
             if v.abs() > 1e-6 {
-                out.stats.insert(s, v);
+                stats.insert(s, v);
             }
         }
-        let dps = (m.weapon.phys[0] + m.weapon.phys[1]) * 0.5 * m.weapon.aps;
-        let phys = m.weapon.phys;
-        m.weapon.phys = phys.map(|p| p * 1.1);
-        out.dps = more(&m) / (dps * 0.1).max(0.1);
-        m.weapon.phys = phys;
-        m.weapon.crit += 1.0;
-        out.crit = more(&m);
-        out
+        Worth { made, worn, now, stats }
     }
 
-    fn mods<'a>(&self, all: impl Iterator<Item = (&'a Stat, &'a f32)>) -> f32 {
-        all.map(|(s, v)| self.stats.get(s).copied().unwrap_or(0.0) * v).sum()
+    /// How much stronger they are with that on at `at`, in place of what is there and what else comes off for it.
+    pub fn wearing(&self, it: &Item, at: EquipSlot, d: &Data) -> f32 {
+        if self.worn.is_empty() {
+            return 0.0;
+        }
+        let also = also_off(&self.worn, d, it, at);
+        let it = Some(it.clone());
+        let on = self.worn.iter().enumerate().filter(|(i, _)| also.is_none_or(|a| a.index() != *i));
+        let on = on.map(|(i, w)| if i == at.index() { &it } else { w });
+        self.made.clone().wearing(on, d).strength() / self.now - 1.0
     }
 
-    pub fn of_stats(&self, s: &ItemStats) -> f32 {
-        let dps = (s.phys[0] + s.phys[1]) * 0.5 * s.aps;
-        self.mods(s.mods.0.iter()) + dps * self.dps + s.crit * self.crit + if s.power.is_some() { POWER } else { 0.0 }
+    /// How much stronger so much more of one stat makes them.
+    pub fn of_stat(&self, s: Stat, v: f32) -> f32 {
+        self.stats.get(&s).copied().unwrap_or(0.0) * v
     }
 
-    /// Of an item, worn.
-    pub fn of(&self, it: &Item, d: &Data) -> f32 {
-        self.of_stats(&it.stats(d))
-    }
-
-    fn of_mastery(&self, stats: &[(Stat, f32)], power: bool) -> f32 {
-        self.mods(stats.iter().map(|(s, v)| (s, v))) + if power { POWER * 0.5 } else { 0.0 }
+    fn of_stats(&self, stats: &[(Stat, f32)], power: bool) -> f32 {
+        let adds = stats.iter().map(|(s, v)| self.of_stat(*s, *v));
+        adds.sum::<f32>() + if power { POWER * 0.5 } else { 0.0 }
     }
 }
 
 impl Hero {
     /// What a passive adds: its stats, its change to a skill they use, the best of a mastery's choices.
-    fn worth_of_node(&self, d: &Data, w: &Worth, now: f32, n: &Node) -> f32 {
-        let own = w.of_mastery(&n.stats, n.power.is_some());
+    fn worth_of_node(&self, d: &Data, w: &Worth, n: &Node) -> f32 {
+        let own = w.of_stats(&n.stats, n.power.is_some());
         let skill = n.tweaks.iter().filter(|t| t.skill == "*" || self.bar.contains(&t.skill));
         let skill: Vec<Tweak> = skill.filter(|t| t.field != TweakField::Element).cloned().collect();
-        let skill = if skill.is_empty() { 0.0 } else { (Made::of(self, d, &skill).strength() / now - 1.0).max(0.0) + UNSEEN };
+        let skill = if skill.is_empty() {
+            0.0
+        } else {
+            (Made::of(self, d, &skill).wearing(self.equipment.iter(), d).strength() / w.now - 1.0).max(0.0) + UNSEEN
+        };
         let mastery = d.tree.masteries.get(&n.mastery).into_iter().flat_map(|m| &m.options);
-        own + skill + mastery.map(|(_, stats, p)| w.of_mastery(stats, p.is_some())).fold(0.0, f32::max)
+        own + skill + mastery.map(|(_, stats, p)| w.of_stats(stats, p.is_some())).fold(0.0, f32::max)
     }
 
     /// The passive to take next, for a hero no one is choosing for (the bot, a player who shares the screen): the first
@@ -231,11 +300,11 @@ impl Hero {
         if self.points() == 0 {
             return None;
         }
-        let (w, now) = (Worth::to(self, d), Made::of(self, d, &[]).strength());
+        let w = Worth::to(self, d);
         let free = |id: u32| d.tree.node(id).filter(|n| n.kind != NodeKind::Keystone && !self.tree.contains(&n.id));
         let mut known = BTreeMap::new();
         let mut value =
-            |id: u32| *known.entry(id).or_insert_with(|| d.tree.node(id).map_or(0.0, |n| self.worth_of_node(d, &w, now, n)));
+            |id: u32| *known.entry(id).or_insert_with(|| d.tree.node(id).map_or(0.0, |n| self.worth_of_node(d, &w, n)));
         let next = |id: u32| -> Vec<u32> {
             let links = d.tree.node(id).into_iter().flat_map(|n| &n.links);
             links.copied().filter(|l| free(*l).is_some_and(|n| n.kind != NodeKind::Start)).collect()
@@ -254,7 +323,7 @@ impl Hero {
             let same = |nid: &u32| t.node(*nid).is_some_and(|x| x.mastery == n.mastery);
             let used: Vec<u8> = self.masteries.iter().filter(|(nid, _)| same(nid)).map(|(_, o)| *o).collect();
             let options = (0u8..).zip(&t.masteries.get(&n.mastery)?.options).filter(|(o, _)| !used.contains(o));
-            let worth = options.map(|(o, (_, stats, p))| (w.of_mastery(stats, p.is_some()), o));
+            let worth = options.map(|(o, (_, stats, p))| (w.of_stats(stats, p.is_some()), o));
             worth.max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1))).map(|b| (*id, b.1))
         })
     }
@@ -304,7 +373,7 @@ impl Known {
 mod tests {
     use super::*;
     use crate::arpg::data::data;
-    use crate::arpg::items::{EquipSlot, RollSpec, roll_item};
+    use crate::arpg::items::{EquipSlot, RollSpec, Slot, roll_item, upgrades};
 
     fn hero(d: &Data, who: &str, level: u32) -> Hero {
         let mut h = Hero::new_character(d, who);
@@ -314,41 +383,104 @@ mod tests {
         h
     }
 
-    /// A staff for who casts, a maul for who strikes; and nothing that helps neither.
+    /// A staff for who casts, a maul for who strikes.
     #[test]
     fn each_to_their_own() {
         let d = data();
         let plain = |base: &str| Item::plain(900, d.base(base).unwrap(), 19);
         for (who, casts) in [("ysolde", true), ("kestrel", false)] {
-            let h = hero(&d, who, 19);
-            let w = Worth::to(&h, &d);
-            let (staff, maul) = (w.of(&plain("quarterstaff"), &d), w.of(&plain("mallet"), &d));
-            assert_eq!(staff > maul, casts, "{who}");
+            let w = Worth::to(&hero(&d, who, 19), &d);
+            let of = |base| w.wearing(&plain(base), EquipSlot::Weapon, &d);
+            assert_eq!(of("quarterstaff") > of("mallet"), casts, "{who}");
         }
     }
 
-    /// The shares add up to about what wearing the thing does.
+    /// A chance to freeze is of use to who deals cold, and to nobody else; as an echo of melee blows is to who strikes.
     #[test]
-    fn the_estimate_holds_for_whole_things() {
+    fn what_cannot_help_is_worth_nothing() {
         let d = data();
-        let mut rng = crate::rng::Rng::new(4);
-        for who in ["wanderer", "kestrel", "ysolde"] {
-            let h = hero(&d, who, 16);
-            let (w, now) = (Worth::to(&h, &d), Made::of(&h, &d, &[]).strength());
-            let (mut right, mut all) = (0, 0);
-            for k in 0..240 {
-                let spec = RollSpec { level: 8 + k % 14, ..Default::default() };
-                let Some(it) = roll_item(&d, &mut rng, spec, 5000 + k) else { continue };
-                let to = EquipSlot::ALL.into_iter().find(|e| e.slot() == it.slot(&d)).unwrap();
-                let said = w.of(&it, &d) - h.worn(to).map_or(0.0, |i| w.of(i, &d));
-                let mut with = h.clone();
-                with.equipment[to.index()] = Some(it);
-                let is = Made::of(&with, &d, &[]).strength() / now - 1.0;
-                if said.abs() > 0.05 && is.abs() > 0.02 {
-                    (right, all) = (right + ((said > 0.0) == (is > 0.0)) as u32, all + 1);
+        let gain = |who: &str, stat: Stat, value: f32| {
+            let h = hero(&d, who, 38);
+            let mut it = Item::plain(163, d.base("wraps").unwrap(), 38);
+            let (w, plain) = (Worth::to(&h, &d), it.clone());
+            it.mods.push(crate::arpg::items::Rolled { stat, value, affix: "x".into(), tier: 1, local: false, prefix: false });
+            w.wearing(&it, EquipSlot::Gloves, &d) - w.wearing(&plain, EquipSlot::Gloves, &d)
+        };
+        assert!(gain("kestrel", Stat::FreezeChance, 12.0).abs() < 1e-4);
+        assert!(gain("ysolde", Stat::FreezeChance, 12.0) > 0.002);
+        let echo = |who: &str| {
+            let h = hero(&d, who, 38);
+            let of = |power| {
+                let mut m = Made::of(&h, &d, &[]);
+                m.powers.extend(power);
+                m.strength()
+            };
+            of(Some(Power { kind: PowerKind::EchoStrike, a: 50.0, b: 0.0 })) / of(None)
+        };
+        assert!(echo("kestrel") > 1.15 && echo("ysolde") < 1.05, "{} {}", echo("kestrel"), echo("ysolde"));
+    }
+
+    /// Of two finds never each is better than the other: putting on what is better would go on for ever.
+    #[test]
+    fn no_two_things_are_each_better_than_the_other() {
+        use crate::arpg::items::upgrade;
+        let d = data();
+        for slot in [Slot::Weapon, Slot::Helmet, Slot::Gloves] {
+            let mut rng = crate::rng::Rng::new(1);
+            let base = hero(&d, "kestrel", 1);
+            let mut seen: Vec<(Hero, Worth, Item)> = Vec::new();
+            for k in 0..120 {
+                let spec = RollSpec {
+                    level: 1,
+                    slot: Some(slot),
+                    rarity: Some(crate::arpg::combat::Rarity::Rare),
+                    ..Default::default()
+                };
+                let a = roll_item(&d, &mut rng, spec, 100 + k).unwrap();
+                let mut me = base.clone();
+                let Some((to, _)) = upgrade(&me.equipment, &a, &d, &Worth::to(&me, &d)) else { continue };
+                me.equipment[to.index()] = Some(a.clone());
+                let w = Worth::to(&me, &d);
+                for (other, theirs, b) in &seen {
+                    let both = upgrade(&me.equipment, b, &d, &w).is_some() && upgrade(&other.equipment, &a, &d, theirs).is_some();
+                    assert!(!both, "{}: {} and {}", a.base, a.id, b.id);
                 }
+                seen.push((me, w, a));
             }
-            assert!(all > 25 && right as f32 > all as f32 * 0.9, "{who}: {right} of {all} told right");
+            assert!(seen.len() > 10, "{slot:?}: {} to choose from", seen.len());
         }
+    }
+
+    /// Whatever there is to choose from, one who wears what is better comes to an end of it, stronger each time; also with
+    /// resistances at their cap, where one thing's are worth nothing until the other's are gone.
+    #[test]
+    fn what_is_better_is_not_worse_than_what_it_replaced() {
+        let d = data();
+        let mut worn = 0;
+        for seed in 0..24 {
+            let mut rng = crate::rng::Rng::new(seed);
+            let mut h = hero(&d, ["wanderer", "kestrel", "ysolde"][seed as usize % 3], 30);
+            h.mods.add(Stat::AllRes, 60.0);
+            for k in 0..34 {
+                let spec = RollSpec { level: 20 + k % 16, rarity_bonus: 200.0, ..Default::default() };
+                h.inventory.extend(roll_item(&d, &mut rng, spec, 5000 + k));
+            }
+            let (mut steps, mut strong) = (0, Worth::to(&h, &d).now);
+            loop {
+                let w = Worth::to(&h, &d);
+                assert!(
+                    steps == 0 || w.now > strong * (1.0 + WORTHWHILE * 0.9),
+                    "seed {seed}, step {steps}: {} after {strong}",
+                    w.now
+                );
+                strong = w.now;
+                let Some((id, to)) = upgrades(&h.equipment, &h.inventory, &d, &w).first().copied() else { break };
+                h.equip(&d, id, Some(to)).unwrap();
+                steps += 1;
+                assert!(steps < 60, "seed {seed}: no end to it");
+            }
+            worn += steps;
+        }
+        assert!(worn > 60, "{worn} worn in all");
     }
 }

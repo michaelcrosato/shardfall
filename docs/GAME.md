@@ -69,8 +69,8 @@ small generators, and every system has an agent tool to build and inspect it.
   `armor`), tiers `[ilvl, min, max]`; past the last tier values grow by `grow` per level
   (percent stats cap with `grow = 0`). `local` affixes change the item itself (weapon damage,
   attack speed, crit; armour). Magic: 1-2 affixes, rare: 3-6 (max 3 per side).
-- **What is better** (`arpg/worth.rs`): a stat is worth what a little more of it adds to this hero's strength, by their own
-  skills, passives and gear. The green frame, the find on offer, where a ring goes, a friend's gear and passives on the same
+- **What is better** (`arpg/worth.rs`): this hero's strength with everything they would wear, against what they wear now, by their
+  own skills, passives and powers. The green frame, the gains under a find, the find on offer, where a ring goes, a friend's gear and passives on the same
   screen, and the bot go by it.
 - **Uniques** (`game/uniques.toml`, 19): fixed stats scaled to the drop level and a **power**.
   Powers (`arpg/powers.rs`, 16 kinds: corpse burst, frost crits, blood magic, execute, fire
@@ -100,20 +100,21 @@ small generators, and every system has an agent tool to build and inspect it.
   skill branches and a keystone; bridges between neighbours carry hybrid stats and six more
   keystones (Echoing Blades, Wind Dancer, Glass Edge, Avatar of Storm, Pyre, Avatar of Flame).
   Beyond: the Astral rings, endless, stronger ring by ring. One point per level; refund and
-  respec cost gold.
+  respec cost gold. *Choose for me* spends the points by what makes this hero strongest.
 
 ## Characters
 Three playable characters (`game/heroes.toml`), each a hero of their own (level, gear, passives,
 waypoints) waiting in the Hall of Heroes while another is played; the stash is shared. Skills
-are shared too: a character changes how a skill looks, not what it does.
+are shared too: a character changes how a skill looks, and has a gift (`gift`: stats for good, on their card).
 - **The Wanderer, the Sellsword**: the engine's procedural animation; a sword. Who a new game
-  starts as.
+  starts as. Learns faster, and has more of a flask.
 - **Kestrel the Brawler**: compact, bare-chested, mohawk; hooks. Captured boxing and karate (a
   boxer's guard, a jab-cross-roundhouse combo, a chi blast, a ground pound), fist and kick moves
-  (sweep, axe kick, flying kick, uppercut), a captured roll for a dodge.
+  (sweep, axe kick, flying kick, uppercut), a captured roll for a dodge, which is soon ready again.
 - **Ysolde the Stormcaller**: tall, hooded, robed, motes of light circling; a staff that glows.
   Captured spellwork (a spell held ready, fireball, two-handed blast, rising to call a meteor),
-  staff strikes (thrust, backhand, rising cut), a forward glide for a dodge.
+  staff strikes (thrust, backhand, rising cut), a forward glide for a dodge. Spells of hers hit twice as
+  hard and cost less.
 
 ## Monsters (G4)
 - **Genome**: body plan × proportions × parts × palette (element) × archetype (brain, skill
@@ -156,7 +157,7 @@ the track in, a boss brings its own, the town, the plaza and the trials have the
   playable character, each performing a showreel; use one to play as them.
 - **The descent**: each level is rooms and corridors generated from a seed, painted by a theme,
   with one signature mechanic and earlier ones mixed in. Find the way down; on boss levels it
-  is sealed until the boss falls (and the first time pays a passive point).
+  is sealed until the boss falls (which the first time pays a passive point).
 - **Ways down** (`game/omens.toml`, `arpg/omens.rs`; from the second level on): beside the plain way
   down lie two smaller rifts, each with an omen over it: what the next level asks (more foes, champions,
   harder blows, every foe burning, dark halls) and what it pays (finds, rarer ones, gold, experience).

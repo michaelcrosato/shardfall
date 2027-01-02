@@ -12,7 +12,9 @@
 //!
 //! A game of the hook with seats for several (`Game::SEATS`) has it with nothing to write: a
 //! controller joins the next seat and plays as the first does. The camera frames everyone, unless the
-//! game has its own; or each has a picture of their own (`Screen::split`, `pav_view::split`).
+//! game has its own; or each has a picture of their own (`Screen::split`, `pav_view::split`). Where a game's screen has
+//! things to take (`Screen::points`), each goes about among them with their own pad: on their picture, or on the first
+//! player's with a ring in their colour (`pav_ui::pointing`).
 
 use glam::{Vec2, Vec3};
 use pav_core::InputFrame;
@@ -40,6 +42,7 @@ const LEAVE_HOLD: f32 = 1.2;
 /// A local player.
 pub struct Local {
     pub seat: u32,
+    who: &'static str,
     /// Their controller (gilrs's id).
     pub pad: usize,
     leave: f32,
@@ -56,6 +59,8 @@ pub struct Couch {
     base_distance: Option<f32>,
     /// Their own cameras, in a split screen.
     pub beside: pav_view::split::Beside,
+    /// What their pads are on, of what a game's screen has to take.
+    pub pointings: pav_ui::pointing::Pointings,
 }
 
 impl Couch {
@@ -91,20 +96,23 @@ impl Couch {
             self.base_distance = None;
             return said;
         }
-        // Joining.
+        // The world is another than they came into (a reset, another place of the pavilion's): they come along.
+        let level = game.and_then(|g| g.hero.as_ref()).map_or(1, |h| h.level);
+        for (seat, who) in self.players.iter().map(|p| (p.seat, p.who)).filter(|(s, _)| !now.seats.iter().any(|n| n.0 == *s)) {
+            seat_in(host, seat, who, level);
+        }
+        // Joining. (The press that does it is no roll as well.)
+        let mut joined = Vec::new();
         for pad in pads.iter().filter(|p| self.waiting.contains(&p.id)) {
             let wants = pad.taps.iter().any(|b| matches!(b, Pad::Cross | Pad::Options));
             let open = SEATS.iter().filter(|(s, _)| *s < most);
-            let Some(&(seat, character)) = open.into_iter().find(|(s, _)| !self.players.iter().any(|p| p.seat == *s)) else {
+            let Some(&(seat, who)) = open.into_iter().find(|(s, _)| !self.players.iter().any(|p| p.seat == *s)) else {
                 break;
             };
             if allowed && wants {
-                let level = game.and_then(|g| g.hero.as_ref()).map(|h| h.level).unwrap_or(1);
-                host.exec(move |sim| {
-                    sim.join(seat, character);
-                    sim.set_party_level(seat, level);
-                });
-                self.players.push(Local { seat, pad: pad.id, leave: 0.0, aim: Vec2::Y });
+                seat_in(host, seat, who, level);
+                self.players.push(Local { seat, who, pad: pad.id, leave: 0.0, aim: Vec2::Y });
+                joined.push(seat);
                 said.push(pav_core::t!("couch.joined", player = seat as i64 + 1));
             }
         }
@@ -130,10 +138,22 @@ impl Couch {
             let feet = place(now, p.seat);
             let seat = p.seat;
             let rig = self.beside.rig(seat).unwrap_or(rig);
-            match allowed {
+            match allowed && !joined.contains(&seat) {
                 true => {
                     let mut input = local_input(st, &pad.taps, rig, feet, &mut p.aim, game.is_some());
-                    input.raw.look = if game.is_some() { Vec2::ZERO } else { crate::input::turned(st.right, dt) };
+                    if game.is_none() {
+                        input.raw.look = crate::input::turned(st.right, dt);
+                        // (The D-pad is the way from one to the next.)
+                        let own = now.beside.iter().find(|b| b.0 == seat).map_or(&now.hud.screen, |b| &b.1.hud.screen);
+                        if let Some(s) = own.as_ref().filter(|s| s.menu.is_none()) {
+                            let dpad = st.dpad();
+                            if s.points && dpad != Vec2::ZERO {
+                                (input.held, input.pressed) =
+                                    (input.held & !buttons::INTERACT, input.pressed & !buttons::INTERACT);
+                            }
+                            self.pointings.entry(seat).or_default().by_pad(s, &mut input, dpad + st.left, dt);
+                        }
+                    }
                     host.shared.steer(seat, input);
                 }
                 false => host.shared.rest(seat),
@@ -159,6 +179,7 @@ impl Couch {
 
     fn remove(&mut self, seat: u32, host: &SimHost) {
         self.players.retain(|p| p.seat != seat);
+        self.pointings.remove(&seat);
         host.shared.rest(seat);
         host.exec(move |sim| sim.leave(seat));
     }
@@ -242,6 +263,16 @@ impl Couch {
             );
         }
     }
+}
+
+/// Puts a local player into the world, unless they are there.
+fn seat_in(host: &SimHost, seat: u32, who: &'static str, level: u32) {
+    host.exec(move |sim| {
+        if !sim.seated(seat) {
+            sim.join(seat, who);
+            sim.set_party_level(seat, level);
+        }
+    });
 }
 
 /// How many can play here on one screen: Shardfall's party (not in a trial), or as many as a
@@ -365,6 +396,70 @@ mod tests {
         couch.frame(&walk[..1], &f, &host, &rig, 1.78, 0.1, true);
         assert_eq!(now(&host).seats.iter().map(|s| s.0).collect::<Vec<_>>(), [0, 1]);
     }
+    /// The world starts over under them (Reset scene, another place): they are in it again, and no more than once.
+    #[test]
+    fn a_reset_does_not_lose_who_plays_along() {
+        for scene in ["town", "starter"] {
+            let host = SimHost::start(pav_core::Sim::new(scene, 1).unwrap());
+            let (mut couch, rig) = (Couch::default(), CameraRig::default());
+            let pad = |taps: &[Pad]| [ExtraPad { id: 7, taps: taps.to_vec(), state: Default::default() }];
+            let seats = |host: &SimHost| host.query(|sim| sim.frame()).unwrap().seats.iter().map(|s| s.0).collect::<Vec<_>>();
+            let now = |host: &SimHost| host.query(|sim| sim.frame()).unwrap();
+            couch.frame(&pad(&[Pad::Cross]), &now(&host), &host, &rig, 1.78, 0.1, true);
+            assert_eq!(seats(&host), [0, 1], "{scene}");
+            host.exec(|sim| sim.reset().unwrap());
+            let empty = now(&host);
+            (0..3).for_each(|_| drop(couch.frame(&pad(&[]), &empty, &host, &rig, 1.78, 0.1, true)));
+            assert_eq!(seats(&host), [0, 1], "{scene}: back, and once");
+        }
+    }
+
+    /// A game where nobody walks, two at one screen: the second's own pad goes among the stones and turns one.
+    #[test]
+    fn a_second_pad_takes_what_it_is_on() {
+        let host = SimHost::start(pav_core::Sim::new("pairs", 1).unwrap());
+        let (mut couch, mut rig) = (Couch::default(), CameraRig::default());
+        let pad = |taps: &[Pad], held: &[Pad]| {
+            [ExtraPad { id: 7, taps: taps.to_vec(), state: crate::input::PadState { held: held.to_vec(), ..Default::default() } }]
+        };
+        let now = |host: &SimHost| host.query(|sim| sim.frame()).unwrap();
+        let ctx = egui::Context::default();
+        pav_ui::fonts::install_embedded(&ctx, "en", &[]);
+        let mut first = pav_ui::pointing::Pointing::default();
+        let mut frame = |couch: &mut Couch, taps: &[Pad], held: &[Pad]| {
+            let f = now(&host);
+            couch.frame(&pad(taps, held), &f, &host, &rig, 1.78, 0.1, true);
+            rig.snap(f.focus);
+            let vp = rig.view_proj(1.78);
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let (ctx, s) = (ui.ctx().clone(), f.hud.screen.as_ref().unwrap());
+                let part = pav_ui::screen::Part::whole(&ctx);
+                pav_ui::screen::draw(&ctx, &part, s, None, &part.projector(vp), &mut first, None);
+                pav_ui::screen::marks(&ctx, &part, s, &first, &mut couch.pointings, crate::round::seat_color);
+            });
+            out.textures_delta.clear();
+            let others = host.shared.others();
+            host.exec(move |sim| {
+                others.iter().for_each(|(seat, i)| sim.steer(*seat, *i));
+                sim.step(&InputFrame::default());
+            });
+        };
+        frame(&mut couch, &[Pad::Cross], &[]);
+        (0..2).for_each(|_| frame(&mut couch, &[], &[]));
+        let on = couch.pointings[&1].on();
+        frame(&mut couch, &[], &[Pad::Right]);
+        frame(&mut couch, &[], &[]);
+        let to = couch.pointings[&1].on();
+        assert!(to != on && to >= 10, "from {on} to {to}");
+        frame(&mut couch, &[Pad::Cross], &[]);
+        let up = host.query(|sim| sim.play().unwrap().status(sim)["up"].clone()).unwrap();
+        assert_eq!(up, serde_json::json!([to - 10]), "the stone they were on is turned");
+    }
+
     /// Friends who go apart are all in the picture, as far as it draws back; who goes farther is back beside the hero.
     #[test]
     fn friends_on_one_screen_are_all_in_its_picture() {
