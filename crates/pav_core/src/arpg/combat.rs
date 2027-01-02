@@ -76,6 +76,16 @@ impl Damage {
         }
         self
     }
+    /// What it is to whoever it strikes. (Of the level's own, `mechanics::hazard`, a keg's throws them back.)
+    pub fn blow(&self) -> Blow {
+        match (self.source, self.main_element()) {
+            (Some(_), _) => Blow::Skill(self.skill),
+            (None, Element::Fire) if self.knockback > 0.0 => Blow::Keg,
+            (None, Element::Fire) => Blow::Lava,
+            _ => Blow::Spikes,
+        }
+    }
+
     /// The element doing the most damage (for colours and sounds).
     pub fn main_element(&self) -> Element {
         let mut best = 0;
@@ -86,6 +96,20 @@ impl Damage {
         }
         Element::ALL[best]
     }
+}
+
+/// What a hurt came from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Blow {
+    /// Somebody's skill, by its number.
+    Skill(u16),
+    /// What a blow left and goes on by itself: bleeding (0), fire (1) or poison (4).
+    Wound(u8),
+    /// The level's own.
+    #[default]
+    Spikes,
+    Lava,
+    Keg,
 }
 
 /// Damage over time: damage per second and seconds left.
@@ -159,6 +183,9 @@ pub struct Cast {
     /// Channels: pulses so far, and the button that keeps it going (the hero's).
     #[serde(default)]
     pub pulses: u32,
+    /// When the next pulse is due.
+    #[serde(default)]
+    pub next: f32,
     #[serde(default)]
     pub button: u32,
 }
@@ -203,8 +230,13 @@ pub struct Actor {
     pub affixes: Vec<String>,
     /// Does not move or get knocked around (kegs, totems, bosses resist).
     pub immovable: bool,
-    /// Last attacker (kill credit) and the tick of the last damage.
+    /// Last attacker (kill credit) and what it struck with.
     pub last_hit: Option<EntityId>,
+    #[serde(default)]
+    pub last_blow: Blow,
+    /// A hero who fell last fell to them (their name; none for the level's own), and to this.
+    #[serde(default)]
+    pub fell_to: Option<(String, Blow)>,
     /// When a hero was last told there is no mana (`Game::time`).
     #[serde(default = "never")]
     pub warned: f32,
@@ -267,6 +299,8 @@ impl Actor {
             affixes: Vec::new(),
             immovable: false,
             last_hit: None,
+            last_blow: Blow::default(),
+            fell_to: None,
             warned: never(),
             powers: Vec::new(),
             tweaks: Vec::new(),

@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::Device;
 use crate::arpg_items::GameUi;
 use crate::arpg_ui::{Projector, hud};
-use crate::pointing::{Hit, Pointing};
+use crate::pointing::{Hit, Pointing, Pointings};
 use crate::touch::{Touch, View};
 
 /// Passes per frame: windows size themselves from the pass before.
@@ -29,6 +29,8 @@ pub struct Headless {
     pub game: GameUi,
     pub touch: Touch,
     pub pointing: Pointing,
+    /// Where the others are on theirs, in a split screen.
+    pub others: Pointings,
     pub device: Device,
     /// The plaza's Language window (`ui open=language`).
     pub language: bool,
@@ -224,7 +226,7 @@ impl Headless {
                 if let Some(s) = &hud_lines.screen {
                     let (proj, q) = (part.projector(vp), &mut self.pointing);
                     let took = crate::screen::draw(&ctx, &part, s, s.menu.as_ref(), &proj, q, input.hover);
-                    crate::screen::draw_beside(&ctx, beside);
+                    crate::screen::draw_beside(&ctx, beside, &mut self.others);
                     if pass == PASSES {
                         choice = took;
                     }
@@ -258,7 +260,7 @@ impl Headless {
                     let covered = self.game.any_open();
                     let own = crate::touch::hook_buttons(hud_lines);
                     let look = hud_lines.screen.as_ref().is_some_and(|s| s.mouse_look);
-                    let find = game.and_then(|g| self.game.find_name(g));
+                    let find = game.and_then(|g| self.game.on_offer(g));
                     let points_only = hud_lines.screen.as_ref().is_some_and(|s| s.points);
                     let view =
                         View { game, auto_attack: true, map_hidden, points, find, covered, hints: false, own, look, points_only };

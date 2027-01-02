@@ -4,8 +4,9 @@
 //! for games with somebody to walk.
 //!
 //! What makes it one: `player = false` in the level, and in `screen` the things to take, each
-//! with a number (`spot`, `button`), which comes back in `pre` as `input.raw.taken`. The rest is
-//! like any game: to start from it, follow `docs/MAKE_A_GAME.md` with this file's name.
+//! with a number (`spot`, `button`), which comes back in `pre` as `input.raw.taken`. Up to four play it
+//! together: on one screen each goes about with a pad of their own, and takes what their ring is on. The
+//! rest is like any game: to start from it, follow `docs/MAKE_A_GAME.md` with this file's name.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -165,6 +166,7 @@ impl Pairs {
 impl Game for Pairs {
     const KEY: &'static str = "pairs";
     const MODELS: &'static str = include_str!("pairs.models.json");
+    const SEATS: u32 = 4;
 
     fn pre(&mut self, sim: &mut Sim, input: &InputFrame, _dt: f32, events: &mut Vec<SimEvent>) -> BTreeMap<EntityId, InputFrame> {
         if self.outcome != Outcome::Playing {
@@ -173,13 +175,16 @@ impl Game for Pairs {
             }
             return BTreeMap::new();
         }
-        match input.raw.taken {
-            0 => {}
-            PEEK if self.peek.is_none() && self.up.is_empty() => {
-                self.peek = Some(self.rules.peek);
-                self.seen = (0..self.stones.len()).collect();
+        // (What anybody takes: they turn the stones together, two at a time between them.)
+        for taken in sim.players().iter().map(|p| p.input.raw.taken) {
+            match taken {
+                0 => {}
+                PEEK if self.peek.is_none() && self.up.is_empty() => {
+                    self.peek = Some(self.rules.peek);
+                    self.seen = (0..self.stones.len()).collect();
+                }
+                n => self.turn(sim, n.saturating_sub(STONE) as usize, events),
             }
-            n => self.turn(sim, n.saturating_sub(STONE) as usize, events),
         }
         BTreeMap::new()
     }

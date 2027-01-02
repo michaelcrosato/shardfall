@@ -165,8 +165,8 @@ pub struct View<'a> {
     pub map_hidden: bool,
     /// Unspent passive points (a badge on the bag).
     pub points: u32,
-    /// The find on offer (`GameUi::find_name`): the use button wears it while nothing is in reach.
-    pub find: Option<(String, Color32)>,
+    /// The find on offer (`GameUi::on_offer`): the use button wears it while nothing is in reach.
+    pub find: Option<crate::arpg_items::Find>,
     /// A window or menu covers the game: only the corner buttons show.
     pub covered: bool,
     /// The player is new to a touch screen: what each hand does is written beside it, until it
@@ -636,12 +636,13 @@ impl Touch {
                 Some(g) => {
                     self.game_fan(&p, g, v, &fan, &mut placed);
                     if v.hints && !self.cast && self.moved {
-                        let at = c - EVec2::new(20.0 * k, 178.0 * k);
+                        // (Beside the fan: over it lies the map.)
+                        let at = c - EVec2::new(182.0 * k, 66.0 * k);
                         let font = FontId::proportional(16.0 * k);
                         crate::arpg_ui::text(
                             &p,
                             at,
-                            Align2::CENTER_BOTTOM,
+                            Align2::RIGHT_CENTER,
                             pav_core::t!("touch.hint.skills"),
                             font,
                             Color32::WHITE,
@@ -778,14 +779,19 @@ impl Touch {
             p.rect_filled(rect, 19.0 * k, Color32::from_rgba_unmultiplied(255, 214, 140, alpha));
             p.text(rect.center(), Align2::CENTER_CENTER, what, FontId::proportional(15.0 * k), Color32::from_rgb(30, 22, 12));
             placed.push(Placed { control: Control::Use, rect, round: false, top: false });
-            if let Some((name, color)) = v.find.as_ref().filter(|_| g.near.is_none()) {
-                // (Over its button, as far left as it has to go to be read whole, smaller if there isn't the room.)
-                let wide = p.layout_no_wrap(name.clone(), FontId::proportional(14.0 * k), *color).size().x;
-                let left = p.clip_rect().left() + 8.0;
-                let fit = ((p.clip_rect().right() - 8.0 - left) / wide.max(1.0)).min(1.0);
-                let right = rect.right().max(left + wide * fit);
-                let at = Pos2::new(right, rect.top() - 6.0 * k);
-                crate::arpg_ui::text(p, at, Align2::RIGHT_BOTTOM, name, FontId::proportional(14.0 * k * fit), *color);
+            // (Over its button, what it is and what it gives, as far left as it has to go to be read whole, smaller if
+            // there isn't the room.)
+            for f in v.find.iter().filter(|_| g.near.is_none()) {
+                let gives = f.gives.iter().rev().map(|l| (l, 12.5, crate::arpg_items::GIVES));
+                for (i, (text, size, color)) in gives.chain([(&f.name, 14.0, f.color)]).enumerate() {
+                    let up = 5.0 + 15.5 * i as f32;
+                    let font = |fit: f32| FontId::proportional(size * k * fit);
+                    let wide = p.layout_no_wrap(text.clone(), font(1.0), color).size().x;
+                    let left = p.clip_rect().left() + 8.0;
+                    let fit = ((p.clip_rect().right() - 8.0 - left) / wide.max(1.0)).min(1.0);
+                    let at = Pos2::new(rect.right().max(left + wide * fit), rect.top() - up * k);
+                    crate::arpg_ui::text(p, at, Align2::RIGHT_BOTTOM, text, font(fit), color);
+                }
             }
         }
     }

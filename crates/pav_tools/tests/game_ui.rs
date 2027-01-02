@@ -294,10 +294,18 @@ fn a_better_find_is_worn_with_one_press() {
         |s: &Session, id: u64| s.sim.state.game.as_ref().unwrap().hero.equipment.iter().flatten().any(|i| i.id as u64 == id);
     assert!(worn(&s, id), "the click wears it");
     assert!(offer(&call(&mut s, "ui", json!({})).unwrap(), &name).is_none(), "and the offer is gone");
-    // On a phone it is the use button, with the item's name over it.
+    // On a phone it is the use button, with the item's name over it, and what it gives: of all it has, what counts most.
     let (id, name) = find(&mut s, "helmet");
     let r = call(&mut s, "ui", json!({"device": "touch", "width": 390, "height": 844})).unwrap();
     assert!(words(&r).iter().any(|t| t["text"].as_str().is_some_and(|t| t.contains(name.as_str()))), "{r}");
+    let gains = {
+        let g = s.sim.state.game.as_ref().unwrap();
+        let it = g.hero.inventory.iter().find(|i| i.id as u64 == id).unwrap();
+        let mods = it.stats(&pav_core::arpg::data::data()).mods;
+        mods.0.iter().map(|(s, v)| pav_core::arpg::stats::describe(*s, *v)).collect::<Vec<_>>()
+    };
+    let told = words(&r).iter().filter(|t| gains.iter().any(|g| t["text"] == *g)).count();
+    assert_eq!(told, gains.len().min(2), "{gains:?}: {r}");
     let button = r["controls"].as_array().unwrap().iter().find(|c| c["control"] == "Use").expect("a button");
     let at = [button["rect"][0].as_f64().unwrap() + 8.0, button["rect"][1].as_f64().unwrap() + 8.0];
     call(&mut s, "ui", json!({"device": "touch", "width": 390, "height": 844, "click": at})).unwrap();
@@ -837,4 +845,22 @@ fn friends_at_one_machine_have_a_picture_each() {
     assert!(left.0 > 10 && left.1 == 0 && right.1 > 10 && right.0 == 0, "left {left:?}, right {right:?}");
     call(&mut s, "camera", json!({"eye": [0, 20, 20], "at": [0, 0, 0]})).unwrap();
     assert_eq!(huds(&mut s).len(), 1);
+}
+
+/// What is asked for on one device names its own buttons, whatever was asked for before it.
+#[test]
+fn the_words_are_the_devices_own() {
+    let _one = serial();
+    let mut s = Session::new("level/1", 1).unwrap();
+    s.step(5);
+    let g = s.sim.state.game.as_mut().unwrap();
+    g.tell(pav_core::lines::marked("msg.level_up", &[("level", 2.into()), ("count", 1.into())]), 60.0);
+    let mut said = |device: &str| {
+        let r = call(&mut s, "ui", json!({"device": device, "width": 390, "height": 844})).unwrap();
+        texts(&r["hud"]).into_iter().filter(|t| t.len() > 12).collect::<Vec<_>>()
+    };
+    for device in ["touch", "pad", "mouse", "touch"] {
+        assert_eq!(said(device), said(device), "{device}");
+    }
+    assert!(said("mouse") != said("pad") && said("pad") != said("touch"), "{:?} {:?}", said("mouse"), said("pad"));
 }

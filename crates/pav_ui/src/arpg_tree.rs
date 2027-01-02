@@ -368,6 +368,10 @@ impl TreeUi {
                             let points = RichText::new(t!("tree.points", count = inv.points)).size(24.0).strong();
                             ui.label(points.color(if some { gold } else { Color32::from_white_alpha(170) }));
                         });
+                    // (For whoever would rather play than read two hundred of them.)
+                    if some && ui.button(RichText::new(t!("tree.for_me")).strong()).clicked() {
+                        out.push(GameCmd::Learn);
+                    }
                     ui.label(RichText::new(t!("tree.allocated", count = inv.tree.len())).color(Color32::from_white_alpha(170)));
                     ui.separator();
                     if mouse {

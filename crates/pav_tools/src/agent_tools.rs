@@ -254,8 +254,11 @@ pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
     bot.shops = crate::tools::get_bool(a, "town", true)?;
     let snapshot = |s: &Session| {
         let g = s.sim.state.game.as_ref().unwrap();
-        (g.place, s.sim.state.tick, g.hero.kills, g.hero.deaths, g.hero.level, g.hero.gold)
+        (g.place, s.sim.state.tick, g.hero.kills, g.hero.deaths, g.hero.level)
     };
+    // (What came in and what went out: a poor floor and a rich one with a purchase after it aren't the same.)
+    let gold = |s: &Session| s.sim.state.game.as_ref().map_or(0, |g| g.hero.gold) as i64;
+    let (mut purse, mut flow, mut town) = (gold(s), [0i64; 2], 0u64);
     let omen_of = |s: &Session| s.sim.state.game.as_ref().and_then(|g| g.omen_here(&data()).map(|o| o.key.clone()));
     let mut omen = omen_of(s);
     let mut start = snapshot(s);
@@ -286,6 +289,9 @@ pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
         let f = bot.input(&s.sim);
         s.sim.step(&f);
         let now = snapshot(s);
+        let d = gold(s) - std::mem::replace(&mut purse, gold(s));
+        flow[(d < 0) as usize] += d.abs();
+        town += (now.0 == Place::Town) as u64;
         // (What it does in town between two levels counts to the one it goes back to.)
         if now.0 != start.0 && now.0 != Place::Town {
             let ticks = now.1 - start.1;
@@ -297,8 +303,11 @@ pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
                 "deaths": now.3 - start.3,
                 "damage_taken": bot.stats.damage_taken - dmg0,
                 "hero_level": [start.4, now.4],
-                "gold": now.5.saturating_sub(start.5),
+                "gold_in": flow[0],
+                "gold_out": flow[1],
+                "town_minutes": round3((town as f64 / hz / 60.0) as f32),
             }));
+            (flow, town) = ([0; 2], 0);
             dmg0 = bot.stats.damage_taken;
             start = now;
             if let Place::Level(n) = now.0 {

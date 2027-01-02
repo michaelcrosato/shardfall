@@ -4,7 +4,7 @@ use egui::{Align2, Color32, FontId, Rect, RichText, Shape, Stroke, Vec2 as EVec2
 use pav_core::games::screen::{Anchor, Draw, Menu, Place, Screen};
 
 use crate::arpg_ui::{Projector, text};
-use crate::pointing::Pointing;
+use crate::pointing::{Pointing, Pointings};
 
 const WHOLE: &str = "game_screen";
 
@@ -72,14 +72,18 @@ pub fn prompts(ctx: &egui::Context, part: &Part, prompts: &[(String, String)]) {
 
 /// Another player's picture in a split screen: what is on it, through which camera, and where it is (pixels).
 pub struct Beside<'a> {
+    pub seat: u32,
     pub hud: &'a pav_core::frame::HudFrame,
     pub vp: glam::Mat4,
     pub part: [u32; 4],
 }
 
-/// The others' screens in a split screen, and the seams between all of them. (Their menus and buttons are the first
-/// player's to use, and only there.)
-pub fn draw_beside(ctx: &egui::Context, others: &[Beside]) {
+/// The others' screens in a split screen, each with what their own pad is on, and the seams between all of them. (A menu
+/// is the first player's to use, and only there.)
+pub fn draw_beside(ctx: &egui::Context, others: &[Beside], pointings: &mut Pointings) {
+    // (They play on pads, whatever the first has.)
+    let (device, style) = crate::controls::current();
+    crate::controls::set_current(crate::Device::Gamepad, style);
     for (k, o) in others.iter().enumerate() {
         let part = Part::of(ctx, k + 1, o.part);
         let (p, proj) = (part.painter(ctx), part.projector(o.vp));
@@ -88,9 +92,10 @@ pub fn draw_beside(ctx: &egui::Context, others: &[Beside]) {
             text(&p, at, Align2::LEFT_TOP, line, FontId::monospace(18.0), Color32::WHITE);
         }
         if let Some(s) = &o.hud.screen {
-            draw(ctx, &part, s, None, &proj, &mut Pointing::default(), None);
+            draw(ctx, &part, s, None, &proj, pointings.entry(o.seat).or_default(), None);
         }
     }
+    crate::controls::set_current(device, style);
     let seams = ctx.layer_painter(layer("game_screen_seams"));
     for o in others {
         let [x, y, w, h] = o.part.map(|v| v as f32 / ctx.pixels_per_point());
@@ -100,6 +105,14 @@ pub fn draw_beside(ctx: &egui::Context, others: &[Beside]) {
                 seams.line_segment([a, b], Stroke::new(4.0, Color32::BLACK));
             }
         }
+    }
+}
+
+/// Where the others who play on the first player's screen are among its buttons: a ring each, in their colour.
+pub fn marks(ctx: &egui::Context, part: &Part, s: &Screen, shown: &Pointing, others: &mut Pointings, color: fn(u32) -> Color32) {
+    if s.points && s.menu.is_none() {
+        let p = part.painter(ctx);
+        others.iter_mut().enumerate().for_each(|(n, (seat, q))| q.mark(&p, s, shown, part.scale(), n, color(*seat)));
     }
 }
 

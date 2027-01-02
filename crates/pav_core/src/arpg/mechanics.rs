@@ -484,10 +484,26 @@ pub(crate) fn update_level(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Ve
             }));
             sim.spawn(Spawn::new("~beacon", at + Vec3::Y * 7.0).visual(v));
             events.push(SimEvent::Blast { pos: at, element: 3 });
-            g.say(crate::t!("msg.boss_slain", boss = lv.boss_name.clone()), 3.5);
+            let slain = crate::t!("msg.boss_slain", boss = lv.boss_name.clone());
+            for m in 0..g.party.len() {
+                g.with_member(sim, m, |g, _| conquered(g, &slain, lv.depth));
+            }
+            conquered(g, &slain, lv.depth);
         }
     }
     g.level = Some(lv);
+}
+
+/// The guardian is down, and a hero is told. The first time, it is worth a passive point for good.
+fn conquered(g: &mut Game, slain: &str, depth: u32) {
+    g.tell(slain, 3.0);
+    // (Who has gone on past it before has theirs.)
+    if depth >= g.hero.max_depth && depth > g.hero.guardian {
+        g.hero.guardian = depth;
+        g.hero.bonus_points += 1;
+        g.inv_changed();
+        g.tell(crate::t!("msg.boss_point"), 4.0);
+    }
 }
 
 /// Whoever falls through the floor: monsters are gone (the nearest hero gets the credit), a hero
@@ -1020,10 +1036,6 @@ pub(crate) fn use_exit(g: &mut Game, omen: Option<String>) -> Result<(), String>
         return Err(crate::t!("error.sealed", boss = lv.boss_name.clone()));
     }
     let next = lv.depth + 1;
-    if lv.has_boss && next > g.hero.max_depth {
-        g.hero.bonus_points += 1;
-        g.say(crate::t!("msg.boss_point"), 3.0);
-    }
     g.new_depth |= next > g.hero.max_depth;
     g.hero.max_depth = g.hero.max_depth.max(next);
     g.inv_changed();

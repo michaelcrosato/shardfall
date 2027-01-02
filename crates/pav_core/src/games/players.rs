@@ -68,8 +68,9 @@ pub fn joined(a: &InputFrame, b: &InputFrame) -> Option<InputFrame> {
     }
     let mut both = *b;
     if does(a) {
-        // (With the aim it was made with.)
+        // (With the aim it was made with, and the way they were going: a dodge goes there.)
         (both.pressed, both.cmd, both.aim) = (a.pressed, a.cmd, a.aim.or(b.aim));
+        (both.move_dir, both.vertical, both.raw.left) = (a.move_dir, a.vertical, a.raw.left);
         (both.raw.menu, both.raw.choice, both.raw.turn, both.raw.taken) = (a.raw.menu, a.raw.choice, a.raw.turn, a.raw.taken);
     } else {
         both.aim = b.aim.or(a.aim);
@@ -264,6 +265,15 @@ impl Sim {
             .collect();
         self.viewer = me;
         inputs
+    }
+
+    /// Whether somebody plays in this seat, if only waiting to get up again.
+    pub fn seated(&self, seat: u32) -> bool {
+        let p = &self.state.players;
+        match &self.state.game {
+            Some(g) => g.seat == seat || g.party.iter().any(|m| m.seat == seat),
+            None => p.first == seat || p.others.iter().any(|o| o.seat == seat),
+        }
     }
 
     /// Everyone's seat and character where several play, in any game.

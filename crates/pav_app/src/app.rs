@@ -275,6 +275,7 @@ pub struct App {
 impl App {
     fn new(mut settings: Settings) -> Self {
         let in_round = crate::hub::active();
+        crate::save::page_of(&settings.scene);
         let mut round_game = None;
         if in_round {
             // A session opens straight into the round: the round's world replaces this one
@@ -1908,6 +1909,8 @@ impl App {
         let toast = self.toast.as_ref().filter(|(_, t)| t.elapsed().as_secs_f32() < 3.0).map(|(m, _)| m.clone());
         // (A game of the hook owns its screen: nothing of the pavilion's goes over it.)
         let hook = curr.hud.play.is_some();
+        let home = self.settings.scene.split('/').next().unwrap_or_default();
+        let guest = self.round.is_none() && pav_core::games::find(home).is_none();
         let card_visible = !studio_active && !hook && self.hud.card_visible();
         // (Not in a 52in1 round: the hub's card has said how to play, and a moment's fresh page
         // lasts about as long as the guide would, covering the life orb throughout.)
@@ -1945,6 +1948,7 @@ impl App {
             raw.focused = true;
         }
         let padnav = &self.padnav;
+        let mut others = std::mem::take(&mut self.couch.pointings);
         let couch = &self.couch;
         let couch_allowed = self.round.is_none() && !self.menu_open;
         let pad_style = self.prefs.pad_style;
@@ -1967,7 +1971,7 @@ impl App {
         let view_proj = self.rig.view_proj(w as f32 / h.max(1) as f32);
         let views = self.couch.beside.views(&curr, window);
         let beside: Vec<_> = (curr.beside.iter().zip(views))
-            .map(|((_, f), (vp, part))| pav_ui::screen::Beside { hud: &f.hud, vp, part })
+            .map(|((seat, f), (vp, part))| pav_ui::screen::Beside { seat: *seat, hud: &f.hud, vp, part })
             .collect();
         let mut root = Root {
             sim: &mut self.sim_config,
@@ -2092,7 +2096,7 @@ impl App {
                 if !title_up {
                     let own = pav_ui::touch::hook_buttons(hud_ctx.hud);
                     let look = mouse_look;
-                    let find = game.and_then(|g| game_ui.find_name(g));
+                    let find = game.and_then(|g| game_ui.on_offer(g));
                     let points_only = hud_ctx.hud.screen.as_ref().is_some_and(|s| s.points);
                     let view = crate::touch::View {
                         game,
@@ -2124,7 +2128,10 @@ impl App {
                 let mouse = (device == crate::input::Device::KeyboardMouse).then(|| egui::pos2(cursor.x, cursor.y) / ppp);
                 let (proj, menu) = (own.projector(view_proj), s.menu.as_ref().filter(|_| round.is_none()));
                 game_choice = pav_ui::screen::draw(&ctx, &own, s, menu, &proj, pointing, mouse).or(game_choice);
-                pav_ui::screen::draw_beside(&ctx, &beside);
+                if beside.is_empty() {
+                    pav_ui::screen::marks(&ctx, &own, s, pointing, &mut others, crate::round::seat_color);
+                }
+                pav_ui::screen::draw_beside(&ctx, &beside, &mut others);
             }
             if let Some(d) = hud_ctx.hud.drive.as_ref().filter(|_| !menu_open) {
                 pav_ui::drive::gear(&ctx, d, touch_ui);
@@ -2210,6 +2217,7 @@ impl App {
                     device,
                     scene: &scene_name,
                     hook: hook.then_some(&hud_ctx.hud.prompts[..]),
+                    guest,
                     hero,
                     in_hub,
                     hub: hub_settings,
@@ -2231,6 +2239,7 @@ impl App {
             }
         });
         self.menu_page = menu_page;
+        self.couch.pointings = others;
         self.game_choice = self.game_choice.take().or(game_choice);
         if prefs != self.prefs {
             self.prefs = prefs;

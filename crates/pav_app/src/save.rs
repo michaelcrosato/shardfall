@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use pav_core::arpg::GameFrame;
 use pav_core::arpg::hero::Hero;
@@ -244,9 +245,20 @@ pub fn replace() {
     WAITING.lock().unwrap().remove(&HERO.0);
 }
 
-/// Where a game of `pav_core::games` keeps its own (`Game::keep`): `<key>_save`.
+/// The page is Shardfall's, and a game of `pav_core::games` is opened in its pavilion.
+static VISITED: AtomicBool = AtomicBool::new(false);
+
+/// What opens with this scene: a game of the hook's own page, or Shardfall's.
+pub fn page_of(scene: &str) {
+    let key = scene.split('/').next().unwrap_or_default();
+    VISITED.store(pav_core::games::find(key).is_none(), Ordering::Relaxed);
+}
+
+/// Where a game of `pav_core::games` keeps its own (`Game::keep`): `<key>_save`; opened in Shardfall among Shardfall's,
+/// for 52in1 carries the saves a page names, and each begins with its own game's name.
 fn kept(key: &str) -> Slot {
-    Slot(format!("{key}_save").into())
+    let of = if VISITED.load(Ordering::Relaxed) { "shardfall_" } else { "" };
+    Slot(format!("{of}{key}_save").into())
 }
 
 /// Saves the running game's hero, where it is the player's own, a run's best, or what a `games`
@@ -275,7 +287,9 @@ static LAST: Mutex<(String, String)> = Mutex::new((String::new(), String::new())
 /// Puts what was saved into a freshly built game scene: the player's hero, a run's best.
 pub fn restore_into(sim: &mut pav_core::Sim) -> Option<u32> {
     if let Some(g) = &mut sim.state.play {
-        if let Some(v) = kept(g.key()).get().and_then(|t| serde_json::from_str(&t).ok()) {
+        // (Before 2027-01-01 both had the one name.)
+        let text = kept(g.key()).get().or_else(|| Slot(format!("{}_save", g.key()).into()).get());
+        if let Some(v) = text.and_then(|t| serde_json::from_str(&t).ok()) {
             g.restore(&v);
         }
         // (Opened and left alone, the save stays as it was.)
@@ -469,6 +483,27 @@ mod tests {
 
     fn full(v: bool) {
         SHELF.with_borrow_mut(|s| s.full = v);
+    }
+
+    /// What a game opened in the pavilion keeps is among what 52in1 carries for Shardfall; on a page of its own it has
+    /// its own name.
+    #[test]
+    fn the_hub_carries_the_best_of_a_game_opened_in_the_pavilion() {
+        let _one = alone();
+        let hub: serde_json::Value = serde_json::from_str(include_str!("../../../web/hub.json")).unwrap();
+        let carried: Vec<&str> = hub["saves"].as_array().unwrap().iter().filter_map(|s| s.as_str()).collect();
+        assert!([HERO, BEST].iter().all(|s| carried.contains(&&*s.0)) && !carried.contains(&&*PREFS.0));
+        page_of("world");
+        for g in pav_core::games::GAMES {
+            assert!(carried.contains(&&*kept(g.key).0), "web/hub.json: saves: {}", kept(g.key).0);
+        }
+        // One it kept under its old name is still known.
+        Slot("starter_save".into()).put(r#"{"best":7.5}"#);
+        let mut sim = pav_core::Sim::new("starter", 1).unwrap();
+        restore_into(&mut sim);
+        assert_eq!(sim.play().unwrap().keep().unwrap()["best"], 7.5);
+        page_of("starter");
+        assert_eq!(kept("starter").0, "starter_save");
     }
 
     fn saved_level() -> Option<u32> {

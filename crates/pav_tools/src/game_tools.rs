@@ -671,6 +671,9 @@ pub fn t_tree(s: &mut Session, a: &Args) -> Result<Output> {
     if a.get("respec").and_then(|v| v.as_bool()).unwrap_or(false) {
         said.extend(run_cmd(s, GameCmd::Respec));
     }
+    if crate::tools::get_bool(a, "learn", false)? {
+        said.extend(run_cmd(s, GameCmd::Learn));
+    }
     if let Some(q) = get_str(a, "mastery") {
         let id = find_node(q).ok_or_else(|| anyhow!("no node matches '{q}'"))?;
         said.extend(run_cmd(s, GameCmd::Mastery(id, get_u64(a, "option", 0)? as u8)));

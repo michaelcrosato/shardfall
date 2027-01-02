@@ -330,17 +330,28 @@ fn the_way_down_opens_when_the_boss_falls_and_waypoints_remember() {
     put_hero(&mut sim, at + Vec3::new(0.0, 0.05, 2.0));
     sim.step(&InputFrame { cmd: Some(GameCmd::Use(exit as u32)), ..Default::default() });
     assert_eq!(game(&sim).place, Place::Level(4), "sealed while the boss lives");
-    let boss = level(&sim).boss.unwrap();
-    sim.state.game.as_mut().unwrap().actors.get_mut(&boss).unwrap().life = 0.0;
-    sim.state.game.as_mut().unwrap().actors.get_mut(&boss).unwrap().dead = true;
-    sim.run(2, &InputFrame::default());
-    assert!(level(&sim).exit_open);
     let points = game(&sim).hero.bonus_points;
+    let slay = |sim: &mut Sim| {
+        let boss = level(sim).boss.unwrap();
+        let a = sim.state.game.as_mut().unwrap().actors.get_mut(&boss).unwrap();
+        (a.life, a.dead) = (0.0, true);
+        sim.run(2, &InputFrame::default());
+        assert!(level(sim).exit_open);
+    };
+    slay(&mut sim);
+    assert_eq!(game(&sim).hero.bonus_points, points + 1, "a guardian pays a passive point as it falls");
+    // It is told, after who fell, though the hero goes on at once.
     sim.step(&InputFrame { cmd: Some(GameCmd::Use(exit as u32)), ..Default::default() });
     let g = game(&sim);
-    assert_eq!(g.place, Place::Level(5));
-    assert_eq!(g.hero.max_depth, 5);
-    assert_eq!(g.hero.bonus_points, points + 1, "a boss level pays a passive point");
+    assert_eq!((g.place, g.hero.max_depth), (Place::Level(5), 5));
+    let told = |sim: &Sim| game(sim).frame(sim).message.unwrap_or_default();
+    assert!(told(&sim).contains(&pav_core::t!("msg.boss_slain", boss = "").trim().to_string()), "{}", told(&sim));
+    sim.run(150, &InputFrame::default());
+    assert_eq!(told(&sim), pav_core::t!("msg.boss_point"));
+    // Once: not for the same one again.
+    sim.step(&InputFrame { cmd: Some(GameCmd::Travel(Place::Level(4).code())), ..Default::default() });
+    slay(&mut sim);
+    assert_eq!(game(&sim).hero.bonus_points, points + 1);
     // Home, and back by waypoint.
     sim.step(&InputFrame { cmd: Some(GameCmd::Travel(Place::Town.code())), ..Default::default() });
     assert_eq!(game(&sim).place, Place::Town);

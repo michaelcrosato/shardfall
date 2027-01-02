@@ -303,7 +303,7 @@ impl Game {
     /// The first time the hero meets a family with something to say, it is said. (A trial's goal
     /// says enough, and its clock is running.)
     fn introduce(&mut self, sim: &Sim) {
-        let Some((me, _)) = self.hero_id.and_then(|h| feet_of(sim, h)).filter(|_| self.word.is_none()) else { return };
+        let Some((me, _)) = self.hero_id.and_then(|h| feet_of(sim, h)).filter(|_| self.words.is_empty()) else { return };
         if self.trial.is_some() || self.hero_actor().is_none_or(|a| a.dead) {
             return;
         }

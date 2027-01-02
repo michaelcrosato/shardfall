@@ -393,6 +393,14 @@ fn compare(ui: &mut egui::Ui, d: &Data, inv: &InvView, new: &Item) {
             .small()
             .color(Color32::from_white_alpha(150)),
     );
+    // What it comes to, for this hero (`Worth`): the stats under it say why.
+    let gain = inv.worth.wearing(new, to, d);
+    let value = (gain.abs() * 100.0).round() as i64;
+    if value >= 1 {
+        let text = if gain > 0.0 { t!("compare.stronger", value = value) } else { t!("compare.weaker", value = value) };
+        let c = if gain > 0.0 { Color32::from_rgb(140, 240, 140) } else { Color32::from_rgb(240, 110, 95) };
+        ui.label(RichText::new(text).size(16.0).strong().color(c));
+    }
     if let Some(o) = also.and_then(worn) {
         line(ui, -1.0, &t!("compare.also", item = lines::item_name(d, o)));
     }
@@ -432,6 +440,45 @@ fn compare(ui: &mut egui::Ui, d: &Data, inv: &InvView, new: &Item) {
             line(ui, 1.0, &p.describe());
         }
     }
+}
+
+/// A find on offer: its name in its colour, and what wearing it comes to, a line each.
+pub struct Find {
+    pub name: String,
+    pub color: Color32,
+    pub gives: Vec<String>,
+}
+
+pub const GIVES: Color32 = Color32::from_rgb(140, 240, 140);
+
+/// What wearing a find changes most: its two best gains for this hero, and a loss that counts beside them.
+fn gives(d: &Data, inv: &InvView, new: &Item, to: EquipSlot) -> Vec<String> {
+    use pav_core::arpg::hero::also_off;
+    let worn = |s: EquipSlot| inv.equipment.get(s.index()).and_then(|e| e.as_ref());
+    let off = || worn(to).into_iter().chain(also_off(&inv.equipment, d, new, to).and_then(worn));
+    let mut diff = Mods::default();
+    diff.merge(&new.stats(d).mods);
+    off().for_each(|o| o.stats(d).mods.0.iter().for_each(|(s, v)| diff.add(*s, -v)));
+    let (mut gains, mut losses) = (Vec::new(), Vec::new());
+    for (s, v) in diff.0.iter().filter(|(_, v)| v.abs() >= 0.05) {
+        let worth = inv.worth.of_stat(*s, v.abs());
+        if *v > 0.0 { gains.push((worth, describe(*s, *v))) } else { losses.push((worth, describe(*s, *v))) }
+    }
+    // (A weapon's own damage is no stat of its.)
+    let dps = |i: &Item| {
+        let s = i.stats(d);
+        (s.phys[0] + s.phys[1]) * 0.5 * s.aps
+    };
+    let more = dps(new) - off().map(dps).sum::<f32>();
+    let value = (more.abs() * 10.0).round() / 10.0;
+    if value > 0.0 && dps(new) > 0.0 {
+        let text = if more > 0.0 { t!("compare.dps_more", value = value) } else { t!("compare.dps_less", value = value) };
+        if more > 0.0 { gains.push((f32::MAX, text)) } else { losses.push((f32::MAX, text)) }
+    }
+    [&mut gains, &mut losses].into_iter().for_each(|l| l.sort_by(|a, b| b.0.total_cmp(&a.0)));
+    let least = gains.get(1).or(gains.first()).map_or(0.0, |g| g.0);
+    let lost = losses.into_iter().next().filter(|l| l.0 > least * 0.5);
+    gains.into_iter().take(2).chain(lost).map(|l| l.1).collect()
 }
 
 fn line(ui: &mut egui::Ui, v: f32, text: &str) {
@@ -540,10 +587,12 @@ impl GameUi {
         ui.separator();
     }
 
-    /// The name of the find on offer and its colour (the touch screen's use button wears it).
-    pub fn find_name(&self, g: &GameFrame) -> Option<(String, Color32)> {
-        let it = g.inv.as_ref()?.inventory.iter().find(|i| Some(i.id) == self.offer.map(|o| o.0))?;
-        Some((lines::item_name(&data(), it), rarity_color(it.rarity)))
+    /// The find on offer as it is told (the touch screen's use button wears it).
+    pub fn on_offer(&self, g: &GameFrame) -> Option<Find> {
+        let (inv, d) = (g.inv.as_ref()?, data());
+        let (id, to) = self.offer?;
+        let it = inv.inventory.iter().find(|i| i.id == id)?;
+        Some(Find { name: lines::item_name(&d, it), color: rarity_color(it.rarity), gives: gives(&d, inv, it, to) })
     }
 
     /// The find to offer now: the best one not yet passed over, while the hero is free to put it on.
@@ -582,11 +631,14 @@ impl GameUi {
         ctx.data_mut(|d| d.remove::<egui::Id>(egui::Id::new(crate::padnav::FOCUS)));
         let Some(inv) = g.inv.clone() else { return out };
         self.offer = self.find(ctx, g, &inv);
-        if let Some((name, color)) = self.find_name(g).filter(|_| !self.touch) {
+        if let Some(f) = self.on_offer(g).filter(|_| !self.touch) {
             // Over the skill bar, and over the points to spend.
             let up = if inv.points > 0 { 124.0 } else { 100.0 };
             let at = ctx.content_rect().center_bottom() - EVec2::new(0.0, up);
-            if prompt_button(ctx, egui::Id::new("wear"), at, &pav_core::t_rich!("hud.wear", item = name), color) {
+            let p = ctx.layer_painter(egui::LayerId::background());
+            let font = FontId::proportional(13.0);
+            crate::arpg_ui::text(&p, at - EVec2::new(0.0, 17.0), Align2::CENTER_BOTTOM, f.gives.join("  ·  "), font, GIVES);
+            if prompt_button(ctx, egui::Id::new("wear"), at, &pav_core::t_rich!("hud.wear", item = f.name), f.color) {
                 out.extend(self.interact(g));
             }
         }
@@ -1318,6 +1370,7 @@ fn character_window(ctx: &egui::Context, open: &mut bool, inv: &InvView, g: &Gam
             // Which playable character (others wait in the Hall of Heroes, in town).
             if let Some(c) = d.character(&inv.character).filter(|c| !c.title.is_empty()) {
                 ui.label(RichText::new(lines::hero_title(c)).italics().color(Color32::from_rgb(200, 190, 170)));
+                ui.label(RichText::new(lines::hero_gift(c)).small().color(Color32::from_rgb(255, 214, 140)));
             }
             let w = &inv.weapon;
             // The weapon worn (by its name in the language in use), or bare hands.
@@ -1800,38 +1853,8 @@ impl GameUi {
 
 /// Names over items on the ground (click to pick up) and over usable spots.
 fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<GameCmd>, touch: bool, spot_clicked: &mut bool) {
+    let screen = ctx.content_rect();
     let mut placed: Vec<Rect> = Vec::new();
-    let mut loot: Vec<_> = g.loot.iter().filter(|l| l.rest || l.age > 0.4).collect();
-    loot.sort_by_key(|l| std::cmp::Reverse(l.rarity));
-    for l in loot {
-        let Some(s) = proj.to_screen(l.pos + Vec3::Y * 0.35) else { continue };
-        let font = FontId::proportional(if l.rarity >= Rarity::Rare { 14.0 } else { 12.5 });
-        let galley = ctx.fonts_mut(|f| f.layout_no_wrap(l.name.clone(), font.clone(), rarity_color(l.rarity)));
-        let size = galley.size() + EVec2::new(10.0, 4.0);
-        let mut rect = Rect::from_center_size(s, size);
-        // Stack labels that would overlap.
-        for _ in 0..12 {
-            match placed.iter().find(|r| r.intersects(rect)) {
-                Some(r) => rect = rect.translate(EVec2::new(0.0, r.top() - rect.bottom() - 2.0)),
-                None => break,
-            }
-        }
-        placed.push(rect);
-        let id = egui::Id::new(("loot", l.id));
-        egui::Area::new(id).fixed_pos(rect.min).order(egui::Order::Background).interactable(true).show(ctx, |ui| {
-            let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-            let p = ui.painter();
-            let bg = if resp.hovered() { Color32::from_black_alpha(235) } else { Color32::from_black_alpha(175) };
-            p.rect_filled(r, 3.0, bg);
-            if l.rarity >= Rarity::Rare {
-                p.rect_stroke(r, 3.0, Stroke::new(1.0, rarity_color(l.rarity)), StrokeKind::Inside);
-            }
-            p.galley(r.min + EVec2::new(5.0, 2.0), galley, Color32::WHITE);
-            if resp.clicked() {
-                out.push(GameCmd::Pickup(l.id));
-            }
-        });
-    }
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("spot_labels")));
     let intro = g.level.as_ref().is_some_and(|l| l.time < crate::arpg_ui::intro_time(l, touch));
     // (Nor where a touch screen has its bars and its buttons.)
@@ -1853,13 +1876,22 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
         let under = about.as_ref().map_or(0.0, |a| a.size().y + name.size().y + 2.0);
         // (A place farther off is named once the level has been, and where its name fits; so is the portal
         // one arrives by, which stands where the level's name is written.)
-        let at = at - EVec2::new(0.0, under);
-        let rect = Rect::from_center_size(at, name.size());
-        let covered = covered.iter().any(|c| c.intersects(rect));
+        let rect = Rect::from_center_size(at - EVec2::new(0.0, under), name.size());
+        // All of it: with what is under the name, and clear of the edge.
+        let wide = about.as_ref().map_or(0.0, |a| a.size().x).max(rect.width());
+        let all = Rect::from_center_size(rect.center_top(), EVec2::new(wide, 0.0)).union(rect);
+        let all =
+            Rect::from_min_max(all.min, egui::pos2(all.max.x, rect.max.y + about.as_ref().map_or(0.0, |a| a.size().y + 1.0)));
+        let aside = crate::arpg_ui::inside(all, screen).center().x - all.center().x;
+        let (rect, all) = (rect.translate(EVec2::new(aside, 0.0)), all.translate(EVec2::new(aside, 0.0)));
+        let at = rect.center();
+        let covered = covered.iter().any(|c| c.intersects(all));
         let behind = intro && (!near || s.kind == SpotKind::Portal);
-        if behind || !near && (covered || !ctx.content_rect().contains_rect(rect)) {
+        let there = aside.abs() < all.width() * 0.5 && screen.contains_rect(all);
+        if behind || !near && (covered || !there) {
             continue;
         }
+        placed.push(all);
         p.galley_with_override_text_color(rect.min + EVec2::splat(1.0), name.clone(), Color32::from_black_alpha(200));
         p.galley(rect.min, name, c);
         if let Some(about) = about {
@@ -1894,6 +1926,42 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
             let at = at + EVec2::new(0.0, 21.0 + (under - 18.0).max(0.0));
             *spot_clicked |= prompt_button(ctx, egui::Id::new(("spot_use", i)), at, &text, Color32::from_white_alpha(235));
         }
+    }
+    let mut loot: Vec<_> = g.loot.iter().filter(|l| l.rest || l.age > 0.4).collect();
+    loot.sort_by_key(|l| std::cmp::Reverse(l.rarity));
+    // What lies about, clear of the names of places.
+    for l in loot {
+        let Some(s) = proj.to_screen(l.pos + Vec3::Y * 0.35) else { continue };
+        let font = FontId::proportional(if l.rarity >= Rarity::Rare { 14.0 } else { 12.5 });
+        let galley = ctx.fonts_mut(|f| f.layout_no_wrap(l.name.clone(), font.clone(), rarity_color(l.rarity)));
+        let size = galley.size() + EVec2::new(10.0, 4.0);
+        // (What lies out of the picture has none in it; one at its edge is moved to be read whole.)
+        if !screen.expand(8.0).contains(s) {
+            continue;
+        }
+        let mut rect = crate::arpg_ui::inside(Rect::from_center_size(s, size), screen);
+        // Stack labels that would overlap.
+        for _ in 0..12 {
+            match placed.iter().find(|r| r.intersects(rect)) {
+                Some(r) => rect = rect.translate(EVec2::new(0.0, r.top() - rect.bottom() - 2.0)),
+                None => break,
+            }
+        }
+        placed.push(rect);
+        let id = egui::Id::new(("loot", l.id));
+        egui::Area::new(id).fixed_pos(rect.min).order(egui::Order::Background).interactable(true).show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+            let p = ui.painter();
+            let bg = if resp.hovered() { Color32::from_black_alpha(235) } else { Color32::from_black_alpha(175) };
+            p.rect_filled(r, 3.0, bg);
+            if l.rarity >= Rarity::Rare {
+                p.rect_stroke(r, 3.0, Stroke::new(1.0, rarity_color(l.rarity)), StrokeKind::Inside);
+            }
+            p.galley(r.min + EVec2::new(5.0, 2.0), galley, Color32::WHITE);
+            if resp.clicked() {
+                out.push(GameCmd::Pickup(l.id));
+            }
+        });
     }
 }
 

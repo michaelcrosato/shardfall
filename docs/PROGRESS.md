@@ -45,8 +45,8 @@ The current state, kept to one page because every session reads it (Claude Code 
 
 ## Open issues
 - Balance: the `campaign` bot, which shops and picks what suits its hero (`arpg/worth.rs`), is through levels 1-12 in
-  19-32 game minutes and falls 0 to 5 times (1.8 on average: three heroes, three seeds, 2027-01-01), by the outer ways 3.0
-  times; to depth 30 in 50-110 minutes with 7 to 22 falls. A hero nobody looks after falls a dozen times by level 12.
+  20-34 game minutes and falls 0 to 9 times (the Wanderer and Kestrel 1.3 on average, Ysolde 4.7: three seeds each, 2027-01-01);
+  to depth 30 in 50-110 minutes with 7 to 22 falls. A hero nobody looks after falls a dozen times by level 12.
 - Older known issues and limits: "Known issues and limits" in `docs/HISTORY.md`.
 
 ## Keeping this page current

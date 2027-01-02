@@ -147,7 +147,7 @@ fn a_recording_knows_who_is_against_whom() {
     };
     let g = s.sim.state.game.as_mut().unwrap();
     let word = pav_core::lines::marked("msg.level_up", &[("level", 2.into()), ("count", 1.into())]);
-    g.word = Some((word, 2.5));
+    g.words = [(word, 2.5)].into();
     let hash = s.sim.state_hash();
     let (keys, pad) = (told(&mut s, "mouse"), told(&mut s, "pad"));
     assert!(keys.contains("(P)") && keys != pad, "{keys} / {pad}");
@@ -190,4 +190,23 @@ fn a_rooms_camera_moves_without_a_window() {
         })
         .collect();
     assert!(all.iter().any(|a| (a.0 - first.0).abs() > 10.0 || (a.1 - first.1).abs() > 20.0), "{first:?}, then {all:?}");
+}
+
+/// Another player than the first, by their seat: what they press, and what they take of a game's screen.
+#[test]
+fn a_call_can_be_another_players() {
+    let mut s = Session::new("starter", 1).unwrap();
+    let e = call(&mut s, "input", json!({"seat": 1, "move": [1, 0]})).unwrap_err().to_string();
+    assert!(e.contains("players=2"), "{e}");
+    call(&mut s, "play", json!({"players": 2})).unwrap();
+    let at = |s: &Session| s.sim.players().iter().map(|p| s.sim.feet(p.id).unwrap()).collect::<Vec<_>>();
+    let from = at(&s);
+    call(&mut s, "input", json!({"seat": 1, "move": [1, 0], "ticks": 40})).unwrap();
+    let to = at(&s);
+    assert!(to[0].distance(from[0]) < 0.2 && to[1].x - from[1].x > 1.0, "{from:?} {to:?}");
+    call(&mut s, "step", json!({"ticks": 60})).unwrap();
+    assert!((at(&s)[1].x - to[1].x) < 0.6, "and no longer than asked");
+    let mut s = Session::new("pairs", 1).unwrap();
+    let r = call(&mut s, "play", json!({"players": 2, "take": "12", "seat": 1})).unwrap();
+    assert_eq!(r["status"]["up"], json!([2]), "{r}");
 }

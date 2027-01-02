@@ -41,6 +41,8 @@ pub struct Menu<'a> {
     pub scene: &'a str,
     /// A game on the hook: its prompts (`Game::prompts`) are its controls, and nothing of the engine's shows.
     pub hook: Option<&'a [(String, String)]>,
+    /// Such a game was opened in the pavilion: there is a way back.
+    pub guest: bool,
     /// The hero a new one would replace: name and level, or one this build can't read.
     pub hero: Option<Option<(String, u32)>>,
     /// The page runs inside 52in1 (its own settings apply on top of these).
@@ -54,7 +56,7 @@ const GOLD: Color32 = Color32::from_rgb(240, 198, 112);
 
 /// Draws the menu; returns what the player chose.
 pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
-    let Menu { page, prefs, show_fps, difficulty, portal, scale, device, scene, hook, hero, in_hub, hub } = m;
+    let Menu { page, prefs, show_fps, difficulty, portal, scale, device, scene, hook, guest, hero, in_hub, hub } = m;
     let mut action = None;
     let screen = ctx.content_rect();
     let w = (screen.width() - 32.0).min(460.0);
@@ -82,7 +84,7 @@ pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
             egui::ScrollArea::vertical().max_height(screen.height() - 120.0).show(ui, |ui| {
                 ui.set_width(w);
                 match *page {
-                    Page::Main => main_page(ui, w, game, hook.is_some(), portal, &mut action),
+                    Page::Main => main_page(ui, w, game, hook.is_some(), portal, guest, &mut action),
                     Page::Settings => settings_page(ui, w, prefs, show_fps, scale, device, in_hub, hub, &mut action),
                     Page::Controls => controls_page(ui, device, prefs.pad_style, game, hook),
                     Page::Difficulty => {
@@ -140,7 +142,7 @@ fn big(ui: &mut egui::Ui, w: f32, text: &str) -> egui::Response {
     ui.add_sized([w, 46.0], egui::Button::new(RichText::new(text).size(20.0)))
 }
 
-fn main_page(ui: &mut egui::Ui, w: f32, game: bool, hook: bool, portal: bool, action: &mut Option<MenuAction>) {
+fn main_page(ui: &mut egui::Ui, w: f32, game: bool, hook: bool, portal: bool, guest: bool, action: &mut Option<MenuAction>) {
     let resume = egui::Button::new(RichText::new(t!("menu.resume")).size(22.0).strong().color(Color32::BLACK)).fill(GOLD);
     if ui.add_sized([w, 52.0], resume).clicked() {
         *action = Some(MenuAction::Resume);
@@ -158,7 +160,7 @@ fn main_page(ui: &mut egui::Ui, w: f32, game: bool, hook: bool, portal: bool, ac
             *action = Some(MenuAction::Page(page));
         }
     }
-    if !hook && big(ui, w, &t!("menu.pavilion")).clicked() {
+    if (!hook || guest) && big(ui, w, &t!("menu.pavilion")).clicked() {
         *action = Some(MenuAction::Pavilion);
     }
     if !hook && big(ui, w, &t!("menu.developer")).clicked() {
@@ -412,11 +414,11 @@ mod tests {
         drawn(Page::Settings, hub, None, prefs, w, h)
     }
 
-    /// Any page of it, in a game on the hook with these prompts or not.
+    /// Any page of it, in a game on the hook with these prompts (opened in the pavilion, or its own page) or not.
     fn drawn(
         shown: Page,
         hub: Option<&crate::hub::Settings>,
-        hook: Option<&[(String, String)]>,
+        hook: Option<(&[(String, String)], bool)>,
         prefs: &mut crate::save::Prefs,
         w: f32,
         h: f32,
@@ -448,7 +450,8 @@ mod tests {
                     scale: 1.0,
                     device: Device::Gamepad,
                     scene: "arena",
-                    hook,
+                    hook: hook.map(|h| h.0),
+                    guest: hook.is_some_and(|h| h.1),
                     hero: None,
                     in_hub: hub.is_some(),
                     hub,
@@ -497,12 +500,14 @@ mod tests {
         let mut page = |shown, hook| words(drawn(shown, None, hook, &mut prefs, 1280.0, 2400.0).1);
         let has = |t: &[String], id: &str| t.iter().any(|x| *x == pav_core::t!(id));
         let of_engine = ["menu.pavilion", "menu.developer", "menu.tools"];
-        let (own, plain) = (page(Page::Main, Some(&prompts)), page(Page::Main, None));
+        let (own, plain) = (page(Page::Main, Some((&prompts, false))), page(Page::Main, None));
         for id in of_engine {
             assert!(!has(&own, id) && has(&plain, id), "{id}: {own:?}");
         }
         assert!(has(&own, "menu.resume") && has(&own, "menu.settings") && has(&own, "menu.controls"), "{own:?}");
-        let controls = page(Page::Controls, Some(&prompts));
+        let guest = page(Page::Main, Some((&prompts, true)));
+        assert!(has(&guest, "menu.pavilion") && !has(&guest, "menu.tools"), "opened in the pavilion, it leads back: {guest:?}");
+        let controls = page(Page::Controls, Some((&prompts, false)));
         for word in ["Shoot", "Leap"] {
             assert!(controls.iter().any(|t| t == word), "{word}: {controls:?}");
         }

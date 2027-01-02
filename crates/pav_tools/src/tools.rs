@@ -179,6 +179,7 @@ pub static TOOLS: &[Tool] = &[
             arg("sticks", "array", "[lx, ly, rx, ry] as pushed (games)"),
             arg("triggers", "array", "[l2, r2] 0..1 (games)"),
             arg("menu", "boolean", "Esc / Options, for a game's own pause"),
+            arg("seat", "integer", "another player's seat (1..) instead of the first's"),
             arg("ticks", "integer", "ticks to run (default 1)"),
         ],
         run: t_input,
@@ -394,6 +395,7 @@ pub static TOOLS: &[Tool] = &[
             ),
             arg("choose", "integer", "take this row of its menu"),
             arg("take", "string", "take its buttons or spots, by id or label, in turn: 12,Build"),
+            arg("seat", "integer", "who takes: another player's seat (1..)"),
             arg("players", "integer", "so many in one world, each by the bot"),
             arg("versus", "boolean", "they play against each other"),
             arg("set", "string", "go to this place of it, or place/marker"),
@@ -517,6 +519,7 @@ pub static TOOLS: &[Tool] = &[
             arg("take", "string", "node name or id: allocate the path to it"),
             arg("refund", "string", "node name or id to refund (gold)"),
             arg("respec", "boolean", "reset the whole tree (gold)"),
+            arg("learn", "boolean", "spend every point on what suits the hero"),
             arg("mastery", "string", "allocated mastery node name or id"),
             arg("option", "integer", "mastery option index"),
             arg("astral", "boolean", "include the endless rings in find"),
@@ -1623,13 +1626,16 @@ fn t_input(s: &mut Session, a: &Args) -> Result<Output> {
     // (The first input ends the title.)
     s.title(false);
     let mut used = None;
+    let seat = crate::play_tools::seat(s, a)?;
     for _ in 0..n {
-        s.sim.step(&f);
+        crate::play_tools::step_as(s, seat, &f);
         s.sync_camera();
         used = s.station(f.pressed & pav_core::input::buttons::INTERACT != 0)?.or(used);
         f.held = held;
         f.spend();
     }
+    // (What another does goes on until they are told otherwise.)
+    seat.into_iter().for_each(|n| s.sim.steer(n, Default::default()));
     s.keep_events();
     let mut out = player_json(s);
     if let Some(key) = used {

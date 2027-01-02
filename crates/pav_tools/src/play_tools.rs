@@ -9,6 +9,26 @@ use serde_json::json;
 use crate::session::Session;
 use crate::tools::{Args, Output, get_bool, get_str, get_u64};
 
+/// Whose input a call gives (`seat=`): another player's than the first's.
+pub(crate) fn seat(s: &Session, a: &Args) -> Result<Option<u32>> {
+    let n = get_u64(a, "seat", 0)? as u32;
+    if n > 0 && !s.sim.seated(n) {
+        bail!("seat={n}: nobody plays there (`play players={}` seats so many)", n + 1);
+    }
+    Ok((n > 0).then_some(n))
+}
+
+/// A tick in which this player does that and the first, when it is another, nothing.
+pub(crate) fn step_as(s: &mut Session, seat: Option<u32>, f: &pav_core::InputFrame) {
+    match seat {
+        None => s.sim.step(f),
+        Some(n) => {
+            s.sim.steer(n, *f);
+            s.sim.step(&Default::default());
+        }
+    }
+}
+
 /// As many players as `n` in one world (`Game::SEATS`).
 fn fill(sim: &mut Sim, n: u64, versus: Option<bool>) -> Result<()> {
     let seats = sim.play().map_or(1, |g| g.seats());
@@ -135,8 +155,13 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
         s.sync_camera();
     }
     let wanted = a.get("take").map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned));
+    fill(&mut s.sim, get_u64(a, "players", 0)?, versus)?;
+    let who = seat(s, a)?;
     for want in wanted.iter().flat_map(|w| w.split(',')).map(str::trim).filter(|w| !w.is_empty()) {
+        // (As they see it.)
+        s.sim.viewer = who;
         let screen = s.sim.play().map(|g| g.screen(&s.sim)).unwrap_or_default();
+        s.sim.viewer = None;
         let (id, low) = (want.parse::<u16>().ok(), want.to_lowercase());
         let is = |b: &&games::screen::Button| Some(b.id) == id || b.label.to_lowercase() == low;
         let part = |b: &&games::screen::Button| id.is_none() && b.label.to_lowercase().contains(&low);
@@ -148,11 +173,11 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
         }
         let mut f = pav_core::InputFrame::default();
         f.raw.taken = b.id;
-        s.sim.step(&f);
+        step_as(s, who, &f);
+        who.into_iter().for_each(|n| s.sim.steer(n, Default::default()));
         s.keep_events();
         s.sync_camera();
     }
-    fill(&mut s.sim, get_u64(a, "players", 0)?, versus)?;
     if let Some(to) = get_str(a, "set") {
         let (key, at) = to.split_once('/').unwrap_or((to, ""));
         if !s.sim.enter_set(key, at) {

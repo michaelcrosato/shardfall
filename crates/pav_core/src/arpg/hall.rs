@@ -179,7 +179,8 @@ pub fn describe(g: &mut Game) {
     let playing = g.hero.character_key(&d).to_string();
     for (s, c) in g.spots.iter_mut().filter(|s| s.kind == SpotKind::Hero).zip(&d.characters) {
         let name = super::lines::hero_name(c);
-        let mut info = vec![super::lines::hero_about(c), motion_line(c)];
+        let mut info = vec![super::lines::hero_about(c), super::lines::hero_gift(c), motion_line(c)];
+        info.retain(|l| !l.is_empty());
         info.push(if c.key == playing {
             crate::t!("hall.playing", name = name, level = g.hero.level)
         } else {

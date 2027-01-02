@@ -35,7 +35,9 @@
   ],
   "saves": [
     "shardfall_save",
-    "shardfall_best"
+    "shardfall_best",
+    "shardfall_starter_save",
+    "shardfall_pairs_save"
   ],
   "dualsense": [
     "light bar",

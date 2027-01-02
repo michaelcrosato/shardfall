@@ -431,7 +431,7 @@ fn blows_sound_as_hard_as_they_are_at_any_depth() {
         sim.state.game = Some(g);
         let mut bot = pav_core::arpg::bot::Bot::default();
         let mut all = Vec::new();
-        for _ in 0..60 * 30 {
+        for _ in 0..60 * 60 {
             let f = bot.input(&sim);
             sim.step(&f);
             all.extend(sim.drain_events().into_iter().filter_map(|e| match e {

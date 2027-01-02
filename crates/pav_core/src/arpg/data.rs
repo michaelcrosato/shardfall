@@ -321,6 +321,8 @@ pub struct CharacterDef {
     pub weapon: String,
     pub gear: Vec<String>,
     pub bar: Vec<String>,
+    /// What they are better at than the others, for good: stats by key.
+    pub gift: BTreeMap<String, f32>,
     /// Captured falls they die with, in turn; gestures (upper body) for a level gained and a
     /// boss felled.
     pub deaths: Vec<String>,
@@ -334,6 +336,8 @@ pub struct CharacterDef {
     /// Resolved at load.
     #[serde(skip)]
     pub puppet: PuppetDef,
+    #[serde(skip)]
+    pub gift_mods: super::stats::Mods,
 }
 
 impl Default for CharacterDef {
@@ -347,6 +351,8 @@ impl Default for CharacterDef {
             weapon: String::new(),
             gear: Vec::new(),
             bar: Vec::new(),
+            gift: BTreeMap::new(),
+            gift_mods: Default::default(),
             deaths: Vec::new(),
             level_up: String::new(),
             triumph: String::new(),
@@ -720,6 +726,9 @@ fn load_files() -> Result<Data, String> {
         }
     }
     for (k, mut c) in table::<CharacterDef>("heroes")? {
+        for (stat, v) in &c.gift {
+            c.gift_mods.add(Stat::read(stat).map_err(|e| format!("game/heroes.toml: {k}: gift: {e}"))?, *v);
+        }
         c.key = k.clone();
         let owner = format!("hero '{k}'");
         c.puppet = puppet_with(BodyPlan::Biped, &c.look, 1.0).map_err(|e| format!("{owner}: {e}"))?;
@@ -798,13 +807,21 @@ pub fn live() {
     USE_DISK.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// When the files the data came from were last changed.
-static READ: std::sync::Mutex<Option<std::time::SystemTime>> = std::sync::Mutex::new(None);
+/// The files the data came from as they were then: name, when last changed, size. (Each of them: one put back from
+/// another machine, or before its clock was set right, is older than the others and changed all the same.)
+type Stamp = Vec<(std::path::PathBuf, Option<std::time::SystemTime>, u64)>;
+static READ: std::sync::Mutex<Option<Stamp>> = std::sync::Mutex::new(None);
 
-fn stamp() -> Option<std::time::SystemTime> {
-    let dir = disk_dir()?;
-    let files = |d: std::path::PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten();
-    files(dir.clone()).chain(files(dir.join("levels"))).filter_map(|e| e.metadata().ok()?.modified().ok()).max()
+fn stamp() -> Option<Stamp> {
+    stamp_of(&disk_dir()?)
+}
+
+fn stamp_of(dir: &std::path::Path) -> Option<Stamp> {
+    let files = |d: &std::path::Path| std::fs::read_dir(d).into_iter().flatten().flatten();
+    let of = |e: std::fs::DirEntry| e.metadata().ok().filter(|m| m.is_file()).map(|m| (e.path(), m.modified().ok(), m.len()));
+    let mut all: Stamp = files(dir).chain(files(&dir.join("levels"))).filter_map(of).collect();
+    all.sort();
+    (!all.is_empty()).then_some(all)
 }
 
 /// Reads the files again if any has changed since (a scene is loaded: `Session::new`). What is
@@ -830,6 +847,32 @@ pub fn reload(from_disk: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// An edit is seen though another file says it is from tomorrow; and a file more, or one less.
+    #[test]
+    fn any_file_that_changes_is_noticed() {
+        let dir = std::env::temp_dir().join(format!("pav_stamp_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("levels")).unwrap();
+        let file = |n: &str| dir.join(n);
+        std::fs::write(file("a.toml"), "x = 1").unwrap();
+        std::fs::write(file("levels/b.toml"), "x = 1").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(1800);
+        std::fs::File::options().write(true).open(file("a.toml")).unwrap().set_modified(later).unwrap();
+        let mut seen = vec![super::stamp_of(&dir)];
+        let mut differs = |what: &str| {
+            let now = super::stamp_of(&dir);
+            assert_ne!(seen.last().unwrap(), &now, "{what}");
+            assert_eq!(super::stamp_of(&dir), now);
+            seen.push(now);
+        };
+        std::fs::write(file("levels/b.toml"), "x = 23").unwrap();
+        differs("an edit of the other");
+        std::fs::write(file("c.toml"), "").unwrap();
+        differs("a new file");
+        std::fs::remove_file(file("c.toml")).unwrap();
+        differs("a file gone");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn embedded_data_loads() {
         let d = super::load().expect("game data loads");

@@ -227,7 +227,7 @@ fn a_new_foe_says_what_it_asks() {
     for first in [true, false] {
         let id = spawn(&mut sim, "gravecaller", Vec3::ZERO);
         sim.run(30, &InputFrame::default());
-        let said = game(&sim).word.as_ref().map(|w| w.0.clone());
+        let said = game(&sim).words.front().map(|w| w.0.clone());
         assert_eq!(said.is_some_and(|s| s.contains("Gravecaller")), first);
         kill(&mut sim, id);
         sim.run(60 * 5, &InputFrame::default());

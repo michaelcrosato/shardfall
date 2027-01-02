@@ -9,6 +9,7 @@ use super::combat::Rarity;
 use super::data::data;
 use super::hero::STASH_SIZE;
 use super::items::{EquipSlot, RollSpec, Slot, roll_item};
+use super::powers::PowerKind;
 use super::{Game, feet_of, flat, refresh_hero};
 use crate::frame::SimEvent;
 use crate::sim::Sim;
@@ -57,6 +58,8 @@ pub enum GameCmd {
     Brew(u8),
     /// The Hall of Heroes (town): play as a character (index in game/heroes.toml order).
     Character(u8),
+    /// Passive tree: what points there are, on what suits this hero best (`arpg/worth.rs`).
+    Learn,
 }
 
 /// Where the hero can be. Codes: 0 town, 1 arena, 2 the Menagerie, 100 + n depth n.
@@ -424,6 +427,11 @@ impl Game {
                 if !t.can_allocate(&self.hero.tree, id) {
                     return Err(crate::t!("error.not_connected"));
                 }
+                // (All damage is of one element or another.)
+                let converts = |id: &u32| t.node(*id).is_some_and(|n| n.power.is_some_and(|p| p.kind == PowerKind::Convert));
+                if converts(&id) && self.hero.tree.iter().any(converts) {
+                    return Err(crate::t!("error.one_avatar"));
+                }
                 self.hero.tree.insert(id);
                 gear = true;
             }
@@ -439,6 +447,12 @@ impl Game {
                 self.hero.tree.remove(&id);
                 self.hero.masteries.remove(&id);
                 gear = true;
+            }
+            GameCmd::Learn => {
+                if self.hero.points() == 0 {
+                    return Err(crate::t!("error.no_points"));
+                }
+                gear = self.hero.learn(&d);
             }
             GameCmd::Respec => {
                 let cost = self.hero.respec_cost();

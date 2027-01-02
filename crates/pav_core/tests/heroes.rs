@@ -72,7 +72,7 @@ fn the_hall_of_heroes_holds_everyone_performing() {
     let n = d.characters.len();
     let spots: Vec<String> = game(&sim).spots.iter().filter(|s| s.kind == SpotKind::Hero).map(|s| s.name.clone()).collect();
     assert_eq!(spots.len(), n, "a pedestal for each: {spots:?}");
-    assert!(game(&sim).spots.iter().filter(|s| s.kind == SpotKind::Hero).all(|s| s.info.len() == 3), "every card filled");
+    assert!(game(&sim).spots.iter().filter(|s| s.kind == SpotKind::Hero).all(|s| s.info.len() == 4), "every card filled");
     assert_eq!(game(&sim).performers.len(), n);
     // Every performer works through their reel: captured clips and moves both show.
     let mut clip_seen = vec![false; n];
@@ -279,4 +279,21 @@ fn another_hero_starts_afresh() {
     let g = game(&sim);
     assert_eq!((g.hero_actor().unwrap().cooldown(nova), &g.omen), (0.0, &None));
     assert!(g.hero_actor().unwrap().radius > 0.3 && g.hero_actor().unwrap().life > 50.0);
+}
+
+/// Each character is better at something than the others, says so on their card, and has it from the first step; who steps
+/// into another's place has theirs.
+#[test]
+fn everybody_has_a_gift_of_their_own() {
+    let d = data();
+    let said: std::collections::BTreeSet<String> = d.characters.iter().map(pav_core::arpg::lines::hero_gift).collect();
+    assert!(said.len() == d.characters.len() && said.iter().all(|g| !g.is_empty()), "{said:?}");
+    let has = |key: &str| {
+        let sim = arena_as(key);
+        let s = &game(&sim).hero_actor().unwrap().sheet;
+        (s.mana_cost < 0.8, s.dodge_recovery > 1.2, s.xp_gain > 1.05)
+    };
+    assert_eq!(has("ysolde"), (true, false, false));
+    assert_eq!(has("kestrel"), (false, true, false));
+    assert_eq!(has("wanderer"), (false, false, true));
 }

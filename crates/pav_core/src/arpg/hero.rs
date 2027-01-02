@@ -73,8 +73,10 @@ pub struct Hero {
     pub tree: std::collections::BTreeSet<u32>,
     pub masteries: std::collections::BTreeMap<u32, u8>,
     pub bonus_points: u32,
-    /// Deepest level reached (waypoints go back to any of them).
+    /// Deepest level reached (waypoints go back to any of them), and the deepest guardian who paid a passive point.
     pub max_depth: u32,
+    #[serde(default)]
+    pub guardian: u32,
     /// The bounty they are on, and how many they have done.
     pub bounty: Option<super::bounty::Bounty>,
     pub bounties: u32,
@@ -132,6 +134,7 @@ impl Default for Hero {
             tree: Default::default(),
             masteries: Default::default(),
             bonus_points: 0,
+            guardian: 0,
             max_depth: 0,
             bounty: None,
             bounties: 0,
@@ -140,24 +143,17 @@ impl Default for Hero {
     }
 }
 
-/// Where an item goes among what is worn. A ring: on the empty hand, else in place of the one that is worth less to them
-/// (`Worth`, then what it sells for), which is also the one it is compared with and is said to be better than
-/// (`items::upgrade`).
+/// Where an item goes among what is worn. A ring: to the hand where it makes them strongest (`Worth::wearing`; of two alike, in
+/// place of the one that sells for less), which is also where it is compared and said to be better (`items::upgrade`).
 pub fn slot_among(worn: &[Option<Item>], d: &Data, item: &Item, worth: &Worth) -> EquipSlot {
-    let of = |s: EquipSlot| {
-        let on = worn.get(s.index()).and_then(|i| i.as_ref());
-        on.map_or((f32::NEG_INFINITY, 0), |i| (worth.of(i, d), i.value()))
-    };
-    let lesser = |a: &EquipSlot, b: &EquipSlot| {
-        let (a, b) = (of(*a), of(*b));
-        a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
-    };
-    let mut places = EquipSlot::ALL.into_iter().filter(|e| e.slot() == item.slot(d));
-    match item.slot(d) {
-        Slot::Ring => places.min_by(lesser),
-        _ => places.next(),
-    }
-    .unwrap_or(EquipSlot::Weapon)
+    let sells = |s: EquipSlot| worn.get(s.index()).and_then(|i| i.as_ref()).map_or(0, |i| i.value() + 1);
+    let places = EquipSlot::ALL.into_iter().filter(|e| e.slot() == item.slot(d));
+    let best = places.map(|at| (if item.slot(d) == Slot::Ring { worth.wearing(item, at, d) } else { 0.0 }, at));
+    best.reduce(|a, b| {
+        let more = (b.0 - a.0).abs() > 1e-4 && b.0 > a.0 || (b.0 - a.0).abs() <= 1e-4 && sells(b.1) < sells(a.1);
+        if more { b } else { a }
+    })
+    .map_or(EquipSlot::Weapon, |b| b.1)
 }
 
 /// Where else something comes off when `item` is worn at `slot`: two-handed weapons and off-hands exclude each other.
@@ -228,9 +224,9 @@ impl Hero {
         self.weapon = self.gear(d).weapon;
     }
 
-    /// Spends what there is to spend as the bot would, and wears what is better. Whether anything
-    /// changed.
-    pub fn grow(&mut self, d: &Data) -> bool {
+    /// Spends the passive points there are on what suits them best, and chooses in the masteries so come to. Whether
+    /// anything changed.
+    pub fn learn(&mut self, d: &Data) -> bool {
         let mut changed = false;
         while let Some(id) = self.next_passive(d) {
             changed |= self.tree.insert(id);
@@ -239,8 +235,18 @@ impl Hero {
             self.masteries.insert(id, o);
             changed = true;
         }
-        while let Some((id, to)) = super::items::upgrades(&self.equipment, &self.inventory, d, &Worth::to(self, d)).first() {
-            if self.equip(d, *id, Some(*to)).is_err() {
+        changed
+    }
+
+    /// Spends what there is to spend as the bot would, and wears what is better. Whether anything
+    /// changed.
+    pub fn grow(&mut self, d: &Data) -> bool {
+        let mut changed = self.learn(d);
+        // (Each makes them stronger than they were, all in all, so there is an end to it. One there is no room in the bag
+        // to change for waits.)
+        loop {
+            let better = super::items::upgrades(&self.equipment, &self.inventory, d, &Worth::to(self, d));
+            if !better.iter().any(|(id, to)| self.equip(d, *id, Some(*to)).is_ok()) {
                 break;
             }
             changed = true;
@@ -267,6 +273,13 @@ impl Hero {
     /// Which playable character this hero is (`Hero::character`, "" meaning the first).
     pub fn character_key<'a>(&'a self, d: &'a Data) -> &'a str {
         d.character(&self.character).map_or(self.character.as_str(), |c| c.key.as_str())
+    }
+}
+
+impl Hero {
+    /// What their character is better at than the others (`CharacterDef::gift`).
+    pub fn gift<'a>(&self, d: &'a Data) -> Option<&'a Mods> {
+        d.character(self.character_key(d)).map(|c| &c.gift_mods)
     }
 }
 

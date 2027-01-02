@@ -110,20 +110,28 @@ impl Bot {
             f.held |= buttons::POTION;
             self.stats.potions += 1;
         }
-        // Standing in a telegraph: roll out of it.
+        // Standing in a telegraph: roll out of it. (What is thrown from farther off there is time to see come.)
+        const CLOSE: f32 = 9.0;
         let frame = g.frame(sim);
         for t in &frame.telegraphs {
             let (inside, away) = match t.shape {
                 TeleShape::Circle { center, radius } => (flat(me - center).length() < radius + 0.4, flat(me - center)),
                 TeleShape::Arc { center, dir, range, angle } => {
                     let to = flat(me - center);
-                    (to.length() < range + 0.4 && to.normalize_or_zero().dot(dir) > (angle.to_radians() * 0.5).cos() - 0.2, to)
+                    (
+                        to.length() < range.min(CLOSE) + 0.4
+                            && to.normalize_or_zero().dot(dir) > (angle.to_radians() * 0.5).cos() - 0.2,
+                        to,
+                    )
                 }
                 TeleShape::Line { from, dir, length, width } => {
                     let to = flat(me - from);
                     let along = to.dot(dir);
                     let side = Vec3::new(-dir.z, 0.0, dir.x);
-                    (along > -0.5 && along < length && to.dot(side).abs() < width * 0.5 + 0.4, side * to.dot(side).signum())
+                    (
+                        along > -0.5 && along < length.min(CLOSE) && to.dot(side).abs() < width * 0.5 + 0.4,
+                        side * to.dot(side).signum(),
+                    )
                 }
             };
             if inside && t.progress > 0.35 && hero.dodge_cd <= 0.0 {
@@ -217,12 +225,17 @@ impl Bot {
                 return f;
             }
         }
-        // A ready skill that reaches, best (longest cooldown) first; else the basic attack.
+        // A ready skill that reaches, best (longest cooldown) first; else the basic attack. (`soon`: one from afar the mana
+        // for which is about to be there.)
         let mut best: Option<(usize, f32)> = None;
+        let mut soon = false;
         for (slot, key) in g.hero.bar.iter().enumerate() {
             let Some(id) = d.skill_id(key) else { continue };
             let s = super::skills::skill_of(hero, id);
-            if hero.cooldown(id) > 0.0 || !hero.can_pay(super::skills::cost_of(hero, &s)) {
+            let cost = super::skills::cost_of(hero, &s);
+            if hero.cooldown(id) > 0.0 || !hero.can_pay(cost) {
+                let wait = (cost - hero.mana) / hero.sheet.mana_regen.max(0.1);
+                soon |= hero.cooldown(id) <= 0.0 && wait < 1.0 && s.range > 8.0 && dist < s.range * 0.7;
                 continue;
             }
             // Blink only to close a long gap.
@@ -242,6 +255,12 @@ impl Bot {
                     let n = steer(sim, me, flat(t - me).normalize_or_zero(), dist.min(1.8));
                     f.move_dir = Vec2::new(n.x, n.z);
                 }
+            }
+            // Who casts doesn't walk into their claws for want of a moment's mana: they give ground. (Two seconds of every
+            // four: what no spell gets at is walked up to all the same.)
+            None if soon && dist < 6.0 && self.stats.ticks % 240 < 120 => {
+                let n = steer(sim, me, flat(me - t).normalize_or(Vec3::X), 1.8);
+                f.move_dir = Vec2::new(n.x, n.z) * 0.8;
             }
             None => {
                 let n = steer(sim, me, flat(t - me).normalize_or_zero(), dist.min(1.8));
