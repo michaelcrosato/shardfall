@@ -395,7 +395,7 @@ pub fn t_inventory(s: &mut Session, a: &Args) -> Result<Output> {
     })))
 }
 
-const ACTIONS: [&str; 15] = [
+const ACTIONS: [&str; 16] = [
     "pickup",
     "equip",
     "unequip",
@@ -404,6 +404,7 @@ const ACTIONS: [&str; 15] = [
     "buy",
     "stash",
     "take",
+    "temper",
     "sell_all",
     "auto_loot",
     "sort",
@@ -431,6 +432,7 @@ pub fn t_game_cmd(s: &mut Session, a: &Args) -> Result<Output> {
         "drop" => GameCmd::Drop(id()?),
         "sell" => GameCmd::Sell(id()?),
         "buy" => GameCmd::Buy(id()?),
+        "temper" => GameCmd::Temper(eslot()?),
         "stash" => GameCmd::Stash(id()?),
         "take" => GameCmd::Take(id()?),
         "sell_all" => GameCmd::SellAll(get_u64(a, "rarity", 0)? as u8),

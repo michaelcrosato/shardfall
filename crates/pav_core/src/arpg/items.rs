@@ -378,6 +378,32 @@ impl Item {
         d.base(&self.base)
     }
 
+    /// The same item made anew at a higher level: its own numbers grow, and each modifier goes up as many tiers as have opened
+    /// since, as good a roll there as it was. None when it is of that level already.
+    pub fn tempered(&self, d: &super::data::Data, level: u32) -> Option<Item> {
+        if level <= self.level {
+            return None;
+        }
+        let mut it = Item { level, ..self.clone() };
+        let unique = self.unique_def(d);
+        for m in &mut it.mods {
+            if let Some(u) = unique {
+                if is_flat(m.stat) {
+                    let v = m.value * unique_growth(u, level) / unique_growth(u, self.level);
+                    m.value = round_value(v, v);
+                }
+                continue;
+            }
+            let Some(a) = d.affixes.iter().find(|a| a.key == m.affix && !a.tiers.is_empty()) else { continue };
+            let (lo, hi) = a.range(m.tier as usize, self.level);
+            let roll = if hi > lo { ((m.value - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 1.0 };
+            let tier = (m.tier as usize + a.reached(level) - a.reached(self.level)).min(a.tiers.len() - 1);
+            let (lo, hi) = a.range(tier, level);
+            (m.tier, m.value) = (tier as u8, round_value(lo + (hi - lo) * roll, hi));
+        }
+        Some(it)
+    }
+
     pub fn unique_def<'a>(&self, d: &'a super::data::Data) -> Option<&'a UniqueDef> {
         if self.unique.is_empty() { None } else { d.unique(&self.unique) }
     }
@@ -757,10 +783,15 @@ pub fn roll_item(d: &super::data::Data, rng: &mut Rng, spec: RollSpec, id: u32) 
     Some(item)
 }
 
+/// How much a unique item's flat numbers have grown at an item level.
+fn unique_growth(u: &UniqueDef, level: u32) -> f32 {
+    1.0 + 0.012 * level.saturating_sub(u.level) as f32
+}
+
 /// A unique item at an item level.
 pub fn unique_item(d: &super::data::Data, rng: &mut Rng, u: &UniqueDef, level: u32, id: u32) -> Item {
     let level = level.max(u.level);
-    let grow = 1.0 + 0.012 * (level - u.level) as f32;
+    let grow = unique_growth(u, level);
     let mods = u
         .stats
         .iter()
@@ -794,6 +825,26 @@ fn is_local_slot(d: &super::data::Data, base: &str, s: Stat) -> bool {
 mod tests {
     use super::*;
     use crate::arpg::data::load;
+
+    /// Tempered, an item has what one of that level could have been found with, and never less than it had.
+    #[test]
+    fn a_tempered_item_is_one_of_its_level() {
+        let d = load().unwrap();
+        let mut rng = Rng::new(11);
+        for i in 0..400u32 {
+            let (from, to) = (1 + i % 45, 46 + i % 60);
+            let it = roll_item(&d, &mut rng, RollSpec { level: from, rarity_bonus: 300.0, ..Default::default() }, i).unwrap();
+            let up = it.tempered(&d, to).unwrap();
+            assert!(up.tempered(&d, to).is_none() && up.level == to && up.mods.len() == it.mods.len());
+            assert!(up.value() > it.value() && (&up.base, up.rarity, up.id) == (&it.base, it.rarity, it.id));
+            for (m, was) in up.mods.iter().zip(&it.mods) {
+                assert!(m.value >= was.value && m.stat == was.stat, "{was:?} -> {m:?}");
+                let Some(a) = d.affixes.iter().find(|a| a.key == m.affix) else { continue };
+                let (lo, hi) = a.range(m.tier as usize, to);
+                assert!((m.tier as usize) < a.reached(to) && m.value >= lo - 0.51 && m.value <= hi + 0.51, "{m:?} of {lo}..{hi}");
+            }
+        }
+    }
 
     #[test]
     fn items_roll_at_every_level_and_scale() {

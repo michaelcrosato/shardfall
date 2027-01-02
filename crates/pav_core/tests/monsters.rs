@@ -399,6 +399,34 @@ fn what_is_thrown_strikes_every_kind_of_body() {
     }
 }
 
+/// However many missiles a hero throws at once, one goes where it is aimed: two used to part for either side of whoever stood
+/// farther off than a few steps.
+#[test]
+fn one_more_missile_is_no_worse() {
+    let d = data();
+    for more in 0..4 {
+        for wait in [0, 16] {
+            let mut sim = arena(5);
+            sim.run(wait, &InputFrame::default());
+            let feet = hero_feet(&sim);
+            let mut g = sim.state.game.take().unwrap();
+            let at = feet + Vec3::X * 13.0;
+            let f = d.family("ghoul").unwrap();
+            let id = pav_core::arpg::spawn_spec_into(&mut sim, &mut g, &f.spec(), 20, Rarity::Normal, at, 50).unwrap();
+            let a = g.actors.get_mut(&id).unwrap();
+            (a.brain, a.life, a.sheet.life_max) = (None, 1e6, 1e6);
+            let hero = g.hero_id.unwrap();
+            let h = g.actors.get_mut(&hero).unwrap();
+            (h.mana, h.sheet.mana_max, h.sheet.proj_count) = (1e4, 1e4, more);
+            let fireball = d.skill_id("fireball").unwrap();
+            assert!(pav_core::arpg::skills::try_cast(&mut g, &mut sim, hero, fireball, at));
+            sim.state.game = Some(g);
+            sim.run(110, &InputFrame::default());
+            assert!(game(&sim).actors[&id].life < 1e6 - 1.0, "{} of them all miss", more + 1);
+        }
+    }
+}
+
 /// Whatever a monster does is marked where it will land, and comes late enough to be stepped out of: what it has from the
 /// heroes' skills no sooner than half a second after.
 #[test]
@@ -551,8 +579,9 @@ fn a_run_tells_what_hurt_and_who_felled() {
     let own = ["burning", "poison", "bleeding", "spikes", "lava", "keg"];
     for k in stats.fell_to.keys().chain(stats.hurt_by.keys()) {
         let (who, what) = k.split_once(": ").unwrap_or(("", k));
-        let known =
-            ["", "generated"].contains(&who) || d.families.iter().any(|f| f.key == who) || d.bosses.iter().any(|b| b.key == who);
+        let known = ["", "generated", "grown_guardian"].contains(&who)
+            || d.families.iter().any(|f| f.key == who)
+            || d.bosses.iter().any(|b| b.key == who);
         assert!(known && (own.contains(&what) || d.skill_id(what).is_some()), "{k}");
     }
 }

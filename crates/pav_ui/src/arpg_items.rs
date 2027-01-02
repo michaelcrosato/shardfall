@@ -60,6 +60,8 @@ enum Picked {
     Vendor,
     Buyback,
     Stash,
+    /// What is worn in a slot, as the smith would make it.
+    Temper(usize),
 }
 
 /// Windows fit the screen and scroll: on a touch screen (a finger drags the content), and where
@@ -374,9 +376,13 @@ pub fn item_tooltip(ui: &mut egui::Ui, d: &Data, it: &Item, title: Option<&str>)
 
 /// What wearing `new` changes, with everything that comes off for it: stat by stat, plus weapon damage and armour.
 fn compare(ui: &mut egui::Ui, d: &Data, inv: &InvView, new: &Item) {
-    use pav_core::arpg::hero::{WeaponStats, also_off, slot_among};
+    compare_at(ui, d, inv, new, pav_core::arpg::hero::slot_among(&inv.equipment, d, new, &inv.worth));
+}
+
+/// The same for a slot one knows.
+fn compare_at(ui: &mut egui::Ui, d: &Data, inv: &InvView, new: &Item, to: EquipSlot) {
+    use pav_core::arpg::hero::{WeaponStats, also_off};
     let worn = |s: EquipSlot| inv.equipment.get(s.index()).and_then(|e| e.as_ref());
-    let to = slot_among(&inv.equipment, d, new, &inv.worth);
     let also = also_off(&inv.equipment, d, new, to);
     let ns = new.stats(d);
     let mut diff = Mods::default();
@@ -706,6 +712,10 @@ impl GameUi {
             Picked::Vendor if vendor => find(&inv.vendor),
             Picked::Buyback if vendor => find(&inv.buyback),
             Picked::Stash if stash => find(&inv.stash),
+            Picked::Temper(slot) if vendor => {
+                let worn = inv.equipment.get(slot).and_then(|e| e.as_ref()).filter(|i| i.id == id);
+                worn.and_then(|i| i.tempered(d, inv.level))
+            }
             _ => None,
         };
         let Some(it) = item else {
@@ -735,6 +745,9 @@ impl GameUi {
                     item_tooltip(ui, d, &it, title.as_deref());
                     if matches!(from, Picked::Worn(_)) {
                         return;
+                    }
+                    if let Some(s) = if let Picked::Temper(s) = from { EquipSlot::from_index(s) } else { None } {
+                        return compare_at(ui, d, inv, &it, s);
                     }
                     compare(ui, d, inv, &it);
                     if let Some(w) = worn.filter(|_| !matches!(from, Picked::Buyback)) {
@@ -771,6 +784,14 @@ impl GameUi {
                             let price = pav_core::arpg::cmd::buy_price(&it);
                             if ui.add_enabled(inv.gold >= price, egui::Button::new(t!("item.buy_for", count = price))).clicked() {
                                 act(GameCmd::Buy(id), &mut keep);
+                            }
+                        }
+                        Picked::Temper(slot) => {
+                            let worn = inv.equipment.get(slot).and_then(|e| e.as_ref());
+                            let price = worn.map_or(0, |w| pav_core::arpg::cmd::temper_price(w, inv.level));
+                            let b = egui::Button::new(t!("item.temper_for", count = price));
+                            if ui.add_enabled(inv.gold >= price, b).clicked() {
+                                act(GameCmd::Temper(slot as u8), &mut keep);
                             }
                         }
                         Picked::Buyback => {
@@ -1059,6 +1080,7 @@ impl GameUi {
                         }
                     });
                 }
+                self.temper_row(ui, d, inv, (cols, size), out);
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button(t!("vendor.sell_normal")).clicked() {
@@ -1072,6 +1094,51 @@ impl GameUi {
         if !open {
             self.panel = None;
         }
+    }
+
+    /// What is worn and could be better: each as the smith would make it, and what she asks for it.
+    fn temper_row(&mut self, ui: &mut egui::Ui, d: &Data, inv: &InvView, (cols, size): (usize, f32), out: &mut Vec<GameCmd>) {
+        let worn = |s: &EquipSlot| inv.equipment.get(s.index())?.as_ref();
+        let of = |s: &EquipSlot| Some((*s, worn(s)?.tempered(d, inv.level)?));
+        let all: Vec<(EquipSlot, Item)> = EquipSlot::ALL.iter().filter_map(of).collect();
+        if all.is_empty() {
+            return;
+        }
+        ui.separator();
+        ui.label(t!("vendor.temper", level = inv.level));
+        egui::Grid::new("temper").spacing(EVec2::splat(6.0)).min_col_width(size).show(ui, |ui| {
+            for (i, (slot, it)) in all.iter().enumerate() {
+                let price = worn(slot).map_or(0, |w| pav_core::arpg::cmd::temper_price(w, inv.level));
+                let gold = Color32::from_rgb(255, 205, 70);
+                ui.vertical(|ui| {
+                    let resp = cell(ui, d, Some(it), size, "", false);
+                    let ink = if inv.gold >= price { gold } else { Color32::from_rgb(160, 80, 70) };
+                    ui.label(RichText::new(format!("{price}")).small().color(ink));
+                    if self.touch {
+                        if resp.clicked() {
+                            self.picked = Some((it.id, Picked::Temper(slot.index())));
+                        }
+                        return;
+                    }
+                    if resp.clicked() {
+                        out.push(GameCmd::Temper(slot.index() as u8));
+                    }
+                    item_card(self.pad, ui, resp, |ui| {
+                        item_tooltip(ui, d, it, None);
+                        compare_at(ui, d, inv, it, *slot);
+                        if self.pad {
+                            let hint = pav_core::t_rich!("vendor.temper_hint.pad", count = price);
+                            crate::glyph::rich_label(ui, &hint, 15.0, gold);
+                        } else {
+                            ui.label(RichText::new(t!("vendor.temper_hint", count = price)).color(gold));
+                        }
+                    });
+                });
+                if (i + 1) % cols == 0 {
+                    ui.end_row();
+                }
+            }
+        });
     }
 
     fn stash_window(&mut self, ctx: &egui::Context, d: &Data, inv: &InvView, out: &mut Vec<GameCmd>) {
@@ -1896,8 +1963,15 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
             continue;
         }
         placed.push(all);
-        p.galley_with_override_text_color(rect.min + EVec2::splat(1.0), name.clone(), Color32::from_black_alpha(200));
-        p.galley(rect.min, name, c);
+        // (While somebody there says something, that is in the name's place: it begins with who it is.)
+        let here = |f: &pav_core::arpg::combat::Floater| {
+            let off = f.pos - s.pos;
+            f.kind == pav_core::arpg::combat::FloatKind::Text && off.x.hypot(off.z) < 1.5 && off.y < 3.4
+        };
+        if !g.floaters.iter().any(here) {
+            p.galley_with_override_text_color(rect.min + EVec2::splat(1.0), name.clone(), Color32::from_black_alpha(200));
+            p.galley(rect.min, name, c);
+        }
         if let Some(about) = about {
             let at = Pos2::new(at.x, rect.max.y + 1.0);
             p.galley_with_override_text_color(at + EVec2::splat(1.0), about.clone(), Color32::from_black_alpha(220));

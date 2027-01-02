@@ -682,8 +682,11 @@ pub(crate) fn fire_cast(
             let base_yaw = c.dir.x.atan2(c.dir.z);
             let from = feet + Vec3::Y * (height * 0.65) + c.dir * 0.5;
             let speed = def.speed * if is_hero { sheet.proj_speed } else { 1.0 };
+            // (However many there are, one goes where it is aimed. Of an even number the odd one is now on this side, now on
+            // that: two that flew to either side of the mark both missed it.)
+            let odd = if n % 2 == 1 { 0.0 } else { [0.5, -0.5][(sim.state.tick / 16 % 2) as usize] };
             for i in 0..n {
-                let off = (i as f32 - (n - 1) as f32 * 0.5) * spread;
+                let off = (i as f32 - (n - 1) as f32 * 0.5 + odd) * spread;
                 let dir = yaw_dir(base_yaw + off);
                 let dmg = roll_damage(g, sim, id, def, mult);
                 g.shots.push(Shot {

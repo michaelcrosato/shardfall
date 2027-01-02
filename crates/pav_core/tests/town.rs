@@ -84,6 +84,59 @@ fn gambling_and_brewing() {
     assert_eq!(game(&sim).hero.potion_max, 6, "six at most");
 }
 
+/// What the townsfolk say stays up long enough to be read: it used to be gone after a second, whatever it was.
+#[test]
+fn what_is_said_in_town_can_be_read() {
+    use pav_core::arpg::combat::{FloatKind, Floater};
+    let of = |text: &str| Floater { pos: Vec3::ZERO, value: 0.0, kind: FloatKind::Text, text: text.into(), age: 0.0 }.life();
+    assert!(of("Evade") < 1.2 && of("Twelve levels down. Past them the Depths never end.") > 3.0);
+    assert!(of("十二层深。再往下，深渊永无止境。") > 2.5, "in any writing");
+    let mut sim = Sim::new("town", 2).unwrap();
+    let smith = game(&sim).spots.iter().find(|s| s.kind == SpotKind::Vendor).unwrap().pos;
+    let hero = game(&sim).hero_id.unwrap();
+    sim.set_position(hero, smith + Vec3::new(1.5, 0.05, 0.5));
+    let up = (0..600).filter(|_| {
+        sim.step(&InputFrame::default());
+        game(&sim).floaters.iter().any(|f| f.text.starts_with("Hilda"))
+    });
+    let secs = up.count() as f32 / 60.0;
+    assert!(secs > 1.8, "{secs} s");
+}
+
+/// The smith brings what is worn up to the hero's level, for the difference in price, and keeps what made it dear: its
+/// modifiers, as good a roll as they were, and a unique's power.
+#[test]
+fn hilda_tempers_what_is_worn() {
+    use pav_core::arpg::cmd::temper_price;
+    use pav_core::arpg::items::{EquipSlot, unique_item};
+    let d = pav_core::arpg::data::data();
+    let mut sim = Sim::new("town", 2).unwrap();
+    let g = sim.state.game.as_mut().unwrap();
+    (g.hero.level, g.hero.gold) = (40, 100_000);
+    let grips = unique_item(&d, &mut pav_core::rng::Rng::new(3), d.unique("corpsefire_grips").unwrap(), 9, 77);
+    g.hero.equipment[EquipSlot::Gloves.index()] = Some(grips.clone());
+    let smith = g.spots.iter().find(|s| s.kind == SpotKind::Vendor).unwrap().pos;
+    let temper = |sim: &mut Sim| {
+        sim.step(&InputFrame { cmd: Some(GameCmd::Temper(EquipSlot::Gloves.index() as u8)), ..Default::default() });
+        game(sim).hero.worn(EquipSlot::Gloves).unwrap().clone()
+    };
+    assert_eq!(temper(&mut sim), grips, "not from across the square");
+    walk_to(&mut sim, smith + Vec3::new(1.5, 0.05, 0.0));
+    let armor = game(&sim).hero_actor().unwrap().sheet.armor;
+    let made = temper(&mut sim);
+    assert_eq!((made.level, &made.unique, made.stats(&d).power), (40, &grips.unique, grips.stats(&d).power));
+    assert!(made.mods.iter().zip(&grips.mods).all(|(a, b)| a.stat == b.stat && a.value >= b.value));
+    assert!(made.stats(&d).armor > grips.stats(&d).armor * 3.0);
+    let g = game(&sim);
+    assert_eq!(g.hero.gold, 100_000 - temper_price(&grips, 40));
+    assert!(g.hero_actor().unwrap().sheet.armor > armor, "and it is felt at once");
+    assert_eq!(temper(&mut sim), made, "as good as it gets");
+    let g = sim.state.game.as_mut().unwrap();
+    assert_eq!(g.hero.gold, 100_000 - temper_price(&grips, 40), "for nothing she asks nothing");
+    (g.hero.level, g.hero.gold) = (41, 10);
+    assert_eq!(temper(&mut sim), made, "nor does she for next to nothing");
+}
+
 #[test]
 fn the_portal_goes_down_to_the_levels() {
     let mut sim = Sim::new("town", 3).unwrap();

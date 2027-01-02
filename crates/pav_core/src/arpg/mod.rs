@@ -1174,7 +1174,7 @@ impl Game {
             f.age += raw_dt;
             f.pos.y += raw_dt * (1.4 - f.age).max(0.2);
         }
-        self.floaters.retain(|f| f.age < 1.1);
+        self.floaters.retain(|f| f.age < f.life());
         for words in self.party.iter_mut().map(|m| &mut m.words).chain([&mut self.words]) {
             // (With more to say, a line is there as long as it takes to read.)
             let more = words.len() > 1;

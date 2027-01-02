@@ -445,6 +445,15 @@ pub struct Floater {
     pub age: f32,
 }
 
+impl Floater {
+    /// Seconds it is there: a number for a glance, words for as long as it takes to read them.
+    pub fn life(&self) -> f32 {
+        // (A sign of Chinese or Japanese says as much as two letters or three.)
+        let of = |c: char| if ('\u{2e80}'..='\u{9fff}').contains(&c) { 2.5 } else { 1.0 };
+        1.1 + (self.text.chars().map(of).sum::<f32>() - 10.0).max(0.0) * 0.06
+    }
+}
+
 /// Final damage to a target after armour, resistances and shock, per element.
 pub fn mitigate(d: &Damage, target: &Actor) -> [f32; 5] {
     let mut out = [0.0; 5];

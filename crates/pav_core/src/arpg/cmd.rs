@@ -62,6 +62,8 @@ pub enum GameCmd {
     Learn,
     /// How strong foes are from now on (`Hardness::ALL`).
     Hardness(u8),
+    /// The smith brings what is worn in a slot up to the hero's level (`Item::tempered`, `temper_price`).
+    Temper(u8),
 }
 
 /// Where the hero can be. Codes: 0 town, 1 arena, 2 the Menagerie, 100 + n depth n.
@@ -163,6 +165,13 @@ pub struct Spot {
 /// Vendors pay an item's value and charge four times it.
 pub fn buy_price(it: &super::items::Item) -> u64 {
     it.value() * 4
+}
+
+/// What the smith asks to bring an item up to a level: what it would cost there, less what it costs as it is; and more of it
+/// the deeper they come from who ask, as the gold they bring is.
+pub fn temper_price(it: &super::items::Item, level: u32) -> u64 {
+    let more = buy_price(&super::items::Item { level, ..it.clone() }).saturating_sub(buy_price(it));
+    (more as f64 * (1.0 + (level as f64 / 25.0).powi(2))).round() as u64
 }
 
 impl Game {
@@ -279,6 +288,25 @@ impl Game {
                 self.hero.gold -= price;
                 let it = if list == 0 { self.vendor.remove(i) } else { self.buyback.remove(i) };
                 self.hero.inventory.push(it);
+            }
+            GameCmd::Temper(slot) => {
+                if !self.near_kind(sim, SpotKind::Vendor) {
+                    return Err(crate::t!("error.vendor_temper"));
+                }
+                let level = self.hero.level;
+                let worn = self.hero.equipment.get(slot as usize).and_then(|e| e.as_ref()).ok_or("nothing is worn there")?;
+                let better = worn.tempered(&d, level).ok_or_else(|| crate::t!("error.tempered"))?;
+                let price = temper_price(worn, level);
+                if self.hero.gold < price {
+                    return Err(crate::t!("error.gold", count = price));
+                }
+                self.hero.gold -= price;
+                let name = super::lines::item_name(&d, &better);
+                self.hero.equipment[slot as usize] = Some(better);
+                gear = true;
+                self.notify(sim, crate::t!("say.hilda.temper", item = name));
+                let at = self.hero_id.and_then(|h| feet_of(sim, h)).map_or(Vec3::ZERO, |f| f.0);
+                events.push(SimEvent::sound("smith.temper", at));
             }
             GameCmd::Stash(id) => {
                 if !self.near_kind(sim, SpotKind::Stash) {

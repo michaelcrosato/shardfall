@@ -31,7 +31,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 # The splash as the game opens, and the game's name and line (over the plaza's rift).
 "title.name" = "Shardfall"
 "title.tagline" = "A hack-and-slash descent into a shattered world"
-"title.engine" = "Built on the Pavilion engine"
 "title.begin" = "Press any key to begin"
 "title.begin.pad" = "Press any button to begin"
 "title.begin.touch" = "Tap to begin"
@@ -48,7 +47,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "plaza.trials.about" = "Ten-second challenges, one after another. Three misses and it is over."
 "plaza.trials.use" = "Start the trials"
 "plaza.trials.best" = "Your best run: {count} cleared"
-"plaza.hint" = "{key:interact}: {action}"
 "plaza.shardfall.use" = "Begin the descent"
 "plaza.shardfall.continue" = "Continue as {name}, level {level}"
 "plaza.shardfall.arrive" = "Through the rift to Emberwatch"
@@ -122,7 +120,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "menu.resume" = "Resume"
 "menu.pavilion" = "The Pavilion"
 "menu.town_portal" = "Town portal"
-"menu.game" = "Game"
 "menu.controls" = "Controls"
 "menu.together" = "Play together"
 "together.you" = "The first controller is"
@@ -144,15 +141,12 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "menu.controls.keyboard" = "Controls (keyboard + mouse)"
 "menu.controls.gamepad" = "Controls (gamepad)"
 "menu.controls.touch" = "Controls (touch)"
-"menu.auto_attack.on" = "Auto-attack: on"
-"menu.auto_attack.off" = "Auto-attack: off"
 "menu.graphics" = "Graphics (drawing {percent}% of the screen's pixels)"
 "menu.quality.auto" = "Auto"
 "menu.quality.low" = "Low"
 "menu.quality.medium" = "Medium"
 "menu.quality.high" = "High"
 "menu.show_fps" = "Show FPS"
-"menu.more" = "More"
 "menu.settings" = "Settings"
 "menu.difficulty" = "Difficulty"
 "menu.tools" = "Engine tools"
@@ -200,32 +194,22 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "drive.reverse" = "R"
 
 # The engine's own entries in the pause menu (developer text: translation skips dev. lines).
-"dev.menu.room" = "Room: {room}"
 "dev.menu.room_info" = "Room info"
 "dev.menu.reset_scene" = "Reset scene"
 "dev.menu.how_it_works" = "How it works"
-"dev.menu.how_it_works.key" = "How it works (H)"
 "dev.menu.how_it_works.about" = "The station guide of the room you are in: how it works, where games use it, how to ask for it"
 "dev.menu.field_guide" = "Field guide"
-"dev.menu.field_guide.about" = "Every word, and what to ask for in every room"
 "dev.menu.feel" = "Feel metrics"
 "dev.menu.physics" = "Physics stats"
 "dev.menu.look" = "Look & filters"
 "dev.menu.rooms" = "Rooms"
 "dev.menu.tuning" = "Tuning"
-"dev.menu.load_scene" = "Load scene"
 "dev.menu.load_scene.now" = "Load scene (now: {scene})"
 "dev.menu.system_keys" = "System keys: F1 tuning · F2 rooms · F3 diagnostics · F4 leave room · F5 reset room · F6 pause · F7 step · F8/F9 speed · F10 edit mode · F11 fullscreen · F12 screenshot · hold Backspace rewind"
 
 # Sessions on the AI Hub.
-"session.goal.descent" = "Descend as deep as you can before time runs out"
-"session.goal.coop" = "Clear the depths together"
 "session.progress" = "Depth {depth}, {kills} kills"
 "session.waiting" = "Waiting for the other players"
-"session.ghost" = "{name}"
-"session.party" = "Party"
-"session.down" = "{name} is down"
-"session.time_left" = "{time} left"
 "session.stat.depth" = "Depth"
 "session.stat.kills" = "Kills"
 "trial.pack" = "Defeat every monster in the pack"
@@ -368,16 +352,10 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 # The HUD.
 "hud.level" = "Level {level}"
 "hud.gold" = { one = "{count} gold", other = "{count} gold" }
-"hud.kills" = { one = "{count} kill", other = "{count} kills" }
 "hud.wave" = { one = "Wave {wave}  ({count} left)", other = "Wave {wave}  ({count} left)" }
 "hud.wave.touch" = { one = "Wave {wave} · {count} left", other = "Wave {wave} · {count} left" }
 "hud.orb" = "{value}/{max}"
 "hud.roar" = "Roar!"
-"hud.key.lmb" = "LMB"
-"hud.key.rmb" = "RMB"
-"hud.potion" = "{key:potion} potion"
-"hud.potion.pad" = "D-pad up"
-"hud.dodge" = "dodge {seconds}"
 "hud.level_up" = "LEVEL UP"
 "hud.fell" = "You fell   {seconds}"
 "finale.title" = "The Descent Is Done"
@@ -432,7 +410,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "float.streak.rampage" = "Rampage! x{kills}  +{xp} xp"
 "float.streak.massacre" = "Massacre! x{kills}  +{xp} xp"
 "float.streak.annihilation" = "Annihilation! x{kills}  +{xp} xp"
-"msg.fell" = "You fell. Rising again..."
 "msg.level_up" = { one = "Level {level}  ·  {count} passive point ({key:tree})", other = "Level {level}  ·  {count} passive points ({key:tree})" }
 "msg.boss_slain" = "{boss} is slain. The way down is open."
 "msg.boss_point" = "A boss level conquered: +1 passive point"
@@ -449,6 +426,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "error.round" = "No way home in a round: go down"
 "error.vendor_sell" = "Find a vendor to sell"
 "error.vendor_buy" = "Find a vendor to buy"
+"error.vendor_temper" = "Hilda the smith does that, in Emberwatch"
+"error.tempered" = "It is as good as your level allows"
 "error.bag_full" = "Inventory full"
 "error.bag_full.odo" = "Your bag is full"
 "error.gold" = { one = "Not enough gold ({count})", other = "Not enough gold ({count})" }
@@ -506,6 +485,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "npc.dog.0" = "Woof!"
 "npc.dog.1" = "*wags*"
 "npc.dog.2" = "*sniffs your boots*"
+"say.hilda.temper" = "Hilda: \"{item}. As good as new. Better.\""
 "say.odo.item" = "Odo: \"{item}.\""
 "say.odo.lucky" = "Odo: \"{item}! Lucky you.\""
 "say.wren.flask" = { one = "Mother Wren: \"{count} potion now. Use it.\"", other = "Mother Wren: \"{count} potions now. Use them.\"" }
@@ -534,6 +514,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "item.take_off" = "Take off"
 "item.sell" = "Sell"
 "item.sell_for" = { one = "Sell ({count} gold)", other = "Sell ({count} gold)" }
+"item.temper_for" = { one = "Temper ({count} gold)", other = "Temper ({count} gold)" }
 "item.buy_for" = { one = "Buy ({count} gold)", other = "Buy ({count} gold)" }
 "item.buy_back_for" = { one = "Buy back ({count} gold)", other = "Buy back ({count} gold)" }
 "item.stash" = "Put in the stash"
@@ -599,14 +580,11 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "inventory.auto_pickup.rare" = "rare +"
 "inventory.auto_pickup.unique" = "unique"
 "inventory.auto_pickup.off" = "off"
-"inventory.footer" = "{hint}   ·   green frame: an upgrade   ·   {key:inventory} to close"
-"inventory.footer.pad" = "{hint}   ·   green frame: an upgrade   ·   {key:back}: close · {key:tabs}: panels"
 "inventory.footer.touch" = "{hint}   ·   green frame: an upgrade"
 "character.title" = "Character"
 "character.heading" = "{name}  ·  Level {level}"
 "character.life" = "Life"
 "character.mana" = "Mana"
-"character.regen" = "{value}  (+{regen}/s)"
 "character.weapon" = "Weapon"
 "character.weapon.value" = "{name}: {min}-{max} at {speed}/s"
 "character.fists" = "Fists"
@@ -702,6 +680,9 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "vendor.greeting" = "\"Steel for coin. Bring me what you don't need.\""
 "vendor.buy_hint" = { one = "Buy for {count} gold (click)", other = "Buy for {count} gold (click)" }
 "vendor.buy_hint.pad" = { one = "Buy for {count} gold ({key:confirm})", other = "Buy for {count} gold ({key:confirm})" }
+"vendor.temper" = "Temper what you wear, up to level {level}"
+"vendor.temper_hint" = { one = "Temper for {count} gold (click)", other = "Temper for {count} gold (click)" }
+"vendor.temper_hint.pad" = { one = "Temper for {count} gold ({key:confirm})", other = "Temper for {count} gold ({key:confirm})" }
 "vendor.buy_back" = "Buy back"
 "vendor.buy_back_for" = { one = "Buy back for {count} gold", other = "Buy back for {count} gold" }
 "vendor.sell_normal" = "Sell all normal"
@@ -919,7 +900,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "spot.verb.trade" = "Fills {action} in spot.hint: 'G: trade'. Lowercase, an imperative."
 "spot.button.trade" = "A touch-screen button: one short word."
 "title.name" = "The game's name: the big title on the splash, and the rift's name on the plaza. A proper name: keep it."
-"plaza.hint" = "The button of the station the player stands at: the key to press, then what it does (a plaza.*.use line). Touch screens show the action alone."
 "plaza.shardfall.continue" = "The rift's button when there is a saved hero: {name} is the hero's name (a character name), {level} their level."
 "plaza.shardfall.arrive" = "A short message as the player steps through the rift into the town of Emberwatch."
 "plaza.goal" = "What to do, top left, while the player is on the plaza: a goal, like the ones in the game. The rift is a glowing gate."
@@ -930,7 +910,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "tools.gate" = "A gate in the town square that leads back to the Pavilion, where the engine's tools are. A place name."
 "tools.gate.use" = "Shown as 'G: back to the Pavilion' next to the gate when the player is near it."
 "session.progress" = "On the AI Hub's scoreboard during a round: how deep this player is and how many monsters they slew."
-"session.down" = "{name} is another player's name, from the hub. Shown when their hero falls."
 "trial.pack" = "A trial's goal: a few seconds of play with one aim, shown at the top of the screen while it runs. The trial.* lines after it are more of them."
 "trial.cleared" = "Big banner when the player reaches a trial's goal."
 "trial.missed" = "Big banner when the player's hero falls or the time runs out before the goal is reached."
@@ -971,11 +950,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "hud.gold" = "An amount of gold (the game's money). In the HUD, shops and windows."
 "hud.orb" = "Life or mana in its orb: what is left, then the most there can be."
 "hud.roar" = "A short message at the top of the screen when the player's shout into the microphone cast War Cry (a battle roar). One or two words."
-"hud.key.lmb" = "Short for the left mouse button, over its skill on the skill bar."
-"hud.key.rmb" = "Short for the right mouse button, over its skill on the skill bar."
-"hud.potion" = "Under the potion charges: the key that drinks one."
-"hud.potion.pad" = "Under the potion charges on a gamepad: the button that drinks one."
-"hud.dodge" = "Seconds until the dodge roll can be used again."
 "hud.level_up" = "Big, in the middle of the screen, when the hero gains a level."
 "hud.fell" = "Big, in the middle of the screen when the hero dies: seconds until they rise again."
 "finale.title" = "Big, over a dark screen, after the guardian of the twelfth and last designed level has fallen for the first time: the game's ending. The finale.* lines follow one under another: who did it, the minutes it took, the foes, the times they fell."
@@ -1027,10 +1001,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "compare.also" = "In an item's comparison: {item}, worn in the other hand, can't stay on with it (a shield and a two-handed weapon)."
 "compare.lose" = "In an item's comparison: something the hero loses by wearing it. {what} is a modifier (stat.*) or a power (power.*)."
 "hint.bag.wear.pad" = "On a gamepad: {key:...} is drawn as the button (Cross or A, Square or X)."
-"inventory.footer" = "Small, under the bag: {hint} is a hint.bag line, then the key that closes the window."
 "inventory.auto_pickup.button" = "A button under the bag: which items the hero picks up by walking over them; {level} is one of the inventory.auto_pickup.* words. Pressing it steps to the next."
 "inventory.auto_pickup.magic" = "Magic items and better ones."
-"character.regen" = "Life or mana on the character sheet: the most, then how much comes back per second."
 "character.percent" = "A bonus on the character sheet: {value} is a signed number ('+12', '-5')."
 "character.damage.all" = "A damage bonus on the character sheet: {value} is a signed number, then which damage."
 "character.damage.more" = "'More' damage multiplies (where 'increased' adds); capitals for emphasis."
@@ -1045,6 +1017,8 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "tree.legend" = "Bottom of the passive tree: what the node shapes mean."
 "tree.name.astral" = "A node of the endless rings round the passive tree: {sector} is a sector's name (tree.sector.*)."
 "tree.name.bridge" = "A node between two sectors of the passive tree, named for both."
+"say.hilda.temper" = "Hilda the smith hands a worn item back after making it stronger for gold: {item} is its name."
+"vendor.temper" = "Over a row of the things the hero wears, in the smith's window: for gold she works each of them over (tempers it, as steel) until it is as strong as new finds are at the hero's level."
 "vendor.greeting" = "Hilda the smith, gruff and practical, greets the player in her shop window."
 "gamble.odds" = "The chances of each rarity from Odo's boxes, and how high their item level can be."
 "gamble.unique_from" = "Small, beside what Odo's box for one slot costs: there are unique items for it only from that item level on."
@@ -1080,8 +1054,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "spot.button.hero" = 10
 "spot.button.gate" = 10
 "menu.resume" = 16
-"hud.key.lmb" = 4
-"hud.key.rmb" = 4
 "touch.jump" = 6
 "touch.bomb" = 6
 "touch.duck" = 6

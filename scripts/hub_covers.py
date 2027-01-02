@@ -27,12 +27,12 @@ FIGHTS = {
     "1.jpg": (
         ["load scene=town seed=2", "hero character=ysolde", "hero level=12", "go place=level depth=4",
          "goto_feature kind=exit offset=[0,0,8]", "autoplay seconds=1"],
-        0.5, 12, 16,
+        0.5, 6, 16,
     ),
     "2.jpg": (
         ["load scene=town seed=7", "hero character=kestrel", "hero level=16", "go place=level depth=7",
          "goto_feature kind=exit offset=[0,0,9]", "autoplay seconds=1.5"],
-        0.6, 13, 17,
+        0.6, 5, 17,
     ),
 }
 

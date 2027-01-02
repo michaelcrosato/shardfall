@@ -51,7 +51,8 @@ fn source(g: &super::Game, by: Option<EntityId>, blow: Blow) -> String {
     match by.and_then(|b| g.actors.get(&b)) {
         Some(a) => {
             let who = a.boss.as_ref().map_or(&a.family, |b| &b.key);
-            format!("{}: {what}", if who.starts_with("genome:") { "generated" } else { who })
+            let kind = [("genome:", "generated"), ("gen:", "grown_guardian")].iter().find(|k| who.starts_with(k.0));
+            format!("{}: {what}", kind.map_or(who.as_str(), |k| k.1))
         }
         None => what,
     }
@@ -347,11 +348,24 @@ impl Bot {
         let better = |it: &&super::items::Item| {
             super::cmd::buy_price(it) <= h.gold && super::items::upgrade(&h.equipment, it, &d, &worth).is_some_and(|u| u.1 > 0.05)
         };
+        // (What is worn, brought up to their level: what does the most for its price.)
+        let temper = || {
+            let of = |s: &super::items::EquipSlot| {
+                let it = h.worn(*s)?;
+                let price = super::cmd::temper_price(it, h.level);
+                let gain = worth.wearing(&it.tempered(&d, h.level)?, *s, &d);
+                (price <= h.gold && gain > 0.01).then(|| (*s, gain / price.max(1) as f32))
+            };
+            super::items::EquipSlot::ALL.iter().filter_map(of).max_by(|a, b| a.1.total_cmp(&b.1)).map(|t| t.0)
+        };
         let (kind, cmd) = match (sell, g.vendor.iter().find(better), brew) {
             (Some(it), ..) => (SpotKind::Vendor, GameCmd::Sell(it.id)),
             (_, Some(it), _) => (SpotKind::Vendor, GameCmd::Buy(it.id)),
             (.., Some(kind)) => (SpotKind::Alchemist, GameCmd::Brew(kind)),
-            _ => return does(back),
+            _ => match temper() {
+                Some(slot) => (SpotKind::Vendor, GameCmd::Temper(slot.index() as u8)),
+                None => return does(back),
+            },
         };
         let Some(at) = g.spots.iter().position(|s| s.kind == kind) else { return does(back) };
         if g.near_spot(sim) == Some(at) {
