@@ -13,11 +13,13 @@ pub struct Part {
     /// As they see it: its corner is at zero.
     rect: Rect,
     layer: egui::LayerId,
+    /// Where that corner is in the window.
+    corner: egui::Pos2,
 }
 
 impl Part {
     pub fn whole(ctx: &egui::Context) -> Self {
-        Self { rect: ctx.content_rect(), layer: layer(WHOLE) }
+        Self { rect: ctx.content_rect(), layer: layer(WHOLE), corner: egui::Pos2::ZERO }
     }
 
     /// The `k`th player's, from 0, in pixels (`pav_render::renderer::parts`).
@@ -25,7 +27,7 @@ impl Part {
         let [x, y, w, h] = pixels.map(|v| v as f32 / ctx.pixels_per_point());
         let layer = layer(&format!("game_screen_{k}"));
         ctx.set_transform_layer(layer, egui::emath::TSTransform::from_translation(EVec2::new(x, y)));
-        Self { rect: Rect::from_min_size(egui::Pos2::ZERO, EVec2::new(w, h)), layer }
+        Self { rect: Rect::from_min_size(egui::Pos2::ZERO, EVec2::new(w, h)), layer, corner: egui::pos2(x, y) }
     }
 
     fn painter(&self, ctx: &egui::Context) -> egui::Painter {
@@ -42,6 +44,11 @@ impl Part {
     fn scale(&self) -> f32 {
         let k = (self.rect.height() / 720.0).min(self.rect.width() / 480.0);
         if self.layer == layer(WHOLE) { k } else { k.max(0.7) }
+    }
+
+    /// The middle of its upper edge in the window, and how wide it is.
+    pub(crate) fn top(&self) -> (egui::Pos2, f32) {
+        (self.corner + self.rect.center_top().to_vec2(), self.rect.width())
     }
 
     /// How points of the world get into it.
@@ -170,7 +177,17 @@ pub fn draw(
                 // (A line too long for the screen is made to fit it.)
                 let wide = ctx.fonts_mut(|f| f.layout_no_wrap(t.clone(), font(size * k), color).size().x);
                 let fit = (screen.width() * 0.96 / wide.max(1.0)).min(1.0);
-                text(&p, at, align, t, font(size * k * fit), color);
+                let (font, mut at) = (font(size * k * fit), at);
+                // (What is said of something in the picture is in the picture, all of it; of something outside it nothing is.)
+                if matches!(i.place, Place::World(_)) {
+                    if !screen.contains(at) {
+                        continue;
+                    }
+                    let size = ctx.fonts_mut(|f| f.layout_no_wrap(t.clone(), font.clone(), color).size());
+                    let r = align.anchor_size(at, size);
+                    at += crate::arpg_ui::inside(r, screen.shrink(4.0)).min - r.min;
+                }
+                text(&p, at, align, t, font, color);
             }
             Draw::Bar { w, h, value } => {
                 let r = boxed(*w, *h);
@@ -229,9 +246,8 @@ pub fn draw(
 }
 
 /// How far down the top centre is taken by a game's own words and bars (points): a message goes under them.
-pub fn top_taken(ctx: &egui::Context, s: &Screen) -> f32 {
-    let screen = ctx.content_rect();
-    let k = (screen.height() / 720.0).min(screen.width() / 480.0);
+pub fn top_taken(part: &Part, s: &Screen) -> f32 {
+    let k = part.scale();
     let end = |i: &pav_core::games::screen::Item| match (i.place, &i.draw) {
         (Place::Screen(Anchor::TopCenter, x, y), d) if x.abs() < 200.0 && y < 200.0 => match d {
             Draw::Text { size, .. } => y + size * 1.3,

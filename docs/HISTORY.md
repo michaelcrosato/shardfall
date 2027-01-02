@@ -5,6 +5,38 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## Blows that count once, things worth saving for, and 25 findings (round ten) — 2027-01-01
+Our own part:
+- **The smith tempers** what one wears: up to the hero's level, each modifier up the tiers that have opened since, for the difference in price and more
+  the deeper they come from (`Item::tempered`, `cmd::temper_price`). Gold had no use after level 12 (186,000 of it by depth 30, unspent); now the purse is in use down to depth 20,
+  and a find one loves, with its power, goes along.
+- **Fourteen more unique items** (38): a helmet, an amulet, a belt, something for bare hands, and eight for below the twelfth level. Every power of every
+  one is tried in a fight of its own (`every_unique_does_what_it_says`), which only two of sixteen were.
+- **"+1 projectile" made one miss:** two missiles parted for either side of the mark. One of any number goes straight now.
+- **A wave strikes once.** Earthsplitter's pieces overlapped: whoever stood in it was struck twice, and at Brutal it was behind 55% of all falls. A blow that a monster has from
+  the heroes warns for longer the heavier it is (`skills::warning`: 0.5 to 1 s).
+- **What is said can be read.** All the townsfolk say was up for 1.1 seconds, whatever its length; words stay as long as they take to read (`Floater::life`).
+- **26 lines nobody asked for** are out of the language file, and a test keeps it so (each is translated ten times).
+- The measuring bot steps out of a mark when it can't roll. At Normal a descent takes 20-22 minutes and one fall, at Hard 24-33 and 3-10, at Brutal 28-40 and 11-16, at Nightmare 43-58 and 50-67.
+
+Then Astra's (25 findings; the first and third we had found ourselves the same afternoon; all but the last one's wish for a boss generator held):
+- **The ending could cover the town for good**: it was told only while one was on a level, and shown everywhere. It ends with the level it is told on.
+- **Hard was counted twice** in what goes by a monster's own life (Molten, Burning: 16 times as much at Nightmare), was the hero's whose turn it was (friends were paid as at Normal), and did
+  not hold for monsters made before the hero was known. It is the world's (`Game::hard`, `relive`, `by_life`).
+- **Breaks in the line, the other way:** with the way back from the host cut, a guest's hero waited on their screen and walked on in the world: 13 metres in one
+  picture when it was over. Who waits does nothing, here and there. What somebody else has taken is gone from one's hands on one's own screen as well. A host whose page is out of
+  sight keeps the world on time, and so does a round played alone (`MAKE_UP`, `TimeControl::on_time`).
+- **Music began after 7 to 21 seconds**: its first bar was made ready a little at a time. It takes 1 to 3 now, the track before plays on until then, and what is likely to
+  come next (`next` in `sound/music.toml`) is there at once. Nothing steps back for an effect nobody hears.
+- **Powers and passives that fought each other:** piercing took chaining away, two sources of one power counted as one (`powers::combined`), what eases every hurt eased a wound twice.
+- **Shops:** Odo's boxes sold for more than they cost up to level 13; what is sold in bulk can be had back, and nothing is sold that is better than what is worn; no stronger brew for who is healed whole.
+- **Records** nobody can read are left alone, however many there are, and a game on the hook that can make nothing of one leaves it alone too (`save::makes_sense`).
+- **Chains of carriers** through doors; monsters' modifiers that change nothing for who has them; what one pays for a skill in life is nobody's blow in `campaign`.
+- **Words:** blocking is of attacks; a bounty for a crowd says how long it waits, and begins anew on the screen too; the touch help follows the setting for automatic attacks; the heroes' cards say
+  what they can do and not how they are animated.
+- **For agents:** `game_cmd do=help` and every menu action in it (the compiler asks for a new one's name), `play side=true` (the level's heights as text), `play trace=N` (where a jump went), a
+  message on each player's own part of a split screen, labels that stay in the picture, and what makes a jump in the guide.
+
 ## An end, a difficulty that stays, and what an outside audit found (round nine) — 2027-01-01
 **The largest find of the whole audit came last, from asking who fells the heroes.** `campaign` tells now what hurt them, whose it was and
 what was the end of them (`hurt_by`, `fell_to`), and one stalemate at a guardian's door led to this:

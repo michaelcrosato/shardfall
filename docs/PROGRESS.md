@@ -17,7 +17,7 @@ The current state, kept to one page because every session reads it (Claude Code 
   voices made of text, first person; three ways down from each level, walls that stop light, a log of any run.
 - **Games on the engine** (`docs/MAKE_A_GAME.md`; two templates, `starter` and `pairs`): HUD, buttons,
   menus, camera, models, sounds, saves and 52in1 rounds are data a game returns (`pav_core::games`);
-  31 built so far, their feedback in `docs/FEEDBACK.md`; the last, for two players, in 8 minutes. What an agent waits for is measured: a rule's
+  32 built so far, their feedback in `docs/FEEDBACK.md`; the last, for two players, in 5 minutes. What an agent waits for is measured: a rule's
   edit 6 s, a page 9 s, a browser check 7 s, twenty bot games 1 s, six settings of a number on ten
   seeds 1 s (2027-01-01).
 - **Data and tools:** moves and clips from open libraries with the Animation, Object and Creature
@@ -44,9 +44,9 @@ The current state, kept to one page because every session reads it (Claude Code 
   benchmark agent, and the triggers listed there, each with a small plan when it fires.
 
 ## Open issues
-- Balance: the `campaign` bot, which shops and picks what suits its hero (`arpg/worth.rs`), is through levels 1-12 in
-  21-22 game minutes with 3 falls, whoever it plays (three seeds each, 2027-01-01, since spells strike beasts); at Hard 24-29 and 4-7,
-  at Brutal 30-41 and 13. To depth 30 it was 50-110 minutes with 7 to 22 falls before that: not measured since.
+- Balance: the `campaign` bot, which shops, tempers and picks what suits its hero (`arpg/worth.rs`), is through levels 1-12 in
+  20-22 game minutes with one fall, whoever it plays (three seeds each, 2027-01-01); at Hard 24-33 and 3-10, at Brutal 28-40
+  and 11-16, at Nightmare 43-58 and 50-67. To depth 40 in 65-77 minutes with 4 to 10 falls. `hurt_by` and `fell_to` say by what.
 - Older known issues and limits: "Known issues and limits" in `docs/HISTORY.md`.
 
 ## Keeping this page current

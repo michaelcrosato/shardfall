@@ -189,9 +189,11 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
     }
     let mut played = None;
     let mut log = get_bool(a, "log", false)?.then(|| Log::new(&s.sim));
-    if log.is_some() && !bot && !a.contains_key("ticks") {
-        bail!("log=true tells of a run: add bot=true or ticks=N");
+    let every = get_u64(a, "trace", 0)?;
+    if (log.is_some() || every > 0) && !bot && !a.contains_key("ticks") {
+        bail!("log=true and trace=N tell of a run: add bot=true or ticks=N");
     }
+    let mut trace: Vec<serde_json::Value> = Vec::new();
     if bot || a.contains_key("ticks") {
         let begun = s.sim.state.tick;
         for _ in 0..ticks {
@@ -209,12 +211,18 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
             if let Some(log) = &mut log {
                 log.tick(&s.sim, &s.events[s.events.len() - new..]);
             }
+            if every > 0 && (s.sim.state.tick - begun).is_multiple_of(every) && trace.len() < 240 {
+                trace.extend(stands(&s.sim, who));
+            }
         }
         s.sync_camera();
         played = bot.then(|| round2((s.sim.state.tick - begun) as f64 / hz));
     }
     if get_bool(a, "map", false)? {
         return walkable(&s.sim).map(Output::Json);
+    }
+    if get_bool(a, "side", false)? {
+        return from_the_side(&s.sim).map(Output::Json);
     }
     // Several: how each stands.
     let scores = (s.sim.players().len() > 1).then(|| s.sim.scores());
@@ -235,6 +243,10 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
     });
     if let Some(log) = log {
         reply["log"] = log.told(hz);
+    }
+    if every > 0 {
+        reply["trace"] = json!(trace);
+        reply["trace_is"] = json!("[tick, x, y, z, on the ground] of their feet");
     }
     Ok(Output::Json(reply))
 }
@@ -405,6 +417,83 @@ pub(crate) fn apart(file: &str, text: &str, d: &pav_core::room::RoomDef) -> Vec<
         }
     }
     out
+}
+
+/// Where somebody is (the first player, or a seat's): the tick, their feet, and whether they stand.
+fn stands(sim: &pav_core::Sim, seat: Option<u32>) -> Option<serde_json::Value> {
+    let id = seat.map_or(sim.state.player, |n| sim.character_of(n))?;
+    let (at, ch) = (sim.feet(id)?, sim.state.entities.get(id)?.character.as_ref()?);
+    let n = |v: f32| round2(v as f64);
+    Some(json!([sim.state.tick, n(at.x), n(at.y), n(at.z), ch.grounded as u8]))
+}
+
+/// The level from the side, as a game seen from there has it: what is solid in the plane the player is in, east to the right
+/// and up, half a metre a letter.
+fn from_the_side(sim: &pav_core::Sim) -> Result<serde_json::Value> {
+    const CELL: f32 = 0.5;
+    let Some(me) = sim.me().or(sim.state.player).and_then(|p| sim.feet(p)) else { bail!("side=true: nobody is there to go by") };
+    let st = &sim.state;
+    let there = |lo: f32, hi: f32| lo <= me.z + 0.4 && hi >= me.z - 0.4;
+    // (Everything solid that the plane cuts: left, bottom, right, top, its letter.)
+    let mut all: Vec<([f32; 4], char)> = Vec::new();
+    for (_, b) in st.statics.iter_alive().filter(|(_, b)| there(b.min.z, b.max.z)) {
+        all.push(([b.min.x, b.min.y, b.max.x, b.max.y], '#'));
+    }
+    let players: Vec<_> = sim.players().iter().map(|p| p.id).collect();
+    for e in st.entities.iter() {
+        if let Some(c) = &e.character {
+            let (at, up) = (e.pos, c.height() * 0.5);
+            let letter = if players.contains(&e.id) { '@' } else { e.name.chars().next().unwrap_or('?').to_ascii_uppercase() };
+            all.push(([at.x - 0.2, at.y - up, at.x + 0.2, at.y + up], letter));
+        } else if let Some(v) = &e.visual {
+            let half = v.shape.half_extents();
+            if there(e.pos.z - half.z, e.pos.z + half.z) {
+                let solid = e.body_kind != pav_core::entity::BodyKind::None;
+                let moves = matches!(e.behavior, pav_core::entity::Behavior::Move(_) | pav_core::entity::Behavior::Rotate(_));
+                let letter = if e.hazard.is_some() {
+                    '!'
+                } else if moves {
+                    '='
+                } else if solid {
+                    '#'
+                } else {
+                    '*'
+                };
+                all.push(([e.pos.x - half.x, e.pos.y - half.y, e.pos.x + half.x, e.pos.y + half.y], letter));
+            }
+        }
+    }
+    let solid = || all.iter().filter(|a| a.1 != '*').map(|a| a.0);
+    let (left, right) = (solid().map(|b| b[0]).fold(me.x, f32::min), solid().map(|b| b[2]).fold(me.x, f32::max));
+    let (left, right) = (left.max(me.x - 60.0), right.min(me.x + 60.0));
+    let (low, high) = (solid().map(|b| b[1]).fold(me.y, f32::min).max(me.y - 8.0), solid().map(|b| b[3]).fold(me.y, f32::max));
+    let high = (high + 2.0).min(me.y + 14.0);
+    let (w, h) = ((((right - left) / CELL).ceil() as usize).max(1), (((high - low) / CELL).ceil() as usize).max(1));
+    let mut rows = vec![vec!['.'; w]; h];
+    // (Whoever is there is drawn over what is.)
+    all.sort_by_key(|a| a.1.is_alphabetic() || a.1 == '@');
+    for (b, letter) in &all {
+        for (k, row) in rows.iter_mut().enumerate() {
+            let y = high - (k as f32 + 0.5) * CELL;
+            for (i, at) in row.iter_mut().enumerate() {
+                let x = left + (i as f32 + 0.5) * CELL;
+                // (Nothing thin is lost between two letters; nobody is in the floor they stand on.)
+                let thin = if letter.is_alphabetic() || *letter == '@' { 0.0 } else { 0.24 };
+                if x >= b[0] - thin && x <= b[2] + thin && y >= b[1] - thin && y <= b[3] + thin {
+                    *at = *letter;
+                }
+            }
+        }
+    }
+    let n = |v: f32| round2(v as f64);
+    Ok(json!({
+        "side": rows.into_iter().map(|r| r.into_iter().collect::<String>()).collect::<Vec<_>>(),
+        "top_left": [n(left), n(high)],
+        "legend": format!(
+            "half a metre a letter from top_left [x, y], in the plane z = {}: # solid, = moves, ! hurts, * to be taken or only to see, @ a player, letters: characters by name",
+            n(me.z)
+        ),
+    }))
 }
 
 /// The floor one can walk on from where the player began, as `NavGrid::for_room` has it (what bots and chasers go

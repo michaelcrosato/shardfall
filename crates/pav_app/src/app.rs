@@ -2137,7 +2137,7 @@ impl App {
             if !menu_open && !hook {
                 crate::guide_ui::pad_note(&ctx, hud_ctx.hud, hud_ctx.tick, hud_ctx.dt, touch_ui.then_some(&mut touch.swipes));
             }
-            pav_ui::course::course_hud(&ctx, hud_ctx.hud, hud_ctx.tick, hud_ctx.dt);
+            pav_ui::course::course_hud(&ctx, hud_ctx.hud, &beside, hud_ctx.tick, hud_ctx.dt);
             pav_ui::game_lines(&ctx, hud_ctx.hud);
             let own = pav_ui::screen::Part::first(&ctx, &beside);
             pav_ui::screen::prompts(&ctx, &own, &hud_ctx.hud.prompts);

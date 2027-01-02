@@ -401,7 +401,9 @@ pub static TOOLS: &[Tool] = &[
             arg("versus", "boolean", "they play against each other"),
             arg("set", "string", "go to this place of it, or place/marker"),
             arg("map", "boolean", "the walkable floor as text, a letter a metre, with who stands where"),
+            arg("side", "boolean", "the same from the side: what is solid where the player is, and how high"),
             arg("log", "boolean", "with bot or ticks: what happened when: status, sounds, words"),
+            arg("trace", "integer", "with bot or ticks: where the player (seat=) was every N ticks"),
         ],
         run: crate::play_tools::t_play,
     },
@@ -1904,7 +1906,7 @@ fn t_room_check(_: &mut Session, a: &Args) -> Result<Output> {
                 if !apart.is_empty() {
                     out["apart"] = json!(apart);
                     out["apart_means"] = json!(
-                        "nobody can walk there from the start as the level begins: right behind a shut door, else something is in the way (`play map=true` draws the floor)"
+                        "nobody can walk there from the start as the level begins: right behind a shut door or over a jump, else something is in the way (`play map=true` draws the floor, `side=true` the heights)"
                     );
                 }
             }

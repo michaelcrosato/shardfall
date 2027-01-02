@@ -3,17 +3,30 @@
 
 use egui::{Color32, RichText};
 use pav_core::frame::HudFrame;
+use pav_core::games::screen::Screen;
 
-/// Course timer, results and level messages (top centre).
-pub fn course_hud(ctx: &egui::Context, hud: &HudFrame, tick: u64, dt: f32) {
+use crate::screen::{Beside, Part};
+
+/// Course timer, results and level messages, at the top of every player's picture, under what the game has there.
+pub fn course_hud(ctx: &egui::Context, hud: &HudFrame, beside: &[Beside], tick: u64, dt: f32) {
+    one(ctx, &Part::first(ctx, beside), 0, hud, hud.screen.as_deref(), tick, dt);
+    for (k, o) in beside.iter().enumerate() {
+        one(ctx, &Part::of(ctx, k + 1, o.part), k + 1, hud, o.hud.screen.as_deref(), tick, dt);
+    }
+}
+
+fn one(ctx: &egui::Context, part: &Part, k: usize, hud: &HudFrame, own: Option<&Screen>, tick: u64, dt: f32) {
     let ago = |since: u64| tick.saturating_sub(since) as f32 * dt;
     let result = hud.last_result.as_ref().filter(|r| ago(r.tick) < 6.0);
     let msg = hud.message.as_ref().filter(|(_, t)| ago(*t) < 2.5);
     if hud.course.is_none() && result.is_none() && msg.is_none() && hud.boss.is_none() {
         return;
     }
-    let under = hud.screen.as_ref().map_or(0.0, |s| crate::screen::top_taken(ctx, s));
-    egui::Area::new(egui::Id::new("course_hud")).anchor(egui::Align2::CENTER_TOP, [0.0, 10.0 + under]).show(ctx, |ui| {
+    let under = own.map_or(0.0, |s| crate::screen::top_taken(part, s));
+    let (top, width) = part.top();
+    let area = egui::Area::new(egui::Id::new(("course_hud", k))).pivot(egui::Align2::CENTER_TOP);
+    area.fixed_pos(top + egui::vec2(0.0, 10.0 + under)).show(ctx, |ui| {
+        ui.set_max_width(width - 20.0);
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 if let Some(c) = &hud.course {
