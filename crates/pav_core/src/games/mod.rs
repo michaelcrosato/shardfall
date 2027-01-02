@@ -19,6 +19,7 @@ use crate::frame::{Ambience, SimEvent};
 use crate::input::InputFrame;
 use crate::sim::Sim;
 
+pub mod carry;
 pub mod pairs;
 pub mod players;
 pub mod screen;

@@ -262,6 +262,145 @@ body = "dynamic"
     assert_eq!((sim.set(), sim.state_hash()), ("cellar", hash));
     assert!(sim.rewind_to(end));
     assert_eq!((sim.set(), sim.state_hash()), ("cellar", last));
+    // A place that sleeps is part of the world: two that differ only there are two worlds, and nobody is told they are one.
+    let kept = sim.state_bytes().unwrap();
+    let left = |sim: &mut Sim, by: f32| {
+        sim.load_bytes(&kept).unwrap();
+        let at = sim.feet(keeper).unwrap();
+        sim.set_position(keeper, at + Vec3::X * by);
+        assert!(sim.enter_set("starter", ""));
+        sim.state_hash()
+    };
+    assert_eq!(left(&mut sim, 0.5), left(&mut sim, 0.5));
+    assert_ne!(left(&mut sim, 0.5), left(&mut sim, 0.0));
+}
+
+/// A thing somebody carries is where they are, turns with them, comes along into another place, is there on a replay, and
+/// lies before them once they let go of it.
+#[test]
+fn what_is_carried_goes_along() {
+    let room = r##"
+name = "Cellar"
+entrance = { at = [2, 4], facing = "south" }
+[[layout.layer]]
+map = """
+######
+#....#
+#....#
+#....#
+##..##
+"""
+[layout.legend."."]
+blocks = [{ y0 = -0.5, y1 = 0, color = "#555555" }]
+[layout.legend."#"]
+blocks = [{ y0 = -0.5, y1 = 2, color = "#777777" }]
+"##;
+    let mut sim = Sim::new("starter", 3).unwrap();
+    sim.add_set("cellar", pav_core::room::RoomDef::parse(room).unwrap());
+    let me = sim.state.player.unwrap();
+    let feet = sim.feet(me).unwrap();
+    let urn = sim.put("LIB/core/urn", feet + Vec3::X * 3.0, 0.0).unwrap();
+    let chest = pav_core::shape::Visual::new(
+        pav_core::shape::Shape::Box { half: Vec3::splat(0.3) },
+        pav_core::color::Color::hex("#886644"),
+    );
+    let chest = pav_core::entity::Spawn::new("chest", feet + Vec3::new(-2.0, 0.4, 0.0)).visual(chest);
+    let chest = sim.spawn(chest.body(pav_core::entity::BodyKind::Dynamic));
+    sim.carry(me, urn, Vec3::new(0.4, 1.0, 0.5));
+    sim.carry(me, chest, Vec3::new(0.0, 1.9, 0.0));
+    sim.run(20, &InputFrame { move_dir: Vec2::X, ..Default::default() });
+    let held = |sim: &Sim, item| sim.state.entities.get(item).unwrap().pos - sim.feet(me).unwrap();
+    // Looking along +X, ahead is +X and their right is +Z.
+    assert!((held(&sim, urn) - Vec3::new(0.5, 1.0, 0.4)).length() < 0.05, "{}", held(&sim, urn));
+    assert!(sim.enter_set("cellar", ""));
+    sim.run(20, &InputFrame::default());
+    assert_eq!(sim.carrier(urn), Some(me));
+    assert!(held(&sim, urn).length() < 1.3 && (held(&sim, chest).y - 1.9).abs() < 0.05, "both came along");
+    assert_eq!(sim.let_go(urn), Some(me));
+    sim.let_go(chest);
+    sim.run(60, &InputFrame::default());
+    assert!(held(&sim, urn).y.abs() < 0.05 && (held(&sim, chest).y - 0.3).abs() < 0.08, "on the ground");
+    let lies = sim.state.entities.get(urn).unwrap().pos;
+    assert!(sim.enter_set("starter", "") && sim.state.entities.get(urn).is_none(), "what was put down stays");
+    assert!(sim.enter_set("cellar", "") && sim.state.entities.get(urn).unwrap().pos.distance(lies) < 0.01);
+}
+
+/// Two who carry each other would be nowhere, a prop put down stands on the floor and not in a wall, a friend can be carried,
+/// what somebody has who falls asleep with their place is theirs when it wakes, and of whoever is gone it lies on the ground.
+#[test]
+fn what_is_carried_ends_up_somewhere() {
+    use pav_core::entity::{BodyKind, Spawn};
+    let plan = r##"
+name = "Yard"
+entrance = { at = [3, 6], facing = "south" }
+[[layout.layer]]
+map = """
+########
+#......#
+#......#
+#......#
+#......#
+#......#
+###..###
+"""
+[layout.legend."."]
+blocks = [{ y0 = -0.5, y1 = 0, color = "#555555" }]
+[layout.legend."#"]
+blocks = [{ y0 = -0.5, y1 = 2, color = "#777777" }]
+"##;
+    let mut sim = Sim::new("starter", 3).unwrap();
+    sim.add_set("yard", pav_core::room::RoomDef::parse(plan).unwrap());
+    let me = sim.state.player.unwrap();
+    sim.enter_set("yard", "");
+    let feet = sim.feet(me).unwrap();
+    let at = |sim: &Sim, id| sim.state.entities.get(id).unwrap().pos;
+    let npc =
+        |sim: &mut Sim, name: &str, at: Vec3| sim.spawn_npc(name, at, 0.0, pav_core::puppet::PuppetDef::default(), None, None);
+    let (lamb, guard) = (npc(&mut sim, "Lamb", feet + Vec3::new(1.5, 0.0, -2.0)), npc(&mut sim, "Guard", feet - Vec3::Z * 2.0));
+    let rest = |sim: &mut Sim, n| sim.run(n, &InputFrame::default());
+
+    // A character, over the head; then the other way round: the first is put down before.
+    sim.carry(me, lamb, Vec3::new(0.0, 1.9, 0.0));
+    rest(&mut sim, 30);
+    let over = sim.feet(lamb).unwrap() - sim.feet(me).unwrap();
+    assert!((over - Vec3::Y * 1.9).length() < 0.02, "{over}");
+    sim.carry(lamb, me, Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!((sim.carrier(lamb), sim.carrier(me)), (None, Some(lamb)));
+    sim.let_go(me);
+    sim.carry(me, me, Vec3::Y);
+    assert_eq!(sim.carrier(me), None, "nobody has themselves");
+    rest(&mut sim, 90);
+    let far = at(&sim, me).distance(feet).max(at(&sim, lamb).distance(feet));
+    assert!(far < 6.0 && sim.feet(lamb).unwrap().y.abs() < 0.05, "both stand about: {far} m away");
+
+    // A solid prop, put down before a wall.
+    let urn = sim.spawn_prop("LIB/core/urn", feet - Vec3::Z * 3.0, glam::Quat::IDENTITY, 1.0, true, None).unwrap();
+    sim.run(200, &InputFrame { move_dir: Vec2::NEG_X, ..Default::default() });
+    let by_the_wall = sim.feet(me).unwrap();
+    sim.carry(me, urn, Vec3::new(0.0, 1.0, 0.4));
+    rest(&mut sim, 5);
+    assert_eq!(sim.let_go(urn), Some(me));
+    let d = at(&sim, urn) - by_the_wall;
+    assert!(d.y.abs() < 0.02 && Vec2::new(d.x, d.z).length() < 0.35, "at their feet, on the floor: {d}");
+
+    // A guard has a crate. Everybody else goes to the other place and comes back.
+    let look = pav_core::shape::Visual::new(
+        pav_core::shape::Shape::Box { half: Vec3::splat(0.2) },
+        pav_core::color::Color::hex("#886644"),
+    );
+    let load = sim.spawn(Spawn::new("crate", feet - Vec3::Z * 3.0 + Vec3::Y).visual(look).body(BodyKind::Dynamic));
+    sim.carry(guard, load, Vec3::new(0.0, 1.2, 0.4));
+    rest(&mut sim, 5);
+    sim.enter_set("starter", "");
+    rest(&mut sim, 60);
+    assert_eq!(sim.carrier(load), Some(guard));
+    sim.enter_set("yard", "");
+    rest(&mut sim, 60);
+    let held = at(&sim, load).y - sim.feet(guard).unwrap().y;
+    assert!((held - 1.2).abs() < 0.02, "still in their hands: {held}");
+    sim.despawn(guard);
+    rest(&mut sim, 90);
+    assert!(sim.carrier(load).is_none() && (at(&sim, load).y - 0.2).abs() < 0.05, "on the floor: {}", at(&sim, load).y);
 }
 
 #[test]

@@ -92,6 +92,38 @@ impl Tunable for Difficulty {
     }
 }
 
+/// How strong the foes are, as the player has it (the pause menu): kept with their hero. What is slain at a harder one pays
+/// more. Trials and rounds are at Normal, the same for everybody.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hardness {
+    Story,
+    #[default]
+    Normal,
+    Hard,
+    Brutal,
+    Nightmare,
+}
+
+impl Hardness {
+    pub const ALL: [Hardness; 5] = [Self::Story, Self::Normal, Self::Hard, Self::Brutal, Self::Nightmare];
+
+    /// Its line, `difficulty.<name>`, and what tools call it.
+    pub fn name(self) -> &'static str {
+        ["story", "normal", "hard", "brutal", "nightmare"][self as usize]
+    }
+
+    /// Foes' life and blows, of what they are at Normal.
+    pub fn strength(self) -> f32 {
+        [0.5, 1.0, 1.6, 2.5, 4.0][self as usize]
+    }
+
+    /// Experience, gold and how much rarer finds are, of what a foe gives at Normal.
+    pub fn pays(self) -> f32 {
+        [1.0, 1.0, 1.3, 1.7, 2.25][self as usize]
+    }
+}
+
 /// Dodge: speed (m/s), duration (s) and recovery (s).
 pub const DODGE_SPEED: f32 = 17.0;
 pub const DODGE_TIME: f32 = 0.26;
@@ -337,6 +369,20 @@ impl Game {
             potion_max: self.hero.potion_max,
             character: self.hero.character_key(&d).to_string(),
         }
+    }
+
+    /// As hard as the first player has it; a trial and a round are the same for everybody.
+    pub fn hardness(&self) -> Hardness {
+        if self.trial.is_some() || self.round_seed.is_some() { Hardness::Normal } else { self.hero.hardness }
+    }
+
+    /// The settings, with how hard the player has it on top.
+    pub(crate) fn difficulty(&self, c: &crate::sim::SimConfig) -> Difficulty {
+        let (k, mut d) = (self.hardness().strength(), c.difficulty.clone());
+        d.enemy_damage *= k;
+        d.enemy_life *= k;
+        d.enemy_speed *= 1.0 + (k - 1.0) * 0.12;
+        d
     }
 
     pub fn hero_actor(&self) -> Option<&Actor> {
@@ -690,7 +736,7 @@ pub(crate) fn spawn_actor(
     }
     let facing = sim.state.rng.range(-3.1, 3.1);
     let id = sim.spawn_npc(name, feet, facing, look.clone(), None, None);
-    let diff = sim.config.difficulty.clone();
+    let diff = g.difficulty(&sim.config);
     let d = data();
     let omen = g.omen_here(&d);
     let times = |of: fn(&omens::Omen) -> f32| omen.map_or(1.0, of);
@@ -731,7 +777,8 @@ impl Game {
     /// Another difficulty holds for everyone there is, at once: each has as much of their new life left as they had of
     /// the old.
     fn relive(&mut self, sim: &mut Sim) {
-        let now = [sim.config.difficulty.player_life, sim.config.difficulty.enemy_life];
+        let now = self.difficulty(&sim.config);
+        let now = [now.player_life, now.enemy_life];
         let Some(was) = self.lives.replace(now).filter(|was| *was != now) else { return };
         refresh_hero(sim, self, false);
         for i in 0..self.party.len() {
@@ -772,7 +819,7 @@ impl Game {
             (0..heroes.len()).min_by(|a, b| flat(heroes[*a].0 - feet).length().total_cmp(&flat(heroes[*b].0 - feet).length()))
         };
         let hero = heroes.first().copied();
-        let speed_k = sim.config.difficulty.enemy_speed;
+        let speed_k = self.difficulty(&sim.config).enemy_speed;
         // A level's boss keeps to its room by the way down: it doesn't step out of it, and lets a
         // hero who leaves it go. One met anywhere else left the way down sealed and an empty room
         // by it. (A leap can still take it out: then it walks home, or is there once nobody looks.)
@@ -1150,6 +1197,16 @@ impl Game {
         self.shake *= (-9.0 * raw_dt).exp();
         self.level_flash += raw_dt;
         self.party.iter_mut().for_each(|m| m.level_flash += raw_dt);
+        if matches!(self.place, Place::Level(_)) {
+            // (Everybody's time goes on, whoever's end is told.)
+            let mut told = self.hero.plays(raw_dt);
+            for m in &mut self.party {
+                told |= m.hero.plays(raw_dt);
+            }
+            if told {
+                events.push(SimEvent::sound("course.finish", self.hero_id.and_then(|h| sim.feet(h)).unwrap_or(self.spawn)));
+            }
+        }
         scene::update_arena(self, sim, dt);
         // (On the wall clock, not the slowed time of a heavy hit: a round ends by it.)
         trials::update(self, sim, raw_dt);
@@ -1186,7 +1243,9 @@ impl Game {
                     .as_deref()
                     .and_then(|p| crate::moves::attack_move(p, &def.key, c.combo, c.side))
                     .unwrap_or((def.anim, c.side));
-                ch.anim.set_action(anim, t, def.hit, side);
+                // (When it strikes, of the whole: a monster may wind up for longer than the skill says.)
+                let hit = if def.behavior == Behavior::Channel { def.hit } else { c.hit_at / c.dur.max(1e-3) };
+                ch.anim.set_action(anim, t, hit, side);
                 ch.anim.lift = if def.behavior == Behavior::Leap {
                     let start = c.dur * 0.15;
                     let p = ((c.t - start) / (c.hit_at - start).max(1e-3)).clamp(0.0, 1.0);
@@ -1298,10 +1357,7 @@ impl Game {
         }
         // What eats at it most is what fells it, and whoever laid that on gets the kill (also in the tick it
         // burns out).
-        let worst =
-            [(ail.bleed.time, ail.bleed.dps), (ail.ignite.time, ail.ignite.dps), (1.0, ail.poison.iter().map(|p| p.dps).sum())];
-        let worst = worst.map(|(time, dps)| if time > 0.0 { dps } else { 0.0 });
-        let wound = (0..3).max_by(|a, b| worst[*a].total_cmp(&worst[*b])).map_or(0, |i| [0, 1, 4][i]);
+        let worst = ail.worst();
         let mut dot = 0.0;
         let mut eats: Vec<(EntityId, f32)> = Vec::new();
         for x in [&mut ail.ignite, &mut ail.bleed].into_iter().chain(&mut ail.poison).filter(|x| x.time > 0.0) {
@@ -1320,7 +1376,7 @@ impl Game {
         a.mana = (a.mana + a.sheet.mana_regen * dt).min(a.sheet.mana_max);
         if a.life <= 0.0 {
             a.last_hit = killer.or(a.last_hit);
-            a.last_blow = Blow::Wound(wound as u8);
+            a.last_blow = worst;
             self.kill(sim, id, events);
         }
         if buffs_changed {
@@ -1830,7 +1886,7 @@ impl Game {
             Some(h) => (h.sheet.xp_gain, h.sheet.life_on_kill),
             None => (1.0, 0.0),
         };
-        let ups = self.hero.gain_xp((xp * xp_gain) as f64);
+        let ups = self.hero.gain_xp((xp * xp_gain * self.hardness().pays()) as f64);
         if let Some(h) = self.actors.get_mut(&hid) {
             h.life = (h.life + on_kill).min(h.sheet.life_max);
         }
@@ -1917,8 +1973,11 @@ pub struct HeroHud {
     pub potions: u32,
     pub potion_max: u32,
     pub slots: Vec<SlotHud>,
+    pub hardness: Hardness,
     pub dead: bool,
     pub respawn: f32,
+    /// They have come to the end of the designed levels, and it is being told.
+    pub done: Option<hero::Done>,
     /// Who or what felled them and with what, and how to come through it next time.
     pub fell_to: Option<(String, String)>,
     pub dodge_cd: f32,
@@ -2186,8 +2245,10 @@ impl Game {
                     None => SlotHud::default(),
                 })
                 .collect(),
+            hardness: self.hardness(),
             dead: a.dead,
             respawn: self.respawn,
+            done: self.hero.done.filter(|d| (0.0..hero::Done::SECS).contains(&d.told)),
             fell_to: a.fell_to.as_ref().filter(|_| a.dead).map(|(who, blow)| lines::fell_to(&d, who, *blow)),
             dodge_cd: a.dodge_cd,
             level_flash: self.level_flash,
@@ -2278,7 +2339,7 @@ impl Game {
                 .iter()
                 .map(|s| SpotView { kind: s.kind, name: s.name.clone(), pos: s.pos, info: s.info.clone() })
                 .collect(),
-            near: self.near_spot(sim),
+            near: self.offered_spot(sim),
             hero,
             actors,
             shots: self.shots.clone(),

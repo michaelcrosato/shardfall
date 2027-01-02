@@ -44,6 +44,8 @@ pub enum MenuAction {
     Quit,
     /// Shardfall: home to town (touch screens have no T key).
     TownPortal,
+    /// Shardfall: how strong the foes are from now on.
+    Hardness(pav_core::arpg::Hardness),
     /// The browser's full screen.
     Fullscreen,
     /// One of the engine's tools (the plaza's stations as a panel).

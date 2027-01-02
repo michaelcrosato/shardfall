@@ -2,12 +2,12 @@
 //! damage numbers and monster health bars (projected from the world), banners, the death screen
 //! and the difficulty sliders for the pause menu.
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2 as EVec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2 as EVec2};
 use glam::{Mat4, Vec3};
 use pav_core::arpg::combat::{FloatKind, Rarity, Team};
 use pav_core::arpg::data::{Behavior, Element, data};
 use pav_core::arpg::mechanics::{LevelView, MarkKind};
-use pav_core::arpg::{Difficulty, GameFrame, HeroHud};
+use pav_core::arpg::{GameFrame, Hardness, HeroHud};
 
 use pav_core::t;
 
@@ -480,6 +480,25 @@ fn fitted(p: &egui::Painter, line: &str, font: FontId, width: f32) -> FontId {
     FontId { size: font.size * k.clamp(0.5, 1.0), ..font }
 }
 
+/// How far down the block in the top left goes (the place, the goal, the bounty, what is special here): friends' cards go
+/// under it.
+pub fn card_end(screen: Rect, g: &GameFrame, touch: bool) -> f32 {
+    let (k, m) = touch_scale(screen);
+    let bounty = g.hero.as_ref().is_some_and(|h| h.bounty.is_some()) as usize;
+    match (&g.level, touch) {
+        (Some(l), false) => {
+            let special = if l.time < 40.0 { l.mechanics.len() } else { 0 };
+            screen.top() + 92.0 + 19.0 * (bounty + l.omen.is_some() as usize) as f32 + 18.0 * special as f32
+        }
+        (Some(l), true) => {
+            let sealed = !l.exit_open && !l.boss_name.is_empty() && g.boss.is_none();
+            screen.top() + m + (64.0 + 15.0 * (bounty + sealed as usize) as f32) * k
+        }
+        (None, false) => screen.top() + 78.0,
+        (None, true) => screen.top() + m + 66.0 * k,
+    }
+}
+
 /// What the HUD has of a screen without touch: the names of places keep out of it.
 pub(crate) fn covers(screen: Rect, g: &GameFrame) -> Vec<Rect> {
     let mut all = vec![Rect::from_min_max(screen.center_bottom() - EVec2::new(HUD_WIDTH * 0.5, 118.0), screen.max)];
@@ -744,8 +763,38 @@ pub fn hud(
     banners(&p, g, h, screen, 1.0, None);
 }
 
+/// The end of the descent: that it is one, in the player's own numbers, and that there is more below.
+fn the_end(p: &egui::Painter, h: &HeroHud, done: &pav_core::arpg::hero::Done, screen: Rect, k: f32) {
+    use pav_core::arpg::hero::Done;
+    let t = done.told;
+    let out = ((Done::SECS - t) / 1.5).clamp(0.0, 1.0);
+    // (One line after the other.)
+    let at = |from: f32| ((t - from) / 0.9).clamp(0.0, 1.0) * out;
+    let ink = |c: Color32, from: f32| c.gamma_multiply(at(from));
+    p.rect_filled(screen, 0.0, Color32::from_black_alpha((150.0 * at(0.0)) as u8));
+    let (c, w) = (screen.center(), screen.width() * 0.9);
+    let y = |up: f32| Pos2::new(c.x, c.y - up * k);
+    banner(p, y(118.0), &t!("finale.title"), 50.0 * k, ink(GOLD, 0.3));
+    paragraph(p, y(78.0), &t!("finale.about", name = h.name.as_str()), 19.0 * k, w, ink(INK, 1.4));
+    let minutes = (done.secs / 60.0).ceil() as i64;
+    let counts = [
+        t!("finale.minutes", count = minutes),
+        t!("finale.foes", count = done.kills as i64),
+        t!("finale.falls", count = done.falls as i64),
+    ];
+    for (i, line) in counts.iter().enumerate() {
+        let font = fitted(p, line, crate::fonts::title(28.0 * k), w);
+        let color = ink(Color32::from_rgb(255, 236, 196), 2.6 + 0.7 * i as f32);
+        text(p, y(6.0 - 36.0 * i as f32), Align2::CENTER_CENTER, line, font, color);
+    }
+    paragraph(p, y(-104.0), &t!("finale.on"), 17.0 * k, w, ink(Color32::from_rgb(200, 190, 255), 5.4));
+}
+
 /// The message banner, LEVEL UP and the death count. On touch screens the banner swipes away.
 fn banners(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: f32, swipes: Option<&mut Swipes>) {
+    if let Some(done) = h.done.as_ref().filter(|_| !h.dead) {
+        return the_end(p, h, done, screen, k);
+    }
     if let Some(m) = &g.message {
         let size = if swipes.is_some() { 22.0 * k } else { 30.0 };
         // (Under the boss's bar in a trial; on touch screens above a level's intro banner.)
@@ -876,7 +925,7 @@ fn touch_vitals(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: 
     if g.trial.is_some() {
         // (The trial's own lines stand there.)
     } else if let Some(l) = &g.level {
-        line(y, t!("level.card", label = &l.label, name = &l.name), Color32::from_rgba_unmultiplied(255, 214, 150, 200));
+        line(y, t!("level.card", label = place_label(g, l), name = &l.name), Color32::from_rgba_unmultiplied(255, 214, 150, 200));
         y += 15.0 * k;
         if !l.exit_open && !l.boss_name.is_empty() && g.boss.is_none() {
             line(y, t!("hud.sealed.short", boss = &l.boss_name), Color32::from_rgb(255, 120, 90));
@@ -890,6 +939,14 @@ fn touch_vitals(p: &egui::Painter, g: &GameFrame, h: &HeroHud, screen: Rect, k: 
         line(y, t!("hud.wave.touch", wave = g.wave, count = g.monsters), Color32::from_rgba_unmultiplied(255, 214, 150, 210));
     } else if g.place == pav_core::arpg::Place::Town {
         line(y, town_goal(g), Color32::from_rgba_unmultiplied(255, 226, 170, 215));
+    }
+}
+
+/// A level's number, and how hard it is where that isn't Normal.
+fn place_label(g: &GameFrame, l: &LevelView) -> String {
+    match g.hero.as_ref().map(|h| h.hardness).filter(|h| *h != Hardness::Normal) {
+        Some(h) => format!("{} · {}", l.label, t!(&format!("difficulty.{}", h.name()))),
+        None => l.label.clone(),
     }
 }
 
@@ -1064,7 +1121,14 @@ fn level_hud(
         corner_shade(p, EVec2::new(340.0, 72.0 + rows as f32 * 18.0));
         let tint = if l.endless { Color32::from_rgb(214, 190, 255) } else { GOLD };
         text(p, Pos2::new(18.0, 14.0), Align2::LEFT_TOP, &l.name, crate::fonts::title(21.0), tint);
-        text(p, Pos2::new(19.0, 42.0), Align2::LEFT_TOP, &l.label, FontId::proportional(13.0), Color32::from_white_alpha(170));
+        text(
+            p,
+            Pos2::new(19.0, 42.0),
+            Align2::LEFT_TOP,
+            place_label(g, l),
+            FontId::proportional(13.0),
+            Color32::from_white_alpha(170),
+        );
         let (goal, color) = if l.exit_open || l.boss_name.is_empty() {
             (t!("hud.goal.exit"), INK)
         } else {
@@ -1264,43 +1328,38 @@ fn level_hud(
     }
 }
 
-/// Difficulty sliders (pause menu).
-pub fn difficulty_ui(ui: &mut egui::Ui, d: &mut Difficulty) {
-    ui.label(RichText::new(t!("difficulty.heading")).strong());
-    ui.horizontal(|ui| {
-        for (name, k) in [
-            ("difficulty.story", 0.5f32),
-            ("difficulty.normal", 1.0),
-            ("difficulty.hard", 1.6),
-            ("difficulty.brutal", 2.5),
-            ("difficulty.nightmare", 4.0),
-        ] {
-            if ui.button(t!(name)).clicked() {
-                d.enemy_damage = k;
-                d.enemy_life = k;
-                d.enemy_speed = 1.0 + (k - 1.0) * 0.12;
-                d.player_damage = 1.0;
-                d.player_life = 1.0;
-            }
+/// How strong foes are, to choose from (pause menu): which it is, and what each asks and pays. Returns another one picked.
+pub fn hardness_ui(ui: &mut egui::Ui, now: Hardness) -> Option<Hardness> {
+    let percent = |k: f32| (k * 100.0).round() as i64;
+    let (w, mut picked) = (ui.available_width(), None);
+    for h in Hardness::ALL {
+        let on = h == now;
+        let (ink, small) =
+            if on { (Color32::BLACK, Color32::from_black_alpha(200)) } else { (INK, Color32::from_white_alpha(170)) };
+        let about = match h {
+            Hardness::Normal => String::new(),
+            _ => t!("difficulty.about", foes = percent(h.strength()), pays = percent(h.pays())),
+        };
+        // (Its name, and under it what it asks and pays, in the middle: a button's own words can't be of two sizes there.)
+        let lay = |text: String, size: f32, color: Color32| {
+            let mut job = egui::text::LayoutJob::simple(text, FontId::proportional(size), color, w - 20.0);
+            job.halign = egui::Align::Center;
+            ui.painter().layout_job(job)
+        };
+        let (name, about) = (lay(t!(&format!("difficulty.{}", h.name())), 20.0, ink), lay(about, 13.5, small));
+        let under = if h == Hardness::Normal { 0.0 } else { about.size().y + 2.0 };
+        let high = name.size().y + under;
+        let button = egui::Button::new("").fill(if on { GOLD } else { ui.visuals().widgets.inactive.weak_bg_fill });
+        let r = ui.add_sized([w, (high + 14.0).max(44.0)], button);
+        let top = r.rect.center_top() + EVec2::new(0.0, (r.rect.height() - high) * 0.5);
+        let below = top + EVec2::new(0.0, name.size().y + 2.0);
+        ui.painter().galley(top, name, ink);
+        if under > 0.0 {
+            ui.painter().galley(below, about, small);
         }
-    });
-    // (From the least to the most the game allows of each: nobody lives on none of their life.)
-    use pav_core::params::{ParamKind, list};
-    let limits = list(d);
-    egui::Grid::new("difficulty").num_columns(2).show(ui, |ui| {
-        for (label, key, v) in [
-            ("difficulty.hero_damage", "player_damage", &mut d.player_damage),
-            ("difficulty.hero_life", "player_life", &mut d.player_life),
-            ("difficulty.monster_damage", "enemy_damage", &mut d.enemy_damage),
-            ("difficulty.monster_life", "enemy_life", &mut d.enemy_life),
-            ("difficulty.monster_speed", "enemy_speed", &mut d.enemy_speed),
-            ("difficulty.hitstop", "hitstop", &mut d.hitstop),
-            ("difficulty.shake", "shake", &mut d.shake),
-        ] {
-            let Some(ParamKind::Float { min, max }) = limits.iter().find(|l| l.path == key).map(|l| &l.kind) else { continue };
-            ui.label(t!(label));
-            ui.add(egui::Slider::new(v, *min..=*max).step_by(0.05));
-            ui.end_row();
+        if r.clicked() && !on {
+            picked = Some(h);
         }
-    });
+    }
+    picked
 }

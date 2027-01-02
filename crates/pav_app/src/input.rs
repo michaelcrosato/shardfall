@@ -520,8 +520,8 @@ impl PadScript {
 /// What the page reads of a controller that gilrs doesn't (the browser build; empty natively).
 #[derive(Clone, Debug, Default)]
 pub struct PadExtra {
-    /// The DualSense's touchpad was pressed (standard mapping's button 17).
-    pub touchpad_pressed: bool,
+    /// Whose touchpad was pressed (standard mapping's button 17), a bit for each controller by its index.
+    pub touchpads: u8,
     /// A swipe across the touchpad: -1 left, 1 right (52in1's DualSense touches).
     pub swipe: i32,
 }
@@ -661,6 +661,8 @@ impl Input {
         let mut taps = Vec::new();
         // One pad state from the first connected pad, or from the pad script while it runs.
         let mut state: Option<PadState> = None;
+        // (Without gilrs, in a test, the first is the player's.)
+        let mut own = (!self.keys_first).then_some(0);
         self.extra_pads.clear();
         if let Some(g) = &mut self.gilrs {
             // Presses and pushes by pad: the player's own pad drives them and the menus; the
@@ -685,6 +687,7 @@ impl Input {
             }
             let free = g.gamepads().map(|(id, _)| usize::from(id)).find(|id| !self.couch_pads.contains(id));
             let primary = free.filter(|_| !self.keys_first);
+            own = primary;
             for (id, gp) in g.gamepads() {
                 let pid = usize::from(id);
                 let mine = pad_taps.remove(&pid).unwrap_or_default();
@@ -700,7 +703,7 @@ impl Input {
                 }
             }
         }
-        if extra.touchpad_pressed {
+        if own.is_some_and(|id| id < 8 && extra.touchpads & (1 << id) != 0) {
             taps.push(PadButton::Touchpad);
             activity = true;
         }

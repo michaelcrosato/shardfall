@@ -43,12 +43,25 @@ pub enum Team {
     Player,
 }
 
-/// Something with health that player shots can hit: id, centre, radius.
+/// Something with health that player shots can hit: whatever comes within `radius` of the upright line from `low` to `high`.
 #[derive(Clone, Copy, Debug)]
 pub struct Enemy {
     pub id: EntityId,
-    pub center: Vec3,
+    pub low: Vec3,
+    pub high: Vec3,
     pub radius: f32,
+}
+
+impl Enemy {
+    /// A thing, as round as it is large.
+    pub fn ball(id: EntityId, center: Vec3, radius: f32) -> Self {
+        Self { id, low: center, high: center, radius }
+    }
+
+    /// Somebody, from their feet to the top of their head.
+    pub fn body(id: EntityId, feet: Vec3, height: f32, radius: f32) -> Self {
+        Self { id, low: feet + Vec3::Y * radius, high: feet + Vec3::Y * (height - radius).max(radius), radius }
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -119,7 +132,7 @@ impl Projectiles {
                 Some((at, id))
             };
             let first = if p.team == Team::Player {
-                enemies.iter().filter_map(|e| meets(e.id, e.center, e.center, e.radius)).min_by(sooner)
+                enemies.iter().filter_map(|e| meets(e.id, e.low, e.high, e.radius)).min_by(sooner)
             } else {
                 let of = |t: &Target| {
                     let low = t.feet + Vec3::Y * RADIUS;
@@ -214,7 +227,7 @@ mod tests {
     /// However fast a shot is, it stops at the first thing on its way, whatever order they are told in.
     #[test]
     fn a_shot_stops_at_the_first_thing_on_its_way() {
-        let enemy = |id, x: f32| Enemy { id: EntityId(id), center: Vec3::new(x, 1.0, 0.0), radius: 0.3 };
+        let enemy = |id, x: f32| Enemy::ball(EntityId(id), Vec3::new(x, 1.0, 0.0), 0.3);
         let step = |p: Projectile, wall: Option<f32>, targets: &[Target], enemies: &[Enemy]| {
             let mut all = Projectiles { list: vec![p] };
             let out = all.step(1.0 / 60.0, targets, enemies, |_, _, len, _| wall.filter(|w| *w <= len));
@@ -234,6 +247,11 @@ mod tests {
         }
         let aside = Target { id: EntityId(3), feet: Vec3::new(1.0, 0.0, 0.6), height: 1.8, radius: 0.35 };
         assert_eq!(step(shot(Team::Enemy, 120.0), None, &[aside], &[]), (None, None, 0, 1), "past them");
+        // Somebody is hit at the head as at the feet, and not above it.
+        for (height, hit) in [(0.1, true), (0.9, true), (1.65, true), (2.0, false)] {
+            let who = Enemy::body(EntityId(5), Vec3::new(0.8, 1.0 - height, 0.0), 1.7, 0.5);
+            assert_eq!(step(shot(Team::Player, 60.0), None, &[], &[who]).0, hit.then_some(5), "{height} m over their feet");
+        }
         // A slow one still inside somebody hits them.
         assert_eq!(step(shot(Team::Player, 1.0), None, &[], &[enemy(4, 0.2)]).0, Some(4));
     }

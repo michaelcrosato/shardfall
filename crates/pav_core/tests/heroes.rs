@@ -291,7 +291,7 @@ fn everybody_has_a_gift_of_their_own() {
     let has = |key: &str| {
         let sim = arena_as(key);
         let s = &game(&sim).hero_actor().unwrap().sheet;
-        (s.mana_cost < 0.8, s.dodge_recovery > 1.2, s.xp_gain > 1.05)
+        (s.mods.get(pav_core::arpg::stats::Stat::ManaRegen) > 30.0, s.dodge_recovery > 1.2, s.xp_gain > 1.05)
     };
     assert_eq!(has("ysolde"), (true, false, false));
     assert_eq!(has("kestrel"), (false, true, false));

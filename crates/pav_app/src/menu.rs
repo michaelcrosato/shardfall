@@ -44,8 +44,9 @@ pub struct Menu<'a> {
     pub page: &'a mut Page,
     pub prefs: &'a mut crate::save::Prefs,
     pub show_fps: &'a mut bool,
-    /// Shardfall's difficulty (None outside the game).
-    pub difficulty: Option<&'a mut pav_core::arpg::Difficulty>,
+    /// It is Shardfall that is being played; and how hard the player has it (None in a trial, which is the same for all).
+    pub game: bool,
+    pub hardness: Option<pav_core::arpg::Hardness>,
     /// Somewhere a town portal can leave from.
     pub portal: bool,
     /// The scene's resolution now (a fraction of the screen's).
@@ -71,11 +72,11 @@ const GOLD: Color32 = Color32::from_rgb(240, 198, 112);
 
 /// Draws the menu; returns what the player chose.
 pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
-    let Menu { page, prefs, show_fps, difficulty, portal, scale, device, scene, hook, guest, together, hero, in_hub, hub } = m;
+    let Menu { page, prefs, show_fps, game, hardness, portal, scale, device, scene, hook, guest, together, hero, in_hub, hub } =
+        m;
     let mut action = None;
     let screen = ctx.content_rect();
     let w = (screen.width() - 32.0).min(460.0);
-    let game = difficulty.is_some();
     let title = match *page {
         Page::Main => t!("menu.paused"),
         Page::Settings => t!("menu.settings"),
@@ -100,13 +101,15 @@ pub fn menu(ctx: &egui::Context, m: Menu) -> Option<MenuAction> {
             egui::ScrollArea::vertical().max_height(screen.height() - 120.0).show(ui, |ui| {
                 ui.set_width(w);
                 match *page {
-                    Page::Main => main_page(ui, w, game, hook.is_some(), portal, guest, together.is_some(), &mut action),
+                    Page::Main => {
+                        main_page(ui, w, hardness.is_some(), game, hook.is_some(), portal, guest, together.is_some(), &mut action)
+                    }
                     Page::Settings => settings_page(ui, w, prefs, show_fps, scale, device, in_hub, hub, &mut action),
                     Page::Controls => controls_page(ui, device, prefs.pad_style, game, hook),
                     Page::Together => together.into_iter().for_each(|t| together_page(ui, w, t, prefs.pad_style)),
                     Page::Difficulty => {
-                        if let Some(d) = difficulty {
-                            crate::arpg_ui::difficulty_ui(ui, d);
+                        if let Some(now) = hardness {
+                            action = crate::arpg_ui::hardness_ui(ui, now).map(MenuAction::Hardness);
                             ui.add_space(8.0);
                             if hero.is_some() && big(ui, w, &t!("menu.new_hero")).clicked() {
                                 action = Some(MenuAction::Page(Page::NewHero));
@@ -163,6 +166,7 @@ fn big(ui: &mut egui::Ui, w: f32, text: &str) -> egui::Response {
 fn main_page(
     ui: &mut egui::Ui,
     w: f32,
+    hard: bool,
     game: bool,
     hook: bool,
     portal: bool,
@@ -181,7 +185,7 @@ fn main_page(
         (t!("menu.together"), Page::Together, together),
         (t!("menu.settings"), Page::Settings, true),
         (t!("menu.controls"), Page::Controls, true),
-        (t!("menu.difficulty"), Page::Difficulty, game),
+        (t!("menu.difficulty"), Page::Difficulty, hard),
         (t!("menu.tools"), Page::Tools, !hook),
     ] {
         if shown && big(ui, w, &label).clicked() {
@@ -238,6 +242,7 @@ fn settings_page(
         &[(PadStyle::PlayStation, t!("settings.prompts.playstation")), (PadStyle::Xbox, t!("settings.prompts.xbox"))],
     );
     choice(ui, w, &t!("settings.vibration"), &mut prefs.vibration, &on_off());
+    choice(ui, w, &t!("difficulty.shake"), &mut prefs.shake, &on_off());
     dualsense_rows(ui, w, prefs, hub);
     voice_row(ui, w, prefs, hub);
     for (label, volume) in [(t!("settings.effects"), &mut prefs.effects), (t!("settings.music"), &mut prefs.music)] {
@@ -392,7 +397,7 @@ fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool,
 fn together_page(ui: &mut egui::Ui, w: f32, t: Together, style: PadStyle) {
     choice(ui, w, &t!("together.you"), t.keys, &[(false, t!("together.pad")), (true, t!("together.keys"))]);
     ui.add_space(8.0);
-    ui.label(RichText::new(t!("together.about", count = t.most.max(4) as i64)).size(17.0));
+    ui.label(RichText::new(t!("together.about", count = if t.most > 1 { t.most } else { 4 } as i64)).size(17.0));
     egui::Grid::new("together_grid").spacing([18.0, 10.0]).show(ui, |ui| {
         for (pad, what) in [(pav_ui::glyph::Pad::Cross, "together.join"), (pav_ui::glyph::Pad::Options, "together.leave")] {
             glyph_cell(ui, &[Glyph::Pad(pad)], 26.0, style);
@@ -497,7 +502,8 @@ mod tests {
                     page: &mut page,
                     prefs,
                     show_fps: &mut fps,
-                    difficulty: None,
+                    game: false,
+                    hardness: None,
                     portal: false,
                     scale: 1.0,
                     device: Device::Gamepad,

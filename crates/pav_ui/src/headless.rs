@@ -31,6 +31,8 @@ pub struct Headless {
     pub pointing: Pointing,
     /// Where the others are on theirs, in a split screen.
     pub others: Pointings,
+    /// The tick the frame is of and how long one is: what a level says goes away after a while.
+    pub now: (u64, f32),
     pub device: Device,
     /// The plaza's Language window (`ui open=language`).
     pub language: bool,
@@ -220,6 +222,7 @@ impl Headless {
                         commands = given;
                     }
                 }
+                crate::course::course_hud(&ctx, hud_lines, self.now.0, self.now.1);
                 crate::game_lines(&ctx, hud_lines);
                 let part = crate::screen::Part::first(&ctx, beside);
                 crate::screen::prompts(&ctx, &part, &hud_lines.prompts);

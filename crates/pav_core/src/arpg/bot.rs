@@ -2,15 +2,17 @@
 //! potions when low and rolls out of monster telegraphs. Agents use it (the `autoplay` tool)
 //! to balance and speed-test levels; tests use it to prove the loop works.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
-use super::combat::Team;
+use super::combat::{Blow, Team};
 use super::data::{Behavior, data};
 use super::worth::Worth;
 use super::{TeleShape, feet_of, flat};
+use crate::entity::EntityId;
 use crate::input::{InputFrame, buttons};
 use crate::nav::NavGrid;
 use crate::sim::Sim;
@@ -27,12 +29,39 @@ pub struct BotStats {
     /// Picked up (what is spent isn't taken off).
     pub gold: u64,
     pub levels: u32,
+    /// How much of the damage came from whom with what, and how often that was the end: `bone_archer: bone_arrow` as the
+    /// files of game/ have them, `burning`, `spikes`. (The tools tell the most of it.)
+    #[serde(skip)]
+    pub hurt_by: BTreeMap<String, f32>,
+    #[serde(skip)]
+    pub fell_to: BTreeMap<String, u32>,
+}
+
+/// Whom and what a hurt came from, in the words of game/*.toml. (Of generated monsters each is one of its kind.)
+fn source(g: &super::Game, by: Option<EntityId>, blow: Blow) -> String {
+    let what = match blow {
+        Blow::Skill(i) => data().skill(i).key.clone(),
+        Blow::Wound(1) => "burning".into(),
+        Blow::Wound(4) => "poison".into(),
+        Blow::Wound(_) => "bleeding".into(),
+        Blow::Spikes => "spikes".into(),
+        Blow::Lava => "lava".into(),
+        Blow::Keg => "keg".into(),
+    };
+    match by.and_then(|b| g.actors.get(&b)) {
+        Some(a) => {
+            let who = a.boss.as_ref().map_or(&a.family, |b| &b.key);
+            format!("{}: {what}", if who.starts_with("genome:") { "generated" } else { who })
+        }
+        None => what,
+    }
 }
 
 /// Bot memory between ticks.
 #[derive(Clone, Debug, Default)]
 pub struct Bot {
     last_life: f32,
+    down: bool,
     pub stats: BotStats,
     /// Where to walk when nothing is around (set by the caller; levels find their own way).
     pub goal: Option<Vec3>,
@@ -55,7 +84,7 @@ pub struct Bot {
     /// Loot: the item being walked to and the way there, how many ticks went into each, and the
     /// items given up on.
     loot: Option<(u32, Vec<Vec3>)>,
-    loot_time: std::collections::BTreeMap<u32, u32>,
+    loot_time: BTreeMap<u32, u32>,
     loot_skip: Vec<u32>,
     /// The level's walkable grid with its rift gates and kegs blocked, for the level (seed,
     /// depth) and the number of kegs still standing it was made for (`walk_grid`).
@@ -86,9 +115,17 @@ impl Bot {
         let d = data();
         self.stats.ticks += 1;
         if self.last_life > hero.life {
-            self.stats.damage_taken += self.last_life - hero.life;
+            let lost = self.last_life - hero.life;
+            self.stats.damage_taken += lost;
+            // (A blow flashes as it lands; what hurts between two is a wound.)
+            let struck = hero.dead || hero.flash > 0.1;
+            let (by, blow) = if struck { (hero.last_hit, hero.last_blow) } else { (None, hero.ailments.worst()) };
+            *self.stats.hurt_by.entry(source(g, by, blow)).or_default() += lost;
         }
-        self.last_life = hero.life;
+        if hero.dead && !self.down {
+            *self.stats.fell_to.entry(source(g, hero.last_hit, hero.last_blow)).or_default() += 1;
+        }
+        (self.last_life, self.down) = (hero.life, hero.dead);
         if hero.dead {
             return InputFrame::default();
         }

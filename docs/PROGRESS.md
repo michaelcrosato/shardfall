@@ -17,7 +17,7 @@ The current state, kept to one page because every session reads it (Claude Code 
   voices made of text, first person; three ways down from each level, walls that stop light, a log of any run.
 - **Games on the engine** (`docs/MAKE_A_GAME.md`; two templates, `starter` and `pairs`): HUD, buttons,
   menus, camera, models, sounds, saves and 52in1 rounds are data a game returns (`pav_core::games`);
-  30 built so far, their feedback in `docs/FEEDBACK.md`. What an agent waits for is measured: a rule's
+  31 built so far, their feedback in `docs/FEEDBACK.md`; the last, for two players, in 8 minutes. What an agent waits for is measured: a rule's
   edit 6 s, a page 9 s, a browser check 7 s, twenty bot games 1 s, six settings of a number on ten
   seeds 1 s (2027-01-01).
 - **Data and tools:** moves and clips from open libraries with the Animation, Object and Creature
@@ -45,8 +45,8 @@ The current state, kept to one page because every session reads it (Claude Code 
 
 ## Open issues
 - Balance: the `campaign` bot, which shops and picks what suits its hero (`arpg/worth.rs`), is through levels 1-12 in
-  20-34 game minutes and falls 0 to 9 times (the Wanderer and Kestrel 1.3 on average, Ysolde 4.7: three seeds each, 2027-01-01);
-  to depth 30 in 50-110 minutes with 7 to 22 falls. A hero nobody looks after falls a dozen times by level 12.
+  21-22 game minutes with 3 falls, whoever it plays (three seeds each, 2027-01-01, since spells strike beasts); at Hard 24-29 and 4-7,
+  at Brutal 30-41 and 13. To depth 30 it was 50-110 minutes with 7 to 22 falls before that: not measured since.
 - Older known issues and limits: "Known issues and limits" in `docs/HISTORY.md`.
 
 ## Keeping this page current

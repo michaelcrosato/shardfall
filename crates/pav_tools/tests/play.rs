@@ -210,3 +210,18 @@ fn a_call_can_be_another_players() {
     let r = call(&mut s, "play", json!({"players": 2, "take": "12", "seat": 1})).unwrap();
     assert_eq!(r["status"]["up"], json!([2]), "{r}");
 }
+
+/// What a game says is in the tools' answers as it is on the player's screen: for as long as it is up there.
+#[test]
+fn what_is_said_is_told() {
+    let mut s = Session::new("starter", 1).unwrap();
+    s.step(5);
+    s.sim.say("Mio: take my bell across the water.");
+    s.step(1);
+    let ui = json!({"width": 960, "height": 540});
+    assert_eq!(call(&mut s, "play", json!({})).unwrap()["said"], "Mio: take my bell across the water.");
+    assert!(call(&mut s, "ui", ui.clone()).unwrap().to_string().contains("take my bell"));
+    s.step(200);
+    assert_ne!(call(&mut s, "play", json!({})).unwrap()["said"], "Mio: take my bell across the water.");
+    assert!(!call(&mut s, "ui", ui).unwrap().to_string().contains("take my bell"));
+}

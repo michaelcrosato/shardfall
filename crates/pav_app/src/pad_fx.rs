@@ -309,9 +309,9 @@ pub fn read_extra() -> PadExtra {
     #[cfg(target_arch = "wasm32")]
     {
         let n = js::pad_extra();
-        // Bit 0: the touchpad was pressed; bits 1-2: a swipe left (1) or right (2).
+        // Bits 8-15: that controller's touchpad was pressed; bits 1-2: a swipe left (1) or right (2).
         PadExtra {
-            touchpad_pressed: n & 1 != 0,
+            touchpads: (n >> 8) as u8,
             swipe: match (n >> 1) & 3 {
                 1 => -1,
                 2 => 1,

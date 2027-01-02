@@ -5,6 +5,7 @@
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, RichText, Stroke, Vec2};
 use glam::Vec3;
+use pav_core::arpg::lines;
 use pav_core::frame::PlazaHud;
 use pav_core::plaza::{STATIONS, Station};
 use pav_core::t;
@@ -33,8 +34,16 @@ pub struct View {
     pub title: bool,
 }
 
+/// The character of Shardfall whose station this is.
+fn hero(s: &Station) -> Option<std::sync::Arc<pav_core::arpg::data::Data>> {
+    pav_core::plaza::plays(s.key).map(|_| pav_core::arpg::data::data())
+}
+
 /// A station's name.
 pub fn name(s: &Station) -> String {
+    if let Some(c) = hero(s).as_ref().and_then(|d| d.character(s.key)) {
+        return lines::hero_full_name(c);
+    }
     match s.key {
         "shardfall" => t!("title.name"),
         "trials" => t!("plaza.trials"),
@@ -53,6 +62,9 @@ pub fn name(s: &Station) -> String {
 
 /// What a station is, a sentence.
 pub fn about(s: &Station) -> String {
+    if let Some(c) = hero(s).as_ref().and_then(|d| d.character(s.key)) {
+        return format!("{}\n{}", lines::hero_about(c), lines::hero_gift(c));
+    }
     match s.key {
         "shardfall" => t!("title.tagline"),
         "trials" => t!("plaza.trials.about"),
@@ -70,9 +82,16 @@ pub fn about(s: &Station) -> String {
 }
 
 /// What using a station does: its button.
-pub fn action(s: &Station, hero: Option<&(String, u32)>) -> String {
+pub fn action(s: &Station, saved: Option<&(String, u32)>) -> String {
+    if let Some(c) = hero(s).as_ref().and_then(|d| d.character(s.key)) {
+        let name = lines::hero_name(c);
+        return match saved {
+            Some((who, level)) if *who == name => t!("plaza.shardfall.continue", name = name, level = *level),
+            _ => t!("hall.play_as", name = name),
+        };
+    }
     match s.key {
-        "shardfall" => match hero {
+        "shardfall" => match saved {
             Some((name, level)) => t!("plaza.shardfall.continue", name = name.as_str(), level = *level),
             None => t!("plaza.shardfall.use"),
         },

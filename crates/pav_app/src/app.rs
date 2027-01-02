@@ -247,6 +247,8 @@ pub struct App {
     /// The player was told that the hero can't be saved.
     unsaved: bool,
     game_choice: Option<(u8, i8)>,
+    /// How hard the player asked for it in the menu, until the game goes on and has it.
+    hardness_asked: Option<pav_core::arpg::Hardness>,
     /// What its screen offers to take (`pav_ui::pointing`), and whether the mouse went down on one of those:
     /// then it isn't held over the world behind.
     pointing: pav_ui::pointing::Pointing,
@@ -383,6 +385,7 @@ impl App {
             kept_at: Instant::now(),
             unsaved: false,
             game_choice: None,
+            hardness_asked: None,
             pointing: Default::default(),
             bot_left: None,
             hero_bot: Default::default(),
@@ -1629,6 +1632,7 @@ impl App {
         };
         {
             let mut i = host.shared.input.lock().unwrap();
+            let waits = *i;
             if game_input {
                 let mut axis = (self.input.move_axis() + intent.move_axis).clamp_length_max(1.0);
                 // A touch screen's assist at the wheel: steering is enough, the car keeps its
@@ -1659,7 +1663,7 @@ impl App {
                     // (R2 and L2 are the bomb and slow walk on foot: not at the wheel.)
                     i.held &= !(pav_core::input::buttons::USE | pav_core::input::buttons::FOCUS);
                 }
-                i.pressed |= pressed;
+                i.pressed = pressed;
                 i.aim = aim;
                 let pad = &self.input.pad;
                 i.raw.left = axis;
@@ -1673,6 +1677,9 @@ impl App {
                     i.raw.taken = taken;
                 }
                 i.raw.menu |= self.game_pause.as_mut().is_some_and(std::mem::take);
+                // (Frames come faster than ticks: what was pressed in the last one is still to be done, as it was meant.)
+                i.as_meant_by(&waits);
+                i.pressed |= waits.pressed;
                 if let Some(t) = self.latency.pending.take() {
                     host.shared.input_stamp.lock().unwrap().get_or_insert(t);
                 }
@@ -1722,6 +1729,7 @@ impl App {
         self.rig.own = pav_view::split::own_camera(&prev, &curr, alpha).filter(|_| !studio_active);
         self.couch.beside.follow(&self.rig, &prev, &curr, alpha, Some(dt));
         self.builder.now = self.started.elapsed().as_secs_f64();
+        self.builder.still = !self.prefs.shake;
         let events: Vec<_> = std::mem::take(&mut *host.shared.events.lock().unwrap());
         // (What happens while a check has the bot run on is no one's to see or hear.)
         let events = if studio_active || self.bot_left.is_some() { Vec::new() } else { events };
@@ -1955,6 +1963,10 @@ impl App {
         let pad_style = self.prefs.pad_style;
         let mut menu_page = self.menu_page;
         let mut keys_first = self.input.keys_first;
+        if !self.menu_open {
+            self.hardness_asked = None;
+        }
+        let asked = self.hardness_asked;
         let seats = crate::couch::seats(&curr);
         let pads = !touch_ui || self.couch.active() || !self.couch.waiting.is_empty();
         let sociable = self.round.is_none() && pads && (!hook || seats > 1);
@@ -2081,7 +2093,7 @@ impl App {
             }
             if crate::couch::seats(&curr) > 1 {
                 let proj = crate::arpg_ui::Projector { vp: view_proj, size: ctx.content_rect().size() };
-                couch.hud(&ctx, &curr, &proj, pad_style, couch_allowed);
+                couch.hud(&ctx, &curr, &proj, pad_style, couch_allowed, touch_ui);
             }
             if let Some(v) = &plaza_view {
                 let proj = crate::arpg_ui::Projector { vp: view_proj, size: ctx.content_rect().size() };
@@ -2124,7 +2136,7 @@ impl App {
             if !menu_open && !hook {
                 crate::guide_ui::pad_note(&ctx, hud_ctx.hud, hud_ctx.tick, hud_ctx.dt, touch_ui.then_some(&mut touch.swipes));
             }
-            crate::hud::course_hud(&ctx, &hud_ctx);
+            pav_ui::course::course_hud(&ctx, hud_ctx.hud, hud_ctx.tick, hud_ctx.dt);
             pav_ui::game_lines(&ctx, hud_ctx.hud);
             let own = pav_ui::screen::Part::first(&ctx, &beside);
             pav_ui::screen::prompts(&ctx, &own, &hud_ctx.hud.prompts);
@@ -2207,7 +2219,8 @@ impl App {
             guide_out.extend(guide.station(&ctx, here.as_ref(), &mut root));
             guide_out.extend(guide.field_guide(&ctx, &hud.entries));
             if menu_open {
-                let difficulty = game_frame.is_some().then_some(&mut root.sim.difficulty);
+                let hero = game_frame.as_ref().filter(|g| g.trial.is_none()).and_then(|g| g.hero.as_ref());
+                let hardness = hero.map(|h| asked.unwrap_or(h.hardness));
                 // (A trial's hero is the trial's: nobody starts anew there.)
                 let own = game_frame.as_ref().filter(|g| g.trial.is_none());
                 let hero = own.and_then(|g| g.hero.as_ref()).map(|h| Some((h.name.clone(), h.level)));
@@ -2216,7 +2229,8 @@ impl App {
                     page: &mut menu_page,
                     prefs: &mut prefs,
                     show_fps: &mut root.app.show_stats,
-                    difficulty,
+                    game: game_frame.is_some(),
+                    hardness,
                     portal,
                     scale: render_scale,
                     device,
@@ -2737,7 +2751,7 @@ impl App {
             }
         };
         match key {
-            "shardfall" => {
+            "shardfall" | "kestrel" | "ysolde" => {
                 // Into the game: the saved hero in Emberwatch, a new one straight down into the
                 // first level. A save this build can't read is not replaced without asking.
                 match crate::save::load() {
@@ -2749,7 +2763,12 @@ impl App {
                     crate::save::Saved::Unreadable => {
                         self.set_menu(true);
                         self.menu_page = crate::menu::Page::NewHero;
+                        return;
                     }
+                }
+                // (As the one they stood before.)
+                if let (Some(who), Some(host)) = (pav_core::plaza::plays(key), &self.host) {
+                    host.exec(move |sim| pav_core::arpg::hall::play_as(sim, who));
                 }
             }
             "trials" => lead(self, true),
@@ -2941,6 +2960,13 @@ impl App {
                 self.set_menu(false);
                 if let Some(host) = &self.host {
                     host.shared.command(pav_core::arpg::GameCmd::Travel(pav_core::arpg::Place::Town.code()));
+                }
+            }
+            MenuAction::Hardness(h) => {
+                // (The game stands still behind the menu, and takes it up as it goes on.)
+                self.hardness_asked = Some(h);
+                if let Some(host) = &self.host {
+                    host.shared.command(pav_core::arpg::GameCmd::Hardness(h as u8));
                 }
             }
             MenuAction::Fullscreen => {

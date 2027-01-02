@@ -347,7 +347,7 @@ impl Round {
         }
         let place = frame.place;
         for _ in 0..self.pace.due(dt as f64, crate::wire::GHOST) {
-            let pose = Pose { pos: me.pos, feet_offset: puppet.feet_offset, state: puppet.state, rig: None, ride: None };
+            let pose = Pose { pos: me.pos, feet_offset: puppet.feet_offset, state: puppet.state, ..Default::default() };
             hub::send(&crate::ghost::report(place, &pose), None, false);
         }
     }
@@ -384,9 +384,8 @@ impl Round {
         let mine = frame.player.and_then(|id| frame.objects.iter().find(|o| o.id == id));
         if let (Some(pose), Some(me)) = (self.own_hero(), mine) {
             out.push(pose.object(me));
-            // (And what they drive.)
-            let wheels = pose.ride.and_then(|r| frame.objects.iter().find(|o| o.id == r.0));
-            out.extend(wheels.and_then(|o| pose.ride_object(o)));
+            // (And what they drive, and carry.)
+            out.extend(pose.things(&frame.objects));
         }
         out
     }

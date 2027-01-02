@@ -185,11 +185,19 @@ impl Made {
     }
 
     fn strength(&self) -> f32 {
-        let s = Sheet::compute(self.base, &self.mods);
+        let mut s = Sheet::compute(self.base, &self.mods);
+        // (Who pays in blood has no mana: it is life, and so is what skills cost.)
+        if let Some(p) = self.power(PowerKind::BloodMagic) {
+            s.life_max += s.mana_max * p.a / 100.0;
+            (s.mana_max, s.mana_on_hit) = (s.life_max * 0.5, s.life_on_hit);
+            s.mana_regen = s.life_regen;
+        }
         let (deals, holds) = self.deals(&s);
         // (What is leeched is a little of what they deal; what is frozen doesn't strike; going faster keeps them out of harm.)
         let stands = self.stands(&s) * (1.0 + (s.life_leech * 2.0).min(0.5) + 0.5 * holds);
-        let small: f32 = SMALL.iter().map(|(k, v)| self.mods.get(*k) * v).sum();
+        let blood = self.power(PowerKind::BloodMagic).is_some();
+        let mana = |k: &Stat| matches!(k, Stat::Mana | Stat::ManaInc | Stat::ManaRegen);
+        let small: f32 = SMALL.iter().filter(|(k, _)| !(blood && mana(k))).map(|(k, v)| self.mods.get(*k) * v).sum();
         let powers = self.powers.iter().filter(|p| self.served_by(p.kind, &s)).count();
         let besides = (1.0 + small).max(0.1) * (1.0 + POWER * powers as f32) * (1.0 + 0.35 * (s.move_speed - 1.0));
         deals * stands.powf(0.8) * besides
@@ -356,6 +364,7 @@ impl Known {
     pub fn to(&mut self, h: &Hero, d: &Data) -> Arc<Worth> {
         let same = |k: &Hero| {
             (k.level, &k.bar, &k.tree, &k.masteries) == (h.level, &h.bar, &h.tree, &h.masteries)
+                && k.character == h.character
                 && (&k.equipment, &k.mods) == (&h.equipment, &h.mods)
         };
         if let Some(k) = self.0.iter().find(|k| same(&k.0)) {
@@ -418,6 +427,32 @@ mod tests {
             of(Some(Power { kind: PowerKind::EchoStrike, a: 50.0, b: 0.0 })) / of(None)
         };
         assert!(echo("kestrel") > 1.15 && echo("ysolde") < 1.05, "{} {}", echo("kestrel"), echo("ysolde"));
+    }
+
+    /// Who pays for skills with their life has use of mana as life, and none of its coming back. And what one hero thinks of a
+    /// thing is not what another does who wears the same.
+    #[test]
+    fn it_depends_on_who_asks() {
+        let d = data();
+        let mut h = hero(&d, "ysolde", 30);
+        let keystone = d.tree.nodes.iter().find(|n| n.power.is_some_and(|p| p.kind == PowerKind::BloodMagic)).unwrap().id;
+        let ring = |stat, value| {
+            let mut it = Item::plain(900, d.base("iron_ring").unwrap(), 30);
+            it.mods.push(crate::arpg::items::Rolled { stat, value, affix: "x".into(), tier: 1, local: false, prefix: true });
+            it
+        };
+        let of = |h: &Hero, it: &Item| Worth::to(h, &d).wearing(it, EquipSlot::Ring2, &d);
+        h.equipment[EquipSlot::Ring2.index()] = Some(Item::plain(899, d.base("iron_ring").unwrap(), 30));
+        let (mana, back) = (ring(Stat::Mana, 40.0), ring(Stat::ManaRegen, 25.0));
+        assert!(of(&h, &back) > 0.0);
+        h.tree.insert(keystone);
+        assert!(of(&h, &mana) > 0.02 && of(&h, &back).abs() < 1e-4, "{} {}", of(&h, &mana), of(&h, &back));
+        // The same things on somebody else.
+        let mut known = Known::default();
+        h.tree.clear();
+        let hers = known.to(&h, &d).now;
+        h.character = "wanderer".into();
+        assert!((known.to(&h, &d).now / hers - 1.0).abs() > 0.05, "another's gift is another's");
     }
 
     /// Of two finds never each is better than the other: putting on what is better would go on for ever.

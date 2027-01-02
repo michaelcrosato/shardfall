@@ -433,6 +433,31 @@ fn a_guests_finds_stay() {
     assert_eq!(sim.state.game.as_ref().unwrap().hero.stash.len(), 1);
 }
 
+/// What a friend has no use for and the first player's bag no room for is looked through once, and handed over when there is.
+#[test]
+fn a_full_bag_is_not_looked_through_every_tick() {
+    let mut sim = Sim::new("level/4", 3).unwrap();
+    sim.join(1, "kestrel");
+    sim.set_party_level(1, 20);
+    let d = pav_core::arpg::data::data();
+    let g = sim.state.game.as_mut().unwrap();
+    let rusty = |id| pav_core::arpg::items::Item::plain(id, d.base("rusted_sword").unwrap(), 1);
+    while !g.hero.bag_full() {
+        let it = rusty(8000 + g.hero.inventory.len() as u32);
+        g.hero.stow(it);
+    }
+    g.party[0].hero.inventory.push(rusty(9000));
+    sim.step(&InputFrame::default());
+    let bag = |sim: &Sim| {
+        let m = &sim.state.game.as_ref().unwrap().party[0];
+        (m.hero.inventory.len(), m.looked.2.clone())
+    };
+    assert_eq!(bag(&sim), (1, vec![9000]), "seen, and kept for now");
+    sim.state.game.as_mut().unwrap().hero.inventory.pop();
+    sim.step(&InputFrame::default());
+    assert_eq!(bag(&sim).0, 0, "there is room for it");
+}
+
 /// Gold midway between two flies to one of them.
 #[test]
 fn gold_between_two_goes_to_one() {

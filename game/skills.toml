@@ -16,7 +16,8 @@
 # range      melee reach / dash or leap distance / projectile range / AI trigger distance (m)
 # angle      melee arc (degrees); radius: area (m); speed: projectile speed (m/s)
 # ailment    base chance of the element's ailment (bleed, ignite, freeze, shock, poison)
-# telegraph  monsters show a warning on the ground while winding up
+# telegraph  a monster's own skill: it winds up for as long as `time` and `hit` say. One it has from the heroes takes half a
+#            second at least. (Every blow of a monster is marked on the ground meanwhile.)
 # mana_gain  mana gained per enemy hit (basic attacks)
 # duration   fields, buffs, monster channels (s); interval: channel pulse (s)
 # chain      projectiles: extra enemies to chain to; count: projectiles / wave segments / drops

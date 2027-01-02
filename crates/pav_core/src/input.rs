@@ -148,6 +148,7 @@ impl InputFrame {
     /// This one, with what was pressed in `before` as well, which no tick has had yet: where frames
     /// come faster than ticks, a press in one of them isn't lost to the next.
     pub fn after(mut self, before: &InputFrame) -> Self {
+        self.as_meant_by(before);
         self.pressed |= before.pressed;
         self.cmd = self.cmd.or(before.cmd);
         self.raw.look += before.raw.look;
@@ -160,6 +161,14 @@ impl InputFrame {
         }
         self
     }
+    /// What was pressed in `before`, and no tick has had yet, is done the way they were going and aiming then: a dodge goes
+    /// there, though the stick has gone on since. (A press of its own goes by its own.)
+    pub fn as_meant_by(&mut self, before: &InputFrame) {
+        if before.pressed != 0 && self.pressed == 0 {
+            (self.move_dir, self.vertical, self.raw.left) = (before.move_dir, before.vertical, before.raw.left);
+            self.aim = before.aim.or(self.aim);
+        }
+    }
     /// Whether a button is held (`input.down(buttons::USE)`).
     pub fn down(&self, b: u32) -> bool {
         self.held & b != 0
@@ -167,5 +176,31 @@ impl InputFrame {
     /// Whether a button was pressed this tick.
     pub fn just(&self, b: u32) -> bool {
         self.pressed & b != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two pictures before a tick: the dodge of the first goes where the stick was then, and the stick's new way is the next tick's.
+    #[test]
+    fn a_press_waits_for_its_tick_with_the_way_it_was_meant() {
+        let east = InputFrame {
+            move_dir: Vec2::X,
+            pressed: buttons::DODGE,
+            held: buttons::DODGE,
+            aim: Some(Vec3::X),
+            ..Default::default()
+        };
+        let south = InputFrame { move_dir: Vec2::Y, aim: Some(Vec3::Z), ..Default::default() };
+        let mut now = south.after(&east);
+        assert_eq!((now.move_dir, now.pressed, now.aim), (Vec2::X, buttons::DODGE, Some(Vec3::X)));
+        now.spend();
+        let next = south.after(&now);
+        assert_eq!((next.move_dir, next.pressed, next.aim), (Vec2::Y, 0, Some(Vec3::Z)));
+        // One of its own goes by its own.
+        let slash = InputFrame { pressed: buttons::PRIMARY, ..south };
+        assert_eq!(slash.after(&east).move_dir, Vec2::Y);
     }
 }

@@ -367,6 +367,60 @@ fn nothing_lands_outside_its_mark() {
     }
 }
 
+/// What a hero throws strikes every kind of monster, those on two legs and those that go low: for three months it flew
+/// over every beast, slime and spider.
+#[test]
+fn what_is_thrown_strikes_every_kind_of_body() {
+    use pav_core::arpg::{data::Behavior, skills};
+    let d = data();
+    for f in &d.families {
+        for s in d.skills.iter().filter(|s| s.behavior == Behavior::Projectile && s.base[1] > 0.0) {
+            let mut sim = arena(5);
+            let feet = hero_feet(&sim);
+            let mut g = sim.state.game.take().unwrap();
+            let at = feet + Vec3::X * 6.0;
+            let id = pav_core::arpg::spawn_spec_into(&mut sim, &mut g, &f.spec(), 20, Rarity::Normal, at, 50).unwrap();
+            let a = g.actors.get_mut(&id).unwrap();
+            (a.brain, a.life, a.sheet.life_max) = (None, 1e6, 1e6);
+            // (One that waits under the floor is out of it.)
+            a.tricks = Default::default();
+            sim.state.game = Some(g);
+            sim.run(20, &InputFrame::default());
+            let to = sim.feet(id).unwrap();
+            let mut g = sim.state.game.take().unwrap();
+            let hero = g.hero_id.unwrap();
+            let h = g.actors.get_mut(&hero).unwrap();
+            (h.mana, h.sheet.mana_max) = (1e4, 1e4);
+            assert!(skills::try_cast(&mut g, &mut sim, hero, d.skill_id(&s.key).unwrap(), to));
+            sim.state.game = Some(g);
+            sim.run(100, &InputFrame::default());
+            assert!(game(&sim).actors[&id].life < 1e6 - 1.0, "{} goes past a {} ({:?})", s.key, f.key, f.body);
+        }
+    }
+}
+
+/// Whatever a monster does is marked where it will land, and comes late enough to be stepped out of: what it has from the
+/// heroes' skills no sooner than half a second after.
+#[test]
+fn every_blow_can_be_seen_coming() {
+    use pav_core::arpg::{data::Behavior, skills};
+    let d = data();
+    for s in d.skills.iter().filter(|s| !matches!(s.behavior, Behavior::Call | Behavior::Channel)) {
+        let mut sim = arena(5);
+        let at = hero_feet(&sim) + Vec3::X * 12.0;
+        let id = spawn_genome(&mut sim, "brute", 3, at);
+        let mut g = sim.state.game.take().unwrap();
+        let a = g.actors.get_mut(&id).unwrap();
+        (a.brain, a.sheet.mana_max, a.mana) = (None, 1e4, 1e4);
+        (a.sheet.attack_speed, a.sheet.cast_speed) = (1.0, 1.0);
+        assert!(skills::try_cast(&mut g, &mut sim, id, d.skill_id(&s.key).unwrap(), at + Vec3::Z * 4.0), "{}", s.key);
+        let a = &g.actors[&id];
+        let c = a.cast.as_ref().unwrap();
+        assert!(skills::telegraph(a, c, at).is_some(), "{} is not marked", s.key);
+        assert!(c.hit_at >= if s.telegraph { 0.33 } else { 0.5 } && c.dur > c.hit_at, "{}: {} s", s.key, c.hit_at);
+    }
+}
+
 /// The guardians of the Depths don't all fight one fight: there are five ways it goes, each told by what they shout, and
 /// one is behind wards that have to be broken.
 #[test]
@@ -442,5 +496,63 @@ fn blows_sound_as_hard_as_they_are_at_any_depth() {
         all.sort_by(f32::total_cmp);
         let at = |share: f32| all[(all.len() as f32 * share) as usize];
         assert!(all.len() > 20 && at(0.5) > 0.8 && at(0.5) < 16.0, "depth {depth}: {} blows, half under {}", all.len(), at(0.5));
+    }
+}
+
+/// How hard the player has it holds at once, goes with them, and pays; a trial and a round are the same for everybody.
+#[test]
+fn a_harder_game_is_harder_at_once_and_pays() {
+    use pav_core::arpg::{GameCmd, Hardness};
+    let mut sim = Sim::new("arena", 9).unwrap();
+    let mut g = sim.state.game.take().unwrap();
+    g.arena = None;
+    sim.state.game = Some(g);
+    let at = sim.feet(sim.state.player.unwrap()).unwrap() + Vec3::X * 4.0;
+    let foe = sim.spawn_monster("ghoul", 5, Rarity::Normal, at, 7).unwrap();
+    sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap().brain = None;
+    let life = |sim: &Sim| game(sim).actors[&foe].sheet.life_max;
+    let (normal, pick) = (life(&sim), |h: Hardness| InputFrame { cmd: Some(GameCmd::Hardness(h as u8)), ..Default::default() });
+    sim.step(&pick(Hardness::Brutal));
+    sim.step(&InputFrame::default());
+    assert!((life(&sim) / normal - 2.5).abs() < 0.01, "{} of {normal}", life(&sim));
+    assert_eq!(game(&sim).frame(&sim).hero.unwrap().hardness, Hardness::Brutal);
+    // What one gives: of two alike, slain at Brutal and at Normal.
+    let gives = |h: Hardness| {
+        let mut sim = Sim::new("arena", 9).unwrap();
+        sim.step(&pick(h));
+        let g = sim.state.game.as_mut().unwrap();
+        (g.arena, g.hero.level, g.hero.xp) = (None, 40, 0.0);
+        let foe = sim.spawn_monster("ghoul", 5, Rarity::Normal, at, 7).unwrap();
+        let a = sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap();
+        (a.life, a.ailments.ignite) = (0.01, pav_core::arpg::combat::Dot { dps: 1e6, time: 1.0, source: None });
+        sim.run(3, &InputFrame::default());
+        game(&sim).hero.xp
+    };
+    let (easy, hard) = (gives(Hardness::Normal), gives(Hardness::Brutal));
+    assert!(easy > 0.0 && (hard / easy - Hardness::Brutal.pays() as f64).abs() < 0.01, "{easy} {hard}");
+    // Another hero has it too; a trial doesn't.
+    let mut g = sim.state.game.take().unwrap();
+    pav_core::arpg::hall::switch(&mut g, &mut sim, "kestrel").unwrap();
+    assert_eq!(g.hardness(), Hardness::Brutal);
+    g.round_seed = Some(1);
+    assert_eq!(g.hardness(), Hardness::Normal);
+}
+
+/// A bot's run tells what hurt the hero and what felled them, all of it, by names the files of game/ know.
+#[test]
+fn a_run_tells_what_hurt_and_who_felled() {
+    let mut sim = Sim::new("level/7", 5).unwrap();
+    let stats = pav_core::arpg::bot::Bot::default().run(&mut sim, 60 * 150);
+    let d = data();
+    assert!(stats.deaths > 0, "a hero of level 1 down there falls");
+    assert_eq!(stats.fell_to.values().sum::<u32>(), stats.deaths, "{:?}", stats.fell_to);
+    let all: f32 = stats.hurt_by.values().sum();
+    assert!((all / stats.damage_taken - 1.0).abs() < 0.001, "{all} of {}", stats.damage_taken);
+    let own = ["burning", "poison", "bleeding", "spikes", "lava", "keg"];
+    for k in stats.fell_to.keys().chain(stats.hurt_by.keys()) {
+        let (who, what) = k.split_once(": ").unwrap_or(("", k));
+        let known =
+            ["", "generated"].contains(&who) || d.families.iter().any(|f| f.key == who) || d.bosses.iter().any(|b| b.key == who);
+        assert!(known && (own.contains(&what) || d.skill_id(what).is_some()), "{k}");
     }
 }

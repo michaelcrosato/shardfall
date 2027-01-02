@@ -198,6 +198,30 @@ fn the_plaza_names_its_stations_and_its_cards_open_them() {
     assert_eq!(r["station"], "object", "{r}");
 }
 
+/// The other heroes stand by the rift: who they are, and into the game as them.
+#[test]
+fn one_goes_in_as_who_stands_by_the_rift() {
+    let _one = serial();
+    for who in ["kestrel", "ysolde"] {
+        let mut s = Session::new("world", 1).unwrap();
+        s.step(5);
+        let (feet, _) = pav_core::plaza::arrival(who).unwrap();
+        let me = s.sim.state.player.unwrap();
+        s.sim.set_position(me, feet);
+        s.step(5);
+        let d = pav_core::arpg::data::data();
+        let c = d.character(who).unwrap();
+        let card = call(&mut s, "ui", json!({})).unwrap().to_string();
+        for word in [pav_core::arpg::lines::hero_full_name(c), pav_core::t!("hall.play_as", name = c.name.as_str())] {
+            assert!(card.contains(&word), "{word}: {card}");
+        }
+        let r = call(&mut s, "input", json!({"press": "interact"})).unwrap();
+        assert_eq!((r["station"].as_str(), r["scene"].as_str()), (Some(who), Some("level/1")));
+        let g = s.sim.state.game.as_ref().unwrap();
+        assert!(g.hero.character_key(&d) == who && g.hero.level == 1 && g.message.is_none());
+    }
+}
+
 #[test]
 fn the_mouse_clicks_things_in_the_world() {
     let _one = serial();
@@ -277,9 +301,11 @@ fn a_better_find_is_worn_with_one_press() {
         (given["item"]["id"].as_u64().unwrap(), given["item"]["name"].as_str().unwrap().to_string())
     };
     let (id, name) = find(&mut s, "weapon");
-    // By the portal the button is the portal's.
+    // By the portal the button is the portal's, once they have been away from it.
     let hero = s.sim.state.player.unwrap();
     let (arrived, portal) = (s.sim.feet(hero).unwrap(), s.sim.state.game.as_ref().unwrap().spots[0].pos);
+    s.sim.set_position(hero, portal + glam::Vec3::new(5.0, 0.1, 0.0));
+    s.step(2);
     s.sim.set_position(hero, portal + glam::Vec3::new(1.8, 0.1, 1.8));
     s.step(2);
     assert!(offer(&call(&mut s, "ui", json!({})).unwrap(), &name).is_none());

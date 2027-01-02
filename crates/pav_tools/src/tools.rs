@@ -360,6 +360,7 @@ pub static TOOLS: &[Tool] = &[
         args: &[
             arg("character", "string", "play as this character (wanderer, kestrel, ysolde...)"),
             arg("level", "integer", "set the level"),
+            arg("hardness", "string", "how strong foes are: story | normal | hard | brutal | nightmare"),
             arg("gold", "integer", "set gold"),
             arg("xp", "number", "experience to add"),
             arg("slot", "integer", "bar slot 0-5 (with skill)"),
@@ -416,7 +417,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "autoplay",
-        help: "Let a bot play for N seconds (fight, skills, potions, dodge telegraphs); reports kills, deaths, damage taken, xp, gold.",
+        help: "Let a bot play for N seconds (fight, skills, potions, dodge telegraphs); reports kills, deaths, damage taken and by whom, xp, gold.",
         args: &[
             arg("seconds", "number", "how long (default 30)"),
             arg("goal", "array", "[x, y, z] to walk to when no monsters are near"),
@@ -728,6 +729,7 @@ pub static TOOLS: &[Tool] = &[
             arg("factor", "number", "duration multiplier (retime); below 1 is faster"),
             arg("if_revision", "string", "expected clip revision from inspect or the last edit"),
             arg("preview", "boolean", "show it in the live preview (default true)"),
+            arg("detail", "string", "brief (length, key times, channels) | clip | text | full"),
         ],
         run: crate::animation_tools::t_anim_edit,
     },
@@ -965,7 +967,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "campaign",
-        help: "Balance pass: the bot plays down the levels (from= a depth, to= the last) for up to seconds= of game time, reporting each level: minutes, kills, deaths, damage taken, hero level in/out, gold.",
+        help: "Balance pass: the bot plays down the levels (from= a depth, to= the last) for up to seconds= of game time, reporting each level (minutes, kills, deaths, damage taken, hero level in/out, gold) and what hurt and felled the hero.",
         args: &[
             arg("from", "integer", "start at this depth (default: where the hero is)"),
             arg("to", "integer", "stop after this depth (default 12)"),

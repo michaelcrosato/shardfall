@@ -426,6 +426,9 @@ pub struct NpcDef {
     /// Puppet settings over the preset (any puppet field: colours, proportions, look...).
     #[serde(default)]
     pub look: toml::Table,
+    /// Looks and moves like this playable character of Shardfall (`game/heroes.toml`), `look` over that.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hero: String,
     /// A performance: motion clips (`SET/Clip`, see the `clips` tool) and then moves
     /// (anim/moves.toml), played one after another for ever.
     #[serde(default)]
@@ -488,7 +491,13 @@ impl NpcDef {
 
     /// The preset for `kind` with `look` applied.
     pub fn puppet(&self) -> Result<crate::puppet::PuppetDef, String> {
-        let preset = crate::puppet::PuppetDef::preset(self.kind);
+        let preset = if self.hero.is_empty() {
+            crate::puppet::PuppetDef::preset(self.kind)
+        } else {
+            let d = crate::arpg::data::data();
+            let hero = d.character(&self.hero);
+            hero.ok_or_else(|| format!("npc '{}': no hero '{}' (game/heroes.toml)", self.name, self.hero))?.puppet.clone()
+        };
         if self.look.is_empty() {
             return Ok(preset);
         }

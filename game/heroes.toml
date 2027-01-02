@@ -107,7 +107,7 @@ title = "the Stormcaller"
 about = "A scholar of the drowned towers who argues with the weather. Tall and hooded, three motes of light circling her, a staff that never stops glowing."
 order = 3
 weapon = "quarterstaff"
-gift = { spell_inc = 100, mana_regen = 120, mana_cost = 25 }
+gift = { spell_inc = 20, mana_regen = 40 }
 bar = ["slash", "fireball", "frost_nova", "ice_shards", "chain_lightning", "blizzard"]
 deaths = ["MESH2MOTION/Death_A", "MESH2MOTION/Death_C"]
 level_up = "MESH2MOTION/Cheering_Two_Hands"

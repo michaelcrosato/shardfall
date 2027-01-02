@@ -68,7 +68,8 @@ pub fn t_game(s: &mut Session, _: &Args) -> Result<Output> {
         "projectiles": g.shots.len(),
         "effects": g.effects.len(),
         "wave": g.arena.as_ref().map(|a| a.wave),
-        "message": g.message.as_ref().map(|m| m.0.clone()),
+        // (What is on the screen: the hero's own come first, one after another.)
+        "message": g.words.front().or(g.message.as_ref()).map(|m| pav_core::lines::display(m.0.clone())),
         "tick": s.sim.state.tick,
     })))
 }
@@ -95,6 +96,12 @@ pub fn t_hero(s: &mut Session, a: &Args) -> Result<Output> {
         if let Some(l) = a.get("level") {
             g.hero.level = l.as_u64().ok_or_else(|| anyhow!("level must be a number"))?.max(1) as u32;
             g.hero.xp = 0.0;
+        }
+        if let Some(h) = get_str(a, "hardness") {
+            use pav_core::arpg::Hardness;
+            let names: Vec<&str> = Hardness::ALL.iter().map(|h| h.name()).collect();
+            let found = Hardness::ALL.into_iter().find(|x| x.name() == h);
+            g.hero.hardness = found.ok_or_else(|| anyhow!("hardness: {}", names.join(" | ")))?;
         }
         if a.contains_key("gold") {
             g.hero.gold = get_u64(a, "gold", 0)?;
@@ -189,9 +196,12 @@ pub fn t_autoplay(s: &mut Session, a: &Args) -> Result<Output> {
     let stats = bot.run(&mut s.sim, ticks);
     s.keep_events();
     s.sync_camera();
+    let (hurt_by, fell_to) = crate::agent_tools::hurts(&stats);
     // (In a trial `hero.trial` says how it went, and what time was left.)
     Ok(Output::Json(json!({
         "stats": stats,
+        "hurt_by": hurt_by,
+        "fell_to": fell_to,
         "hero": hero_json(s)?,
         "wall_ms": t.elapsed().as_millis(),
     })))

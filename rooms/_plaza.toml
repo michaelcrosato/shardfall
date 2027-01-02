@@ -322,6 +322,20 @@ clips = ["MESH2MOTION/Dance Charleston", "MESH2MOTION/Backflip", "QUATERNIUS/Dan
 hold = 5.0
 look = { shirt = "#4f8fe0", pants = "#22243a", skin = "#d8a07a", accent = "#ffd27a" }
 
+# ---- The two other heroes of Shardfall, by the way to the rift ---------------------------------
+
+[[npc]]
+name = "kestrel"
+hero = "kestrel"
+pos = [10.50, 0, 20.40]
+yaw = 14
+
+[[npc]]
+name = "ysolde"
+hero = "ysolde"
+pos = [17.50, 0, 20.40]
+yaw = -14
+
 # ---- Looks: one crystal, many lights ---------------------------------------------------------
 
 [[object]]

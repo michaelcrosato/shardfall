@@ -60,6 +60,7 @@ for or worked around, most first, and where it stands (2026-12-31):
 | Playing a page in real time to see its end | **done** (2027-01-01): `page.py .. bot=300 shot` |
 | What happened in a bot's run, and when (prints added to the rules, taken out again) | **done** (2027-01-01): `play bot=true log=true` |
 | A level's misspelt key that changes nothing and says nothing | **done** (2027-01-01): refused, with the line and the nearest name |
+| Something to carry, from one place to another | **done** (2027-01-01): `sim.carry`, `let_go`, `carrier` (`games/carry.rs`) |
 | Split screen | **done** (2027-01-01): `Screen::split` (`pav_view/src/split.rs`) |
 | A build after every edit: minutes on few cores | **done** (2026-12-31): incremental, seconds |
 | Music that follows the game, a bot that can steer a boat | **done** (2026-12-31): `Game::ambience`, `Sim::stick_to` |
@@ -119,6 +120,19 @@ score in a sweep, `page.py` finding its Playwright.
 | Rooms/TOML, puppet, moves, clips, the asset and creature studios (props, format 2) | 0 | 1 |
 
 ## Games
+
+### Tide Bell, an errand for two — 2027-01-01
+- **Result:** a quay and a vault across the water, a keeper who remembers what she has told you, a bell to carry over and a door it
+  opens, a beetle, a gesture and a sound of its own; one or two players, by keyboard and controller. 7,900 characters in five files.
+  Its bot wins 10 of 10; 58 to 60 fps in Chromium, no errors, no requests.
+- **Agent:** the outside auditor (Astra, ultra), from `docs/MAKE_A_GAME.md` alone, as a part of round nine. **8 minutes 27 seconds** from
+  the first build to the finished page checked in a browser, other checks of the audit in between; four builds were 220 seconds of it. (The
+  two tower defences before the work of 2027-01-01 took 61 and 71 minutes.)
+- **Verdict (agent's):** sets, input, HUD, automation and the page carried the work; without the engine it would have made a much smaller
+  game. What it had to guess: how to carry a thing between places (it made the bell anew in each), and that what `sim.say` shows is
+  not in the tools' answers, so that a conversation had to be read in a browser.
+- **Checked and fixed the same day:** `sim.carry`; `play` tells `said`, and `ui` and captures draw it; `anim_edit` answers in brief (one look at a
+  clip was 26,000 characters, more than the whole guide); a recording whose only difference lay in the room left behind passed for the same.
 
 ### Hollow Light, a first-person escape — 2027-01-01
 - **Result:** a keep in the dark seen through one's own eyes: a lantern to shutter, a crossbow, hounds, spiders and

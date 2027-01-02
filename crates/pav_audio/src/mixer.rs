@@ -78,6 +78,8 @@ struct Voice {
     wait: u64,
     gain: [f32; 2],
     wet: f32,
+    /// How far the others step back for it (`Sound::over`).
+    over: f32,
     /// A part of a deck: its fades hold for it.
     part: Option<(u32, usize)>,
 }
@@ -128,7 +130,12 @@ pub struct Mixer {
     plays: u32,
     /// How loud the effects are now: the music steps back a little for them.
     level: f32,
+    /// What is left of the others while a sound they step back for begins (1 all).
+    room: f32,
 }
+
+/// Seconds the others stay back from the beginning of such a sound.
+const BACK: f64 = 0.3;
 
 impl Mixer {
     pub fn new(bank: Arc<Bank>, rate: f32) -> Self {
@@ -150,6 +157,7 @@ impl Mixer {
             seed: 0x9e37_79b9,
             plays: 0,
             level: 0.0,
+            room: 1.0,
         };
         m.warm();
         m
@@ -241,6 +249,7 @@ impl Mixer {
             wait: (p.delay.max(0.0) * self.rate) as u64,
             gain: [a.cos() * gain, a.sin() * gain],
             wet: s.wet,
+            over: s.over,
             part: None,
         });
     }
@@ -307,6 +316,7 @@ impl Mixer {
                     wait: (at + frames as f64).max(0.0) as u64,
                     gain: [a.cos() * gain, a.sin() * gain],
                     wet: t.wet,
+                    over: 0.0,
                     part: None,
                 });
             }
@@ -409,6 +419,7 @@ impl Mixer {
                     wait: (at + (n.at + swing) as f64 * bar + (late * self.rate) as f64) as u64,
                     gain: [a.cos() * gain, a.sin() * gain],
                     wet: p.wet.unwrap_or(t.wet),
+                    over: 0.0,
                     part: Some((d.id, i)),
                 });
             }
@@ -490,6 +501,10 @@ impl Mixer {
         let mut send = [0.0f32; BLOCK];
         // The effects' level a moment ago: the music steps back up to a third for it.
         let duck = 1.0 - 0.35 * (self.level * 3.0).min(1.0);
+        // (Back at once, and forward again over a quarter of a second.)
+        let begins = self.voices.iter().filter(|v| v.wait == 0 && v.at < BACK * RATE as f64);
+        let room = 1.0 - begins.map(|v| v.over).fold(0.0, f32::max);
+        self.room += (room - self.room) * if room < self.room { 0.5 } else { 0.006 };
         for v in &mut self.voices {
             let mut from = 0;
             if v.wait > 0 {
@@ -507,6 +522,7 @@ impl Mixer {
                 }
                 None => (&mut fx, self.volumes.sfx),
             };
+            let g = if v.over > 0.0 { g } else { g * self.room };
             let (gl, gr) = (v.gain[0] * g, v.gain[1] * g);
             let left = &v.take.left;
             let right = v.take.right.as_ref().unwrap_or(left);
@@ -598,6 +614,29 @@ impl Reverb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cry of pain is heard over any noise: what else there is steps back for a moment, and comes forward again.
+    #[test]
+    fn what_matters_is_heard_over_the_rest() {
+        let bank = Arc::new(Bank::load(""));
+        let quiet = Play { gain: 0.3, ..Default::default() };
+        let of = |names: &[&str]| -> Vec<f32> {
+            let mut m = Mixer::new(bank.clone(), 24_000.0);
+            m.space = Space { wet: 0.0, ..Default::default() };
+            names.iter().for_each(|n| m.play(n, quiet));
+            let mut out = vec![0.0f32; 24_000 * 2];
+            m.render(&mut out);
+            out
+        };
+        // (Both together less the cry alone is the rest as it sounds under it. Takes are dealt in turn: the cry comes second.)
+        let (rest, both) = (of(&["explosion", "none"]), of(&["explosion", "hurt"]));
+        let cry = of(&["none", "hurt"]);
+        let level = |a: &[f32]| (a.iter().map(|x| x * x).sum::<f32>() / a.len() as f32).sqrt();
+        let under: Vec<f32> = both.iter().zip(&cry).map(|(b, c)| b - c).collect();
+        let at = |secs: [f32; 2]| (secs[0] * 48_000.0) as usize..(secs[1] * 48_000.0) as usize;
+        let share = |t: [f32; 2]| level(&under[at(t)]) / level(&rest[at(t)]).max(1e-6);
+        assert!(share([0.03, 0.2]) < 0.6, "{} of it is left", share([0.03, 0.2]));
+    }
 
     /// A line is heard from its first syllable to its last, whoever speaks again drops what they were saying, and a
     /// long evening of talk keeps no more than the syllables said last.

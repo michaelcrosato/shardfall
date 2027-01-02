@@ -41,6 +41,9 @@ pub struct PartyMember {
     /// itself (`Hero::grow`), and what they pick up and don't wear goes to the first player.
     #[serde(default)]
     pub local: bool,
+    /// Their level, points and bag when they last looked through it for something better.
+    #[serde(default)]
+    pub looked: (u32, u32, Vec<u32>),
     /// What their own screen says, in turn, and seconds since a level gained.
     #[serde(default)]
     pub words: Words,
@@ -196,6 +199,7 @@ impl Sim {
             respawn: 0.0,
             input: InputFrame::default(),
             local: false,
+            looked: Default::default(),
             words: Words::new(),
             level_flash: long_ago(),
             inv_rev: 0,
@@ -269,9 +273,13 @@ impl Game {
         if m.hero.inventory.is_empty() && m.hero.points() == 0 {
             return;
         }
-        let changed = m.hero.grow(&super::data::data());
+        // (Once for each change: what the first player's full bag has no room for would be looked through every tick.)
+        let things = |h: &super::hero::Hero| (h.level, h.points(), h.inventory.iter().map(|it| it.id).collect::<Vec<_>>());
+        let new = m.looked != things(&m.hero);
+        let changed = new && m.hero.grow(&super::data::data());
         // (What they came in was only lent to them.)
         m.hero.inventory.retain(|it| !it.lent);
+        m.looked = things(&m.hero);
         let mut moved = false;
         while !self.hero.bag_full() && !self.party[i].hero.inventory.is_empty() {
             let it = self.party[i].hero.inventory.remove(0);

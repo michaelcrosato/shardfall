@@ -60,6 +60,8 @@ pub enum GameCmd {
     Character(u8),
     /// Passive tree: what points there are, on what suits this hero best (`arpg/worth.rs`).
     Learn,
+    /// How strong foes are from now on (`Hardness::ALL`).
+    Hardness(u8),
 }
 
 /// Where the hero can be. Codes: 0 town, 1 arena, 2 the Menagerie, 100 + n depth n.
@@ -181,6 +183,13 @@ impl Game {
             .filter(|x| x.1 <= x.2)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|x| x.0)
+    }
+
+    /// The one that is offered to them. (Not the portal they have just come out of: that leads back from where they want
+    /// to go, and is the first thing a new player would see to press.)
+    pub(crate) fn offered_spot(&self, sim: &Sim) -> Option<usize> {
+        let arriving = self.level.as_ref().is_some_and(|l| !l.set_out);
+        self.near_spot(sim).filter(|i| !(arriving && self.spots[*i].kind == SpotKind::Portal))
     }
 
     fn near_kind(&self, sim: &Sim, k: SpotKind) -> bool {
@@ -434,6 +443,10 @@ impl Game {
                 }
                 self.hero.tree.insert(id);
                 gear = true;
+            }
+            GameCmd::Hardness(i) => {
+                self.hero.hardness = *super::Hardness::ALL.get(i as usize).ok_or("No such difficulty")?;
+                self.inv_changed();
             }
             GameCmd::Refund(id) => {
                 if !d.tree.can_refund(&self.hero.tree, id) {

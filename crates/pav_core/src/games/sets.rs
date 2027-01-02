@@ -116,6 +116,14 @@ impl Sim {
             self.set_position(p.id, feet + beside);
             self.face(p.id, inward);
         }
+        // (What they carry came with them, and belongs here now.)
+        let home = self.home_region();
+        for item in self.state.carried.keys().copied().collect::<Vec<_>>() {
+            if let Some(e) = self.state.entities.get_mut(item) {
+                e.region = home;
+            }
+        }
+        self.hold_carried();
         self.inside = inside;
         // (The place's settings are its own: nobody tuned them.)
         self.seen = self.seen.is_some().then(|| self.config.clone());

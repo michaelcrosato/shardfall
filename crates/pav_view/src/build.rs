@@ -776,6 +776,8 @@ pub struct ViewBuilder {
     effects: Vec<Effect>,
     /// Wall-clock seconds, drives effects.
     pub now: f64,
+    /// The player has the picture hold still: heavy blows don't shake it.
+    pub still: bool,
     /// Particles from events, born in the next built scene.
     pending_particles: Vec<rs::ParticleBurst>,
     /// Fractional particles owed per emitter: (object, emitter), where an object's own emitter
@@ -1184,7 +1186,7 @@ impl ViewBuilder {
         let mut scene = Scene { camera: rig.data(aspect), time, new_place, ..Default::default() };
         let _frame = crate::assets::FrameScope::new(settings.style, self.materials.clone());
         // Screen shake (the game's big hits).
-        if let Some(g) = &curr.game {
+        if let Some(g) = curr.game.as_ref().filter(|_| !self.still) {
             let off = crate::arpg::shake_offset(g, time);
             if off != Vec3::ZERO {
                 let mut shaken = rig.clone();

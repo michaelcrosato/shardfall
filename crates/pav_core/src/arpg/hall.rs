@@ -180,6 +180,11 @@ pub fn describe(g: &mut Game) {
     for (s, c) in g.spots.iter_mut().filter(|s| s.kind == SpotKind::Hero).zip(&d.characters) {
         let name = super::lines::hero_name(c);
         let mut info = vec![super::lines::hero_about(c), super::lines::hero_gift(c), motion_line(c)];
+        // (Who has been all the way down.)
+        let theirs = if c.key == playing { Some(&g.hero) } else { g.roster.get(&c.key) };
+        if let Some(d) = theirs.and_then(|h| h.done) {
+            info.push(crate::t!("hall.done", count = (d.secs / 60.0).ceil() as i64));
+        }
         info.retain(|l| !l.is_empty());
         info.push(if c.key == playing {
             crate::t!("hall.playing", name = name, level = g.hero.level)
@@ -270,6 +275,7 @@ pub fn switch(g: &mut Game, sim: &mut Sim, key: &str) -> Result<(), String> {
     let mut next = g.roster.remove(&c.key).unwrap_or_else(|| Hero::new_character(&d, &c.key));
     next.share(std::mem::take(&mut g.hero.stash));
     next.potions = next.potion_max;
+    next.hardness = g.hero.hardness;
     let mut old = std::mem::replace(&mut g.hero, next);
     old.character = playing.clone();
     g.roster.insert(playing, old);
@@ -287,6 +293,16 @@ pub fn switch(g: &mut Game, sim: &mut Sim, key: &str) -> Result<(), String> {
     describe(g);
     g.say(crate::t!("hall.steps_forward", name = super::lines::hero_full_name(c)), 2.5);
     Ok(())
+}
+
+/// In a freshly built place of the game: the one who is played is `key` from here on (nothing, if they are already).
+pub fn play_as(sim: &mut Sim, key: &str) {
+    let Some(mut g) = sim.state.game.take() else { return };
+    // (The only way it fails is that they are. And the place has its own name to say.)
+    if switch(&mut g, sim, key).is_ok() {
+        g.message = None;
+    }
+    sim.state.game = Some(g);
 }
 
 /// The playable character's look for a hero, over a scene's own puppet.

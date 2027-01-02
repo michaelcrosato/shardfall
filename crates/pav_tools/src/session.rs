@@ -217,7 +217,11 @@ impl Session {
 
     pub fn open_station(&mut self, key: &str) -> Result<()> {
         match pav_core::plaza::leads_to(key, false) {
-            Some(scene) => self.go(scene, self.sim.state.seed),
+            Some(scene) => {
+                self.go(scene, self.sim.state.seed)?;
+                pav_core::plaza::plays(key).into_iter().for_each(|who| pav_core::arpg::hall::play_as(&mut self.sim, who));
+                Ok(())
+            }
             None => Ok(()),
         }
     }
@@ -404,6 +408,7 @@ impl Session {
         // (Its words name the keys or buttons of the device it is looked at on.)
         pav_ui::controls::set_current(self.ui.device, pav_ui::controls::current().1);
         let mut frame = self.sim.frame();
+        self.ui.now = (frame.tick, frame.dt);
         if self.free_camera.is_some() || self.preset {
             frame.beside.clear();
         }

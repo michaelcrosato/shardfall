@@ -105,7 +105,8 @@ small generators, and every system has an agent tool to build and inspect it.
 ## Characters
 Three playable characters (`game/heroes.toml`), each a hero of their own (level, gear, passives,
 waypoints) waiting in the Hall of Heroes while another is played; the stash is shared. Skills
-are shared too: a character changes how a skill looks, and has a gift (`gift`: stats for good, on their card).
+are shared too: a character changes how a skill looks, and has a gift (`gift`: stats for good, on their card). The two a new
+game doesn't start as stand by the rift on the plaza, and one goes in as them from there (`plaza::plays`).
 - **The Wanderer, the Sellsword**: the engine's procedural animation; a sword. Who a new game
   starts as. Learns faster, and has more of a flask.
 - **Kestrel the Brawler**: compact, bare-chested, mohawk; hooks. Captured boxing and karate (a
@@ -144,6 +145,15 @@ are shared too: a character changes how a skill looks, and has a gift (`gift`: s
   the moment it is done, and the next one at once. What friends on the same screen do counts too. None in
   trials and rounds.
 
+## How hard it is
+Five settings in the pause menu (`Hardness`): foes at 50%, 100%, 160%, 250% and 400% of their life and blows (and a little faster or slower), for 100%,
+100%, 130%, 170% and 225% of the experience and gold, and rarer finds to match. The choice is the hero's and in their save. Trials and rounds
+are at Normal. The tuning panel's `difficulty.*` multiplies on top, for trying things out.
+
+Whatever it is set to, a monster's blow can be seen coming: each is marked on the ground where it will land, and one that a monster has from the
+heroes' skills takes half a second at least (`skills::WARNING`). `campaign` tells what hurt the bot's hero and what felled them: what shows up
+there more than its share is the next thing to look at.
+
 ## Sound
 Each theme names its music and how long its halls echo (`game/themes.toml`); a fight brings more of
 the track in, a boss brings its own, the town, the plaza and the trials have theirs
@@ -158,6 +168,8 @@ the track in, a boss brings its own, the town, the plaza and the trials have the
 - **The descent**: each level is rooms and corridors generated from a seed, painted by a theme,
   with one signature mechanic and earlier ones mixed in. Find the way down; on boss levels it
   is sealed until the boss falls (which the first time pays a passive point).
+- **The end** (`hero::Done`): when the guardian of the last designed level falls for the first time, the game says so, with the
+  minutes, foes and falls it took; the hero's card in the Hall keeps it. The Depths go on below.
 - **Ways down** (`game/omens.toml`, `arpg/omens.rs`; from the second level on): beside the plain way
   down lie two smaller rifts, each with an omen over it: what the next level asks (more foes, champions,
   harder blows, every foe burning, dark halls) and what it pays (finds, rarer ones, gold, experience).
