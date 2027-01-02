@@ -92,6 +92,38 @@ impl Tunable for Difficulty {
     }
 }
 
+/// How strong the foes are, as the player has it (the pause menu): kept with their hero. What is slain at a harder one pays
+/// more. Trials and rounds are at Normal, the same for everybody.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hardness {
+    Story,
+    #[default]
+    Normal,
+    Hard,
+    Brutal,
+    Nightmare,
+}
+
+impl Hardness {
+    pub const ALL: [Hardness; 5] = [Self::Story, Self::Normal, Self::Hard, Self::Brutal, Self::Nightmare];
+
+    /// Its line, `difficulty.<name>`, and what tools call it.
+    pub fn name(self) -> &'static str {
+        ["story", "normal", "hard", "brutal", "nightmare"][self as usize]
+    }
+
+    /// Foes' life and blows, of what they are at Normal.
+    pub fn strength(self) -> f32 {
+        [0.5, 1.0, 1.6, 2.5, 4.0][self as usize]
+    }
+
+    /// Experience, gold and how much rarer finds are, of what a foe gives at Normal.
+    pub fn pays(self) -> f32 {
+        [1.0, 1.0, 1.3, 1.7, 2.25][self as usize]
+    }
+}
+
 /// Dodge: speed (m/s), duration (s) and recovery (s).
 pub const DODGE_SPEED: f32 = 17.0;
 pub const DODGE_TIME: f32 = 0.26;
@@ -337,6 +369,20 @@ impl Game {
             potion_max: self.hero.potion_max,
             character: self.hero.character_key(&d).to_string(),
         }
+    }
+
+    /// As hard as the first player has it; a trial and a round are the same for everybody.
+    pub fn hardness(&self) -> Hardness {
+        if self.trial.is_some() || self.round_seed.is_some() { Hardness::Normal } else { self.hero.hardness }
+    }
+
+    /// The settings, with how hard the player has it on top.
+    pub(crate) fn difficulty(&self, c: &crate::sim::SimConfig) -> Difficulty {
+        let (k, mut d) = (self.hardness().strength(), c.difficulty.clone());
+        d.enemy_damage *= k;
+        d.enemy_life *= k;
+        d.enemy_speed *= 1.0 + (k - 1.0) * 0.12;
+        d
     }
 
     pub fn hero_actor(&self) -> Option<&Actor> {
@@ -690,7 +736,7 @@ pub(crate) fn spawn_actor(
     }
     let facing = sim.state.rng.range(-3.1, 3.1);
     let id = sim.spawn_npc(name, feet, facing, look.clone(), None, None);
-    let diff = sim.config.difficulty.clone();
+    let diff = g.difficulty(&sim.config);
     let d = data();
     let omen = g.omen_here(&d);
     let times = |of: fn(&omens::Omen) -> f32| omen.map_or(1.0, of);
@@ -731,7 +777,8 @@ impl Game {
     /// Another difficulty holds for everyone there is, at once: each has as much of their new life left as they had of
     /// the old.
     fn relive(&mut self, sim: &mut Sim) {
-        let now = [sim.config.difficulty.player_life, sim.config.difficulty.enemy_life];
+        let now = self.difficulty(&sim.config);
+        let now = [now.player_life, now.enemy_life];
         let Some(was) = self.lives.replace(now).filter(|was| *was != now) else { return };
         refresh_hero(sim, self, false);
         for i in 0..self.party.len() {
@@ -772,7 +819,7 @@ impl Game {
             (0..heroes.len()).min_by(|a, b| flat(heroes[*a].0 - feet).length().total_cmp(&flat(heroes[*b].0 - feet).length()))
         };
         let hero = heroes.first().copied();
-        let speed_k = sim.config.difficulty.enemy_speed;
+        let speed_k = self.difficulty(&sim.config).enemy_speed;
         // A level's boss keeps to its room by the way down: it doesn't step out of it, and lets a
         // hero who leaves it go. One met anywhere else left the way down sealed and an empty room
         // by it. (A leap can still take it out: then it walks home, or is there once nobody looks.)
@@ -1836,7 +1883,7 @@ impl Game {
             Some(h) => (h.sheet.xp_gain, h.sheet.life_on_kill),
             None => (1.0, 0.0),
         };
-        let ups = self.hero.gain_xp((xp * xp_gain) as f64);
+        let ups = self.hero.gain_xp((xp * xp_gain * self.hardness().pays()) as f64);
         if let Some(h) = self.actors.get_mut(&hid) {
             h.life = (h.life + on_kill).min(h.sheet.life_max);
         }
@@ -1923,6 +1970,7 @@ pub struct HeroHud {
     pub potions: u32,
     pub potion_max: u32,
     pub slots: Vec<SlotHud>,
+    pub hardness: Hardness,
     pub dead: bool,
     pub respawn: f32,
     /// They have come to the end of the designed levels, and it is being told.
@@ -2194,6 +2242,7 @@ impl Game {
                     None => SlotHud::default(),
                 })
                 .collect(),
+            hardness: self.hardness(),
             dead: a.dead,
             respawn: self.respawn,
             done: self.hero.done.filter(|d| (0.0..hero::Done::SECS).contains(&d.told)),

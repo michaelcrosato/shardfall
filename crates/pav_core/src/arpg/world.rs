@@ -1957,7 +1957,7 @@ pub(crate) fn raise_totem(sim: &mut Sim, g: &mut Game, t: &ThemeDef, p: Vec2, ro
     eye.light =
         Some(Box::new(LightDef { color: t.accent.clone(), radius: 8.0, intensity: 1.4, pulse: 0.8, ..Default::default() }));
     deco.push(sim.spawn(Spawn::new("~totem eye", at + Vec3::Y * 2.35).visual(eye)));
-    let life = super::combat::monster_life(level) * 3.0 * sim.config.difficulty.enemy_life;
+    let life = super::combat::monster_life(level) * 3.0 * g.difficulty(&sim.config).enemy_life;
     let base = super::stats::Base { life, mana: 0.0, life_regen: 0.0, mana_regen: 0.0, armor: level as f32 * 4.0, res: 20.0 };
     let mut a = super::combat::Actor::new(
         Team::Monster,

@@ -409,6 +409,8 @@ pub struct Prefs {
     pub pad_style: pav_ui::glyph::PadStyle,
     /// The controller rumbles (52in1 scales it by the player's own vibration setting too).
     pub vibration: bool,
+    /// The picture shakes at heavy blows.
+    pub shake: bool,
     /// The game's own volumes, 0 to 1 (52in1's multiply them): effects and music.
     pub effects: f32,
     pub music: f32,
@@ -434,6 +436,7 @@ impl Default for Prefs {
             lang: None,
             pad_style: Default::default(),
             vibration: true,
+            shake: true,
             effects: 1.0,
             music: 1.0,
             ui_size: 1.0,

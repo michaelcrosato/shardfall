@@ -444,3 +444,42 @@ fn blows_sound_as_hard_as_they_are_at_any_depth() {
         assert!(all.len() > 20 && at(0.5) > 0.8 && at(0.5) < 16.0, "depth {depth}: {} blows, half under {}", all.len(), at(0.5));
     }
 }
+
+/// How hard the player has it holds at once, goes with them, and pays; a trial and a round are the same for everybody.
+#[test]
+fn a_harder_game_is_harder_at_once_and_pays() {
+    use pav_core::arpg::{GameCmd, Hardness};
+    let mut sim = Sim::new("arena", 9).unwrap();
+    let mut g = sim.state.game.take().unwrap();
+    g.arena = None;
+    sim.state.game = Some(g);
+    let at = sim.feet(sim.state.player.unwrap()).unwrap() + Vec3::X * 4.0;
+    let foe = sim.spawn_monster("ghoul", 5, Rarity::Normal, at, 7).unwrap();
+    sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap().brain = None;
+    let life = |sim: &Sim| game(sim).actors[&foe].sheet.life_max;
+    let (normal, pick) = (life(&sim), |h: Hardness| InputFrame { cmd: Some(GameCmd::Hardness(h as u8)), ..Default::default() });
+    sim.step(&pick(Hardness::Brutal));
+    sim.step(&InputFrame::default());
+    assert!((life(&sim) / normal - 2.5).abs() < 0.01, "{} of {normal}", life(&sim));
+    assert_eq!(game(&sim).frame(&sim).hero.unwrap().hardness, Hardness::Brutal);
+    // What one gives: of two alike, slain at Brutal and at Normal.
+    let gives = |h: Hardness| {
+        let mut sim = Sim::new("arena", 9).unwrap();
+        sim.step(&pick(h));
+        let g = sim.state.game.as_mut().unwrap();
+        (g.arena, g.hero.level, g.hero.xp) = (None, 40, 0.0);
+        let foe = sim.spawn_monster("ghoul", 5, Rarity::Normal, at, 7).unwrap();
+        let a = sim.state.game.as_mut().unwrap().actors.get_mut(&foe).unwrap();
+        (a.life, a.ailments.ignite) = (0.01, pav_core::arpg::combat::Dot { dps: 1e6, time: 1.0, source: None });
+        sim.run(3, &InputFrame::default());
+        game(&sim).hero.xp
+    };
+    let (easy, hard) = (gives(Hardness::Normal), gives(Hardness::Brutal));
+    assert!(easy > 0.0 && (hard / easy - Hardness::Brutal.pays() as f64).abs() < 0.01, "{easy} {hard}");
+    // Another hero has it too; a trial doesn't.
+    let mut g = sim.state.game.take().unwrap();
+    pav_core::arpg::hall::switch(&mut g, &mut sim, "kestrel").unwrap();
+    assert_eq!(g.hardness(), Hardness::Brutal);
+    g.round_seed = Some(1);
+    assert_eq!(g.hardness(), Hardness::Normal);
+}

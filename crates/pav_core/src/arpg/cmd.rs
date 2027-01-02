@@ -60,6 +60,8 @@ pub enum GameCmd {
     Character(u8),
     /// Passive tree: what points there are, on what suits this hero best (`arpg/worth.rs`).
     Learn,
+    /// How strong foes are from now on (`Hardness::ALL`).
+    Hardness(u8),
 }
 
 /// Where the hero can be. Codes: 0 town, 1 arena, 2 the Menagerie, 100 + n depth n.
@@ -441,6 +443,10 @@ impl Game {
                 }
                 self.hero.tree.insert(id);
                 gear = true;
+            }
+            GameCmd::Hardness(i) => {
+                self.hero.hardness = *super::Hardness::ALL.get(i as usize).ok_or("No such difficulty")?;
+                self.inv_changed();
             }
             GameCmd::Refund(id) => {
                 if !d.tree.can_refund(&self.hero.tree, id) {

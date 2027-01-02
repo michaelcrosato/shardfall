@@ -96,6 +96,12 @@ pub fn t_hero(s: &mut Session, a: &Args) -> Result<Output> {
             g.hero.level = l.as_u64().ok_or_else(|| anyhow!("level must be a number"))?.max(1) as u32;
             g.hero.xp = 0.0;
         }
+        if let Some(h) = get_str(a, "hardness") {
+            use pav_core::arpg::Hardness;
+            let names: Vec<&str> = Hardness::ALL.iter().map(|h| h.name()).collect();
+            let found = Hardness::ALL.into_iter().find(|x| x.name() == h);
+            g.hero.hardness = found.ok_or_else(|| anyhow!("hardness: {}", names.join(" | ")))?;
+        }
         if a.contains_key("gold") {
             g.hero.gold = get_u64(a, "gold", 0)?;
         }

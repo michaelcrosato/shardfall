@@ -275,6 +275,7 @@ pub fn switch(g: &mut Game, sim: &mut Sim, key: &str) -> Result<(), String> {
     let mut next = g.roster.remove(&c.key).unwrap_or_else(|| Hero::new_character(&d, &c.key));
     next.share(std::mem::take(&mut g.hero.stash));
     next.potions = next.potion_max;
+    next.hardness = g.hero.hardness;
     let mut old = std::mem::replace(&mut g.hero, next);
     old.character = playing.clone();
     g.roster.insert(playing, old);

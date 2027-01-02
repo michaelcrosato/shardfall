@@ -245,7 +245,7 @@ pub fn try_cast(g: &mut Game, sim: &mut Sim, id: EntityId, skill: u16, target: V
     let def = &def;
     let Some((feet, _)) = feet_of(sim, id) else { return false };
     let facing = sim.state.entities.get(id).and_then(|e| e.character.as_ref()).map(|c| c.facing).unwrap_or(0.0);
-    let enemy_speed = sim.config.difficulty.enemy_speed;
+    let enemy_speed = g.difficulty(&sim.config).enemy_speed;
     let weapon_aps = g.profile(id).map(|h| h.weapon.aps);
     let is_hero = weapon_aps.is_some();
     let Some(a) = g.actors.get_mut(&id) else { return false };
@@ -496,7 +496,7 @@ pub fn roll_damage(g: &Game, sim: &mut Sim, id: EntityId, def: &SkillDef, mult: 
     for (i, x) in amt.iter_mut().enumerate() {
         *x *= sheet.damage_mult(&tags, i) * mult;
     }
-    let diff = &sim.config.difficulty;
+    let diff = g.difficulty(&sim.config);
     let k = if a.team == Team::Hero { diff.player_damage } else { diff.enemy_damage };
     for x in &mut amt {
         *x *= k;

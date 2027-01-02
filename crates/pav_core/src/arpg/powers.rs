@@ -292,8 +292,8 @@ impl Game {
                     let d = data();
                     let Some(skill) = d.skill_id("power_corpse") else { continue };
                     let mut dmg = Damage { skill, source: Some(killer), knockback: 2.0, ailment_mult: 1.0, ..Default::default() };
-                    let k =
-                        if team == Team::Hero { sim.config.difficulty.player_damage } else { sim.config.difficulty.enemy_damage };
+                    let diff = self.difficulty(&sim.config);
+                    let k = if team == Team::Hero { diff.player_damage } else { diff.enemy_damage };
                     dmg.amount[1] = life_max * p.b / 100.0 * k;
                     dmg.ailment[1] = 0.25;
                     delayed(self, team, at, 3.0, 0.08, [1.0, 0.45, 0.12], dmg);
@@ -390,7 +390,8 @@ impl Game {
             let a = &self.actors[&id];
             if let Some(p) = a.power(PowerKind::IgniteAura).filter(|_| half_second) {
                 let dps = a.sheet.life_max * p.b / 100.0;
-                let k = if team == Team::Hero { sim.config.difficulty.player_damage } else { sim.config.difficulty.enemy_damage };
+                let diff = self.difficulty(&sim.config);
+                let k = if team == Team::Hero { diff.player_damage } else { diff.enemy_damage };
                 let near: Vec<EntityId> = self
                     .actors
                     .iter()

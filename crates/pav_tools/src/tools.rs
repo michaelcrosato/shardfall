@@ -360,6 +360,7 @@ pub static TOOLS: &[Tool] = &[
         args: &[
             arg("character", "string", "play as this character (wanderer, kestrel, ysolde...)"),
             arg("level", "integer", "set the level"),
+            arg("hardness", "string", "how strong foes are: story | normal | hard | brutal | nightmare"),
             arg("gold", "integer", "set gold"),
             arg("xp", "number", "experience to add"),
             arg("slot", "integer", "bar slot 0-5 (with skill)"),

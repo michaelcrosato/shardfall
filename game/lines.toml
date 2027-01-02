@@ -810,18 +810,12 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "tweak.element" = "{skill}: becomes {element}"
 
 # The pause menu's difficulty sliders (for play-testing).
-"difficulty.heading" = "Difficulty (play-testing)"
 "difficulty.story" = "Story"
 "difficulty.normal" = "Normal"
 "difficulty.hard" = "Hard"
 "difficulty.brutal" = "Brutal"
 "difficulty.nightmare" = "Nightmare"
-"difficulty.hero_damage" = "Hero damage"
-"difficulty.hero_life" = "Hero life"
-"difficulty.monster_damage" = "Monster damage"
-"difficulty.monster_life" = "Monster life"
-"difficulty.monster_speed" = "Monster speed"
-"difficulty.hitstop" = "Hit-stop"
+"difficulty.about" = "Foes: {foes}% of their life and blows. Gold, experience and rare finds: {pays}%."
 "difficulty.shake" = "Screen shake"
 
 # Touch screens' buttons (the engine's rooms) and hints.
@@ -897,6 +891,9 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "menu.together" = "A page of the pause menu: friends at the same screen, each with a controller."
 "together.you" = "Over two buttons, together.pad and together.keys, which end the sentence: whose the first connected controller is, the first player's or a friend's (the first player then has the keyboard and mouse)."
 "together.join" = "Beside a picture of the button that does it; so is together.leave."
+"difficulty.story" = "One of the five settings of how hard the game is, from the easiest to the hardest: Story, Normal, Hard, Brutal, Nightmare (difficulty.*). One short word."
+"difficulty.about" = "Under a difficulty setting's name, small: what foes have, and what they give, of what it is at Normal (100%)."
+"difficulty.shake" = "Settings: the picture shakes at heavy blows. On/Off buttons follow."
 "menu.graphics" = "Over the graphics quality buttons in the pause menu's settings; {percent} is a whole number."
 "settings.prompts" = "Settings: which controller's button names the game shows. The choices are the consoles' names: keep them as they are."
 "settings.prompts.playstation" = "A console's name: keep it."
@@ -1064,7 +1061,6 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "boss.phase" = "A banner as a boss's fight changes: its name, then what it shouts."
 "power.orbit_blades" = "A unique item's power. {count} is a number of blades, {b} a percentage."
 "tweak.count" = "A passive tree upgrade to one skill: the skill's name, then what changes."
-"difficulty.heading" = "In the pause menu: sliders for play-testers to make the game easier or harder."
 "drive.gear" = "A small label under the gear number on a car's dial (the HUD while driving), like a car's dashboard."
 "drive.reverse" = "The reverse gear on a car's dial, where the gear number shows: a letter or the sign a dashboard uses."
 "touch.jump" = "A round touch-screen button in the engine's rooms: one short word, in capitals where the language has them."

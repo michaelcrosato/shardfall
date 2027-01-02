@@ -95,6 +95,8 @@ pub struct Hero {
     pub max_depth: u32,
     #[serde(default)]
     pub guardian: u32,
+    /// How strong the player has the foes (`Game::hardness`).
+    pub hardness: super::Hardness,
     /// Seconds spent in the levels, and how they came to the end of them.
     pub played: f64,
     pub done: Option<Done>,
@@ -156,6 +158,7 @@ impl Default for Hero {
             masteries: Default::default(),
             bonus_points: 0,
             guardian: 0,
+            hardness: Default::default(),
             played: 0.0,
             done: None,
             max_depth: 0,

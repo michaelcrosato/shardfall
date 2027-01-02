@@ -63,6 +63,9 @@ impl Game {
         // (What the omen over the level pays.)
         let omen = self.omen_here(&d);
         let (finds, rarer, richer) = omen.map_or((1.0, 0.0, 1.0), |o| (o.finds, o.rarity, o.gold));
+        // (And what harder foes do.)
+        let pays = self.hardness().pays();
+        let (rarer, richer) = (rarer + (pays - 1.0) * 100.0, richer * pays);
         let rate = self.loot_rate * finds;
         // How many items: bosses shower, rares drop a few, the rest sometimes.
         let rng = &mut sim.state.rng;
