@@ -41,7 +41,8 @@ as it does anywhere.
 Outside a session the game itself offers co-op on one screen (`pav_app::couch`): a controller
 that is not the player's own shows "✕ Join"; Cross or Options there adds a hero for it (the
 shared world's party, at the hero's level: Kestrel, Ysolde, then the Wanderer), and holding
-Options takes it out again. A game of the hook with `Game::SEATS` has the same with nothing to write, or a picture for each (`Screen::split`:
+Options takes it out again. The pause menu's *Play together* tells of it, and there the first player says whether they have
+a controller or the keyboard and mouse, when every pad is for somebody else (`Input::keys_first`). A game of the hook with `Game::SEATS` has the same with nothing to write, or a picture for each (`Screen::split`:
 `split-screen` in the catalogue). In Shardfall the camera keeps the whole party in its picture and draws back as it spreads (`CameraRig::take_in`), and
 a player who strays too far for that is brought back beside the hero. Local
 players fight and level up; they have no windows, so their heroes are dressed for their level, spend
@@ -359,7 +360,7 @@ it scans a new page's `hub:*` tags (the script serves the entry as a scan would 
 ## The package
 `scripts/hub-package.sh --model NAME --effort LEVEL --build vN` builds the page (`target/hub/package/
 games/shardfall-vN.html`), takes the three screenshots with `scripts/hub_covers.py` (the opening
-view on the plaza, a boss, a crowd: 1920 x 1440 baseline JPEG at quality 90) and runs the hub's
+view on the plaza, and two guardians' fights as the bot plays them: 1920 x 1440 baseline JPEG at quality 90) and runs the hub's
 checker on the folder. The package isn't committed here (it holds the build and its images). Then
 `scripts/carry_translations.py`, a look at the covers, `scripts/hub-check.sh` on the page, and
 `scripts/hub-publish.sh "what a player would notice"` puts it on the wall and in the Lab.

@@ -22,7 +22,7 @@
     "touch",
     "gamepad"
   ],
-  "controls": "WASD to move; mouse to aim; click or right click to attack; Q / E / R / F to cast; Space to dodge; 1 to heal; G to use; Esc to pause; gamepad to play",
+  "controls": "WASD to move; mouse to aim; click or right click to attack; Q / E / R / F to cast; Space to dodge; 1 to heal; G to use; Esc to pause; gamepads, one a player",
   "harness": "Claude Code",
   "players": "1-4",
   "multiplayer": [

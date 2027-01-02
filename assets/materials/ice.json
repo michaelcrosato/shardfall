@@ -1,0 +1,6 @@
+{"format":1,"name":"ice","unit":"cm","description":"Deep lake ice: white cracks over blue water, clouded where air froze in.","tags":["ice","frozen","floor"],"source":{"library":"own","license":"CC0-1.0","author":"Shardfall contributors"},"color":"#477c9b","roughness":0.35,
+ "layers":[
+  {"type":"noise","size":240,"detail":2,"cover":0.42,"soft":0.7,"color":"#86b9d0","strength":0.55},
+  {"type":"voronoi","size":190,"jitter":1,"feature":"edges","gap":4,"color":"#d6eef6","strength":0.75},
+  {"type":"voronoi","size":62,"jitter":1,"feature":"edges","gap":1.5,"color":"#b4dcea","strength":0.35,"seed":5}
+ ]}

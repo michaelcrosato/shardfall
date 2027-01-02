@@ -1857,8 +1857,8 @@ fn labels(ctx: &egui::Context, g: &GameFrame, proj: &Projector, out: &mut Vec<Ga
     let mut placed: Vec<Rect> = Vec::new();
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("spot_labels")));
     let intro = g.level.as_ref().is_some_and(|l| l.time < crate::arpg_ui::intro_time(l, touch));
-    // (Nor where a touch screen has its bars and its buttons.)
-    let covered = if touch { crate::touch::covers(ctx.content_rect()) } else { Vec::new() };
+    // (Nor where the HUD is: a touch screen's bars and buttons, or the card, the guardian's bar, the map and the skills.)
+    let covered = if touch { crate::touch::covers(screen) } else { crate::arpg_ui::covers(screen, g) };
     for (i, s) in g.spots.iter().enumerate() {
         let Some(at) = proj.to_screen(s.pos + Vec3::Y * 2.5) else { continue };
         let near = g.near == Some(i);

@@ -5,6 +5,21 @@ way. Search it when you need the background on something; don't read it whole. T
 state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle of this file and
 Shardfall's (G1–G6) at the end.
 
+## A look with a player's eyes — 2027-01-01
+Our own pass before the ninth outside round: 52in1's checklist line by line, and contact sheets of every level's fights.
+- **Play together** is in the pause menu. The hub asks that a game's own menu offers each way on one device, and ours only showed
+  "Join" once a second pad was there. And a keyboard and one controller, what most desks have, could not play together at all: the
+  first pad was always the first player's. They say what they have in hand now (`Input::keys_first`), and then every pad is
+  somebody else's; friends join from that page as well. Games of the hook with `SEATS` have it too.
+- **Ice** was a flat chequerboard, nearly white, which the lamps burnt out. It is a core material now, `MAT/ice`: cracks over deep
+  blue, clouded in places (made in the format every prop uses; 6 of 6 cost units). The frost halls' stone was six times as bright as the other themes'
+  under the same lamps, and is calmer. The fungal halls were green lamps on green ground with green monsters: violet stone and teal lamps
+  now, and what lives there stands out.
+- **Names keep out of the HUD** on a desktop as on a phone: the ways down were written across the guardian's bar, the map and the card.
+- **Measured, and left:** is there too much walking? Two thirds of a descent are fights, and the quiet between them is mostly under ten
+  seconds (three descents by the bot).
+- **Covers** are two guardians' fights, staged and replayed by `pav` (`scripts/hub_covers.py`), and not what keys pressed by the clock happened to hit.
+
 ## What an outside audit found, round eight — 2027-01-01
 Astra played the first ten minutes at five-second steps on a desk and a phone, all sixteen skills, the guardians of the Depths, built a
 board game for two, and read the newest code. 22 findings, all reproduced, all held, all fixed.

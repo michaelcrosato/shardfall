@@ -21,7 +21,7 @@ The current state, kept to one page because every session reads it (Claude Code 
   edit 6 s, a page 9 s, a browser check 7 s, twenty bot games 1 s, six settings of a number on ten
   seeds 1 s (2027-01-01).
 - **Data and tools:** moves and clips from open libraries with the Animation, Object and Creature
-  Studios (`docs/*_STUDIO.md`); the asset store (`docs/AGENT_ASSET_STORE.md`: 72 core props, 18
+  Studios (`docs/*_STUDIO.md`); the asset store (`docs/AGENT_ASSET_STORE.md`: 72 core props, 19
   materials, 437 clips); looks, water, volumetric light; three playable characters.
 - **Controller first**: one controls table (`pav_ui::controls`), drawn prompts, D-pad menus, any
   pad, a TV's scale, touch; the DualSense's extras in 52in1.

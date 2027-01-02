@@ -324,6 +324,7 @@ const GOLDEN: &[(&str, u64)] = &[
     ("MAT/dungeon_wall", 0xbc6cb81ab0397aa4),
     ("MAT/flagstones", 0x80ca651a11649d03),
     ("MAT/gold_trim", 0x7cf5d2f192751542),
+    ("MAT/ice", 0xad6ca5130e7085b3),
     ("MAT/mossy_stone", 0x81a073633dadeb53),
     ("MAT/oak_planks", 0x24e8dc8cba3f359a),
     ("MAT/packed_earth", 0x7faf2856497a1292),

@@ -7,7 +7,8 @@
 #   games/shardfall.html        the game in one file, with the hub's head (scripts/build-hub.sh);
 #                               --build v2 names it shardfall-v2.html, a new build of the game the
 #                               wall already holds (the checker refuses a slug the wall has)
-#   covers/shardfall/0..2.jpg   the opening view (the plaza) and two moments of play (scripts/hub_covers.py)
+#   covers/shardfall/0..2.jpg   the opening view (the plaza) and two guardians' fights (scripts/hub_covers.py;
+#                               covers/shardfall/more/ holds the other moments, to pick from)
 # then runs the hub's checker (catalogue-check.mjs, fetched into .cache) on it. Needs Node 18+
 # and Python Playwright with Chromium (the screenshots run the page with WebGPU on SwiftShader).
 set -euo pipefail
@@ -33,6 +34,7 @@ rm -rf "$pkg"
 mkdir -p "$pkg/games" "$pkg/covers/shardfall"
 page="$pkg/games/shardfall${build:+-$build}.html"
 cp target/hub/pages/shardfall.html "$page"
+cargo build -q --release -p pav_tools --bin pav
 python3 -P scripts/hub_covers.py "$page" "$pkg/covers/shardfall"
 mkdir -p .cache
 curl -fsSL -o .cache/catalogue-check.mjs https://52in1.com/lib/hub/catalogue-check.mjs
