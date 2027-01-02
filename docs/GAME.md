@@ -145,6 +145,11 @@ game doesn't start as stand by the rift on the plaza, and one goes in as them fr
   the moment it is done, and the next one at once. What friends on the same screen do counts too. None in
   trials and rounds.
 
+## How hard it is
+Five settings in the pause menu (`Hardness`): foes at 50%, 100%, 160%, 250% and 400% of their life and blows (and a little faster or slower), for 100%,
+100%, 130%, 170% and 225% of the experience and gold, and rarer finds to match. The choice is the hero's and in their save. Trials and rounds
+are at Normal. The tuning panel's `difficulty.*` multiplies on top, for trying things out.
+
 ## Sound
 Each theme names its music and how long its halls echo (`game/themes.toml`); a fight brings more of
 the track in, a boss brings its own, the town, the plaza and the trials have theirs

@@ -163,6 +163,9 @@ pub enum Act {
     Leave(u32),
     /// Everybody goes to another place of the game, to a marker in it (`Sim::enter_set`).
     Enter(String, String),
+    /// Somebody has a thing from now on (`Sim::carry`), or puts it down.
+    Carry(EntityId, EntityId, Vec3),
+    LetGo(EntityId),
     /// Those who play together are against each other, or not.
     Versus(bool),
 }

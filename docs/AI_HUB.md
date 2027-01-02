@@ -296,7 +296,8 @@ as the page is hidden; never before play, and never a trial's or a round's hero.
 refuses stays the player's in any scene, is tried again each second, and the player is told. A save of a newer
 build, or a damaged one, is left as it is: the rift asks before a new hero takes its place, as the
 menu does. A game of the hook keeps what `Game::keep` returns under `<key>_save`, and opened in Shardfall's
-pavilion under `shardfall_<key>_save` (named in `web/hub.json` with the others).
+pavilion under `shardfall_<key>_save` (named in `web/hub.json` with the others, with a `*`: where a record can't be read, it stays as it
+is and the new one goes to `<name>_2`).
 
 ## Testing
 `scripts/hub-check.sh` plays the hub's own check (its `scripts/hub-check.mjs`) around the page (and

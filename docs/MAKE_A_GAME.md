@@ -182,6 +182,7 @@ s.camera = Some(Camera { fov: 70.0, ..Camera::new(eye, looked_at) }); // instead
 | The player | `sim.state.player` walks by the keys' `InputFrame` (`move_dir`; `held` and `pressed` bits: `buttons::JUMP`...); `sim.feet(id)` is where a character stands (`pos` is its centre) |
 | Characters you drive | return inputs from `pre`: `out.insert(id, InputFrame::toward(feet, point, 0.5))` walks one there at half speed; along a road, its next corner |
 | Pickups, scenery | `sim.put(asset, at, yaw)`, or a plain shape: `sim.spawn(Spawn::new("gem", pos).visual(Visual::new(shape, Color::hex("#7fe3ff"))).behavior(Behavior::Spin { speed }))`; `sim.despawn(id)` |
+| Something carried | `sim.carry(who, item, Vec3::new(0.0, 0.9, 0.45))` (to their right, up, ahead of their feet): it goes where they go, into another place as well; `sim.let_go(item)` puts it down before them, `sim.carrier(item)` says who |
 | Moving platforms, emitters | `Behavior::Move`, `Rotate`, `Emitter`, `Spawner`, or `[[object]]` in the level |
 | Vehicles | `vehicle = { kind = "car" }` (`"boat"`, `"helicopter"`) on an `[[object]]`, or `sim.spawn_vehicle(..)`. E gets in and out, `sim.enter_vehicle(who, id)` seats them. A bot holds `sim.stick_to(id, point)`; `sim.drive_to(id, point, pace)` is a rival's driver |
 | Shots | `sim.state.projectiles.spawn(Projectile { pos, vel, radius, life, color, knockback, gravity, owner, team, damage })`, stopped by walls; `Team::Enemy` shots hit characters (a `Hit` event; with `knockback: 0.0` nobody is thrown or stunned and every shot counts), `Team::Player` shots things with `health` |
@@ -229,7 +230,7 @@ Design for a controller on a TV; keyboard and mouse play the same game, touch is
 |---|---|
 | Can it be won? Lost? | `play bot=true seeds=20` (wins, seconds, the state of every run not won; each gets 60 s: `ticks=7200` is 120) |
 | What happened, and when? | `pav play scene=<key> seed=7 bot=true log=true`: a run in a page of text, each change of your `status`, sound and word with its second (put health, ammo, foes and doors in `status`) |
-| What's on screen? | `play` says it as text; `ui width=1280 height=720 device=pad image=true out=out/a.png` draws it as on that device (`mouse`, `pad`, `touch`); to watch the bot, repeat `play bot=true ticks=30` and `capture` |
+| What's on screen? | `play` says it as text (`said`: what `sim.say` has up); `ui width=1280 height=720 device=pad image=true out=out/a.png` draws it as on that device (`mouse`, `pad`, `touch`); to watch the bot, repeat `play bot=true ticks=30` and `capture` |
 | Where can one walk? | `play map=true`: the walkable floor (what `NavGrid::for_room` sees), a letter a metre, with who stands where |
 | Does a rule fire? | `input move=[1,0] ticks=30`, `play take=101,Bow`, `play choose=1`, then `play` |
 | What does it look like from there? | `camera eye=[0,3,12] at=[0,1,0] fov=70`, then `capture` (`camera preset=default` goes back); `filmstrip` for motion in one image |

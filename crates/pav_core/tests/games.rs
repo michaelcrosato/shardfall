@@ -275,6 +275,56 @@ body = "dynamic"
     assert_ne!(left(&mut sim, 0.5), left(&mut sim, 0.0));
 }
 
+/// A thing somebody carries is where they are, turns with them, comes along into another place, is there on a replay, and
+/// lies before them once they let go of it.
+#[test]
+fn what_is_carried_goes_along() {
+    let room = r##"
+name = "Cellar"
+entrance = { at = [2, 4], facing = "south" }
+[[layout.layer]]
+map = """
+######
+#....#
+#....#
+#....#
+##..##
+"""
+[layout.legend."."]
+blocks = [{ y0 = -0.5, y1 = 0, color = "#555555" }]
+[layout.legend."#"]
+blocks = [{ y0 = -0.5, y1 = 2, color = "#777777" }]
+"##;
+    let mut sim = Sim::new("starter", 3).unwrap();
+    sim.add_set("cellar", pav_core::room::RoomDef::parse(room).unwrap());
+    let me = sim.state.player.unwrap();
+    let feet = sim.feet(me).unwrap();
+    let urn = sim.put("LIB/core/urn", feet + Vec3::X * 3.0, 0.0).unwrap();
+    let chest = pav_core::shape::Visual::new(
+        pav_core::shape::Shape::Box { half: Vec3::splat(0.3) },
+        pav_core::color::Color::hex("#886644"),
+    );
+    let chest = pav_core::entity::Spawn::new("chest", feet + Vec3::new(-2.0, 0.4, 0.0)).visual(chest);
+    let chest = sim.spawn(chest.body(pav_core::entity::BodyKind::Dynamic));
+    sim.carry(me, urn, Vec3::new(0.4, 1.0, 0.5));
+    sim.carry(me, chest, Vec3::new(0.0, 1.9, 0.0));
+    sim.run(20, &InputFrame { move_dir: Vec2::X, ..Default::default() });
+    let held = |sim: &Sim, item| sim.state.entities.get(item).unwrap().pos - sim.feet(me).unwrap();
+    // Looking along +X, ahead is +X and their right is +Z.
+    assert!((held(&sim, urn) - Vec3::new(0.5, 1.0, 0.4)).length() < 0.05, "{}", held(&sim, urn));
+    assert!(sim.enter_set("cellar", ""));
+    sim.run(20, &InputFrame::default());
+    assert_eq!(sim.carrier(urn), Some(me));
+    assert!(held(&sim, urn).length() < 1.3 && (held(&sim, chest).y - 1.9).abs() < 0.05, "both came along");
+    assert_eq!(sim.let_go(urn), Some(me));
+    sim.let_go(chest);
+    sim.run(60, &InputFrame::default());
+    assert!(held(&sim, urn).y.abs() < 0.05 && (held(&sim, chest).y - 0.3).abs() < 0.08, "on the ground");
+    let lies = sim.state.entities.get(urn).unwrap().pos;
+    assert!(sim.enter_set("starter", "") && sim.state.entities.get(urn).is_none(), "what was put down stays");
+    assert!(sim.enter_set("cellar", "") && sim.state.entities.get(urn).unwrap().pos.distance(lies) < 0.01);
+}
+
 #[test]
 fn game_keys_name_one_scene_each() {
     let names = pav_core::scenes::names();

@@ -815,7 +815,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "difficulty.hard" = "Hard"
 "difficulty.brutal" = "Brutal"
 "difficulty.nightmare" = "Nightmare"
-"difficulty.about" = "Foes: {foes}% of their life and blows. Gold, experience and rare finds: {pays}%."
+"difficulty.about" = "Foes: {foes}%  ·  Gold, experience, finds: {pays}%"
 "difficulty.shake" = "Screen shake"
 
 # Touch screens' buttons (the engine's rooms) and hints.
@@ -892,7 +892,7 @@ Item names are built from parts: a magic item is "{prefix} {base} {suffix}" (ite
 "together.you" = "Over two buttons, together.pad and together.keys, which end the sentence: whose the first connected controller is, the first player's or a friend's (the first player then has the keyboard and mouse)."
 "together.join" = "Beside a picture of the button that does it; so is together.leave."
 "difficulty.story" = "One of the five settings of how hard the game is, from the easiest to the hardest: Story, Normal, Hard, Brutal, Nightmare (difficulty.*). One short word."
-"difficulty.about" = "Under a difficulty setting's name, small: what foes have, and what they give, of what it is at Normal (100%)."
+"difficulty.about" = "Under a difficulty setting's name, small: how strong foes are (their life and their blows), and what they pay, of what it is at Normal (100%)."
 "difficulty.shake" = "Settings: the picture shakes at heavy blows. On/Off buttons follow."
 "menu.graphics" = "Over the graphics quality buttons in the pause menu's settings; {percent} is a whole number."
 "settings.prompts" = "Settings: which controller's button names the game shows. The choices are the consoles' names: keep them as they are."

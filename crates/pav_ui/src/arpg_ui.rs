@@ -1331,26 +1331,33 @@ fn level_hud(
 /// How strong foes are, to choose from (pause menu): which it is, and what each asks and pays. Returns another one picked.
 pub fn hardness_ui(ui: &mut egui::Ui, now: Hardness) -> Option<Hardness> {
     let percent = |k: f32| (k * 100.0).round() as i64;
-    let mut picked = None;
+    let (w, mut picked) = (ui.available_width(), None);
     for h in Hardness::ALL {
         let on = h == now;
         let (ink, small) =
             if on { (Color32::BLACK, Color32::from_black_alpha(200)) } else { (INK, Color32::from_white_alpha(170)) };
-        let mut job = egui::text::LayoutJob::default();
-        let plain =
-            |size: f32, color: Color32| egui::TextFormat { font_id: FontId::proportional(size), color, ..Default::default() };
-        job.append(&t!(&format!("difficulty.{}", h.name())), 0.0, plain(20.0, ink));
         let about = match h {
             Hardness::Normal => String::new(),
             _ => t!("difficulty.about", foes = percent(h.strength()), pays = percent(h.pays())),
         };
-        if !about.is_empty() {
-            job.append(&format!("\n{about}"), 0.0, plain(13.5, small));
+        // (Its name, and under it what it asks and pays, in the middle: a button's own words can't be of two sizes there.)
+        let lay = |text: String, size: f32, color: Color32| {
+            let mut job = egui::text::LayoutJob::simple(text, FontId::proportional(size), color, w - 20.0);
+            job.halign = egui::Align::Center;
+            ui.painter().layout_job(job)
+        };
+        let (name, about) = (lay(t!(&format!("difficulty.{}", h.name())), 20.0, ink), lay(about, 13.5, small));
+        let under = if h == Hardness::Normal { 0.0 } else { about.size().y + 2.0 };
+        let high = name.size().y + under;
+        let button = egui::Button::new("").fill(if on { GOLD } else { ui.visuals().widgets.inactive.weak_bg_fill });
+        let r = ui.add_sized([w, (high + 14.0).max(44.0)], button);
+        let top = r.rect.center_top() + EVec2::new(0.0, (r.rect.height() - high) * 0.5);
+        let below = top + EVec2::new(0.0, name.size().y + 2.0);
+        ui.painter().galley(top, name, ink);
+        if under > 0.0 {
+            ui.painter().galley(below, about, small);
         }
-        job.halign = egui::Align::Center;
-        job.wrap.max_width = ui.available_width() - 16.0;
-        let button = egui::Button::new(job).fill(if on { GOLD } else { ui.visuals().widgets.inactive.weak_bg_fill });
-        if ui.add_sized([ui.available_width(), 46.0], button).clicked() && !on {
+        if r.clicked() && !on {
             picked = Some(h);
         }
     }

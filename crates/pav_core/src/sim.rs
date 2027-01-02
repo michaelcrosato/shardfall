@@ -170,6 +170,9 @@ pub struct SimState {
     /// Who plays besides the first player, in a game of several (`games::players`).
     #[serde(default)]
     pub players: crate::games::players::Players,
+    /// What characters carry, by the thing (`Sim::carry`).
+    #[serde(default)]
+    pub carried: std::collections::BTreeMap<EntityId, crate::games::carry::Carried>,
     /// In a snapshot: the settings rooms and pads had changed then, and to what (their former
     /// values are `World::saved_params`). The settings themselves live outside the state.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -272,6 +275,7 @@ impl Sim {
                 play: None,
                 play_next: None,
                 players: Default::default(),
+                carried: Default::default(),
                 overrides: BTreeMap::new(),
                 animation_preview: None,
                 studio_mode: Some(crate::prop_preview::StudioMode::World),
@@ -419,6 +423,8 @@ impl Sim {
             Act::Input(seat, input) => self.steer(seat, input),
             Act::Leave(seat) => self.leave(seat),
             Act::Enter(key, at) => drop(self.enter_set(&key, &at)),
+            Act::Carry(who, item, at) => self.carry(who, item, at),
+            Act::LetGo(item) => drop(self.let_go(item)),
             Act::Versus(on) => self.set_versus(on),
         }
     }
@@ -1151,6 +1157,7 @@ impl Sim {
         let p = prof::scope("game_post");
         self.game_post(dt, raw_dt, &mut events);
         self.play_post(dt, &mut events);
+        self.hold_carried();
         self.play_travel(&mut events);
         self.game_travel(&mut events);
         drop(p);
@@ -1723,6 +1730,7 @@ impl Sim {
         h.data(&s.game);
         h.data(&s.play);
         h.data(&s.players);
+        h.data(&s.carried.iter().collect::<Vec<_>>());
         // (Places that sleep as well: whoever went on left them as they are, and comes back to that.)
         h.u64(s.world.current_room.map_or(0, |r| r as u64 + 1));
         h.data(&s.world.dormant_entities.iter().collect::<Vec<_>>());
