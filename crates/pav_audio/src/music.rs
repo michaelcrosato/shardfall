@@ -26,13 +26,15 @@ pub struct Track {
     pub wet: f32,
     /// How late the second of each pair of eighths comes: 0 straight, 0.33 a triplet's swing.
     pub swing: f32,
+    /// The tracks that are likely to come after it: they are made ready meanwhile.
+    pub next: Vec<String>,
     #[serde(rename = "part")]
     pub parts: Vec<Part>,
 }
 
 impl Default for Track {
     fn default() -> Self {
-        Self { bpm: 90.0, beats: 4.0, volume: 1.0, wet: 0.25, swing: 0.0, parts: Vec::new() }
+        Self { bpm: 90.0, beats: 4.0, volume: 1.0, wet: 0.25, swing: 0.0, next: Vec::new(), parts: Vec::new() }
     }
 }
 
