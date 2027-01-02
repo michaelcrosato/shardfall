@@ -602,6 +602,57 @@ fn a_harder_game_is_harder_at_once_and_pays() {
     assert_eq!(g.hardness(), Hardness::Normal);
 }
 
+/// What goes by a monster's own life (its burst as it falls, the air that burns around it) is as much harder as its blows
+/// are, not that much of that much more; and who stands there before the hero is known is as hard as who comes after.
+#[test]
+fn hard_is_counted_once_and_from_the_start() {
+    use pav_core::arpg::powers::{Power, PowerKind};
+    use pav_core::arpg::{Hardness, hero::Hero};
+    // How much a hero loses to a monster of the same kind by its fire, its burst, and its blow.
+    let hurts = |hard: Hardness, what: usize| {
+        let mut sim = arena(5);
+        let mut g = sim.state.game.take().unwrap();
+        g.hero.hardness = hard;
+        g.relive(&mut sim);
+        let (hero, feet) = (g.hero_id.unwrap(), hero_feet(&sim));
+        let ghoul = data().family("ghoul").unwrap().spec();
+        let at = feet + Vec3::X * 1.4;
+        let id = pav_core::arpg::spawn_spec_into(&mut sim, &mut g, &ghoul, 20, Rarity::Normal, at, 50).unwrap();
+        let a = g.actors.get_mut(&id).unwrap();
+        a.brain = None;
+        let kind = [PowerKind::IgniteAura, PowerKind::DeathBurst][what.min(1)];
+        if what < 2 {
+            a.powers = vec![Power { kind, a: if what == 0 { 4.0 } else { 30.0 }, b: if what == 0 { 5.0 } else { 3.0 } }];
+        }
+        if what == 1 {
+            (a.life, a.ailments.ignite) = (0.01, pav_core::arpg::combat::Dot { dps: 1e9, time: 1.0, source: None });
+        }
+        let h = g.actors.get_mut(&hero).unwrap();
+        (h.life, h.sheet.life_max, h.sheet.life_regen, h.sheet.evasion, h.sheet.block) = (1e5, 1e5, 0.0, 0.0, 0.0);
+        if what == 2 {
+            assert!(pav_core::arpg::skills::try_cast(&mut g, &mut sim, id, data().skill_id("claw").unwrap(), feet));
+        }
+        sim.state.game = Some(g);
+        sim.run(55, &InputFrame::default());
+        1e5 - game(&sim).actors[&hero].life
+    };
+    for what in 0..3 {
+        let (normal, worst) = (hurts(Hardness::Normal, what), hurts(Hardness::Nightmare, what));
+        let times = worst / normal;
+        assert!(normal > 0.5 && (2.9..5.2).contains(&times), "{what}: {normal} at Normal, {times} times that at Nightmare");
+    }
+    let guardian = |early: bool| {
+        let mut sim = Sim::new("level/4", 7).unwrap();
+        if !early {
+            sim.step(&InputFrame::default());
+        }
+        sim.load_hero(Hero { level: 20, hardness: Hardness::Nightmare, ..Hero::default() });
+        sim.run(2, &InputFrame::default());
+        game(&sim).actors.values().find(|a| a.boss.is_some()).unwrap().sheet.life_max
+    };
+    assert!((guardian(true) / guardian(false) - 1.0).abs() < 0.01, "{} and {}", guardian(true), guardian(false));
+}
+
 /// A bot's run tells what hurt the hero and what felled them, all of it, by names the files of game/ know.
 #[test]
 fn a_run_tells_what_hurt_and_who_felled() {

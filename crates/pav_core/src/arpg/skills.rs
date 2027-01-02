@@ -1039,7 +1039,16 @@ pub fn update_shots(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEv
             if s.explode > 0.0 {
                 boom = Some(at);
             }
-            if s.pierce > 0 {
+            // (Through whom it strikes when there is somebody behind them, or nobody to leap to: one that could do both used to
+            // fly on through the first of a row abreast into nothing.)
+            let behind = |o: &EntityId, a: &Actor| {
+                let Some((f, _)) = feet_of(sim, *o) else { return false };
+                let (along, left) = (flat(f - at).dot(dir), s.vel.length() * s.life);
+                let aside = (flat(f - at) - flat(dir) * along).length();
+                *o != id && along > 0.0 && along < left && aside <= a.radius + s.radius
+            };
+            let mut others = g.actors.iter().filter(|(o, a)| a.within_reach() && s.team.hostile(a.team) && !s.hit.contains(o));
+            if s.pierce > 0 && (s.chain == 0 || others.any(|(o, a)| behind(o, a))) {
                 s.pierce -= 1;
             } else if s.chain > 0 {
                 // Chain to the nearest other enemy.

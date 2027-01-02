@@ -743,3 +743,69 @@ fn what_is_thrown_stays_in_its_mark() {
         }
     }
 }
+
+/// A missile that can both pass through and leap on does what reaches somebody: through a row one behind the other, from one to
+/// the next of a row abreast.
+#[test]
+fn piercing_takes_nothing_from_chaining() {
+    for (abreast, pierce) in [(true, 0), (true, 1), (true, 2), (false, 0), (false, 1)] {
+        let mut sim = arena(5);
+        let feet = sim.feet(sim.state.player.unwrap()).unwrap();
+        let mut g = sim.state.game.take().unwrap();
+        let ghoul = data().family("ghoul").unwrap().spec();
+        let row: Vec<_> = (0..5)
+            .map(|i| {
+                let i = i as f32;
+                let at = feet + if abreast { Vec3::new(7.0, 0.0, i * 1.6) } else { Vec3::new(5.0 + i * 1.6, 0.0, 0.0) };
+                let id = pav_core::arpg::spawn_spec_into(&mut sim, &mut g, &ghoul, 20, Rarity::Normal, at, 9).unwrap();
+                let a = g.actors.get_mut(&id).unwrap();
+                (a.brain, a.life, a.sheet.life_max) = (None, 1e6, 1e6);
+                id
+            })
+            .collect();
+        let hero = g.hero_id.unwrap();
+        let h = g.actors.get_mut(&hero).unwrap();
+        (h.mana, h.sheet.mana_max, h.sheet.pierce) = (1e4, 1e4, pierce);
+        let bolt = data().skill_id("chain_lightning").unwrap();
+        assert!(pav_core::arpg::skills::try_cast(&mut g, &mut sim, hero, bolt, feet + Vec3::X * 7.0));
+        sim.state.game = Some(g);
+        sim.run(120, &InputFrame::default());
+        let struck = row.iter().filter(|id| game(&sim).actors[id].life < 1e6 - 1.0).count();
+        assert_eq!(struck, 5, "abreast {abreast}, piercing {pierce}");
+    }
+}
+
+/// Two things with the same power do what both say together; and what takes something off every hurt takes it off a wound
+/// once, not off the blow that made it and off the wound again.
+#[test]
+fn powers_add_up_and_wounds_are_eased_once() {
+    use pav_core::arpg::combat::Damage;
+    use pav_core::arpg::powers::{Power, PowerKind as P};
+    let hit = |powers: &[Power], life: f32, taken: f32, dmg: Damage, frozen: bool| {
+        let mut sim = arena(5);
+        let at = sim.feet(sim.state.player.unwrap()).unwrap() + Vec3::X * 2.0;
+        let foe = sim.spawn_monster("ghoul", 20, Rarity::Normal, at, 7).unwrap();
+        let mut g = sim.state.game.take().unwrap();
+        let hero = g.hero_id.unwrap();
+        g.actors.get_mut(&hero).unwrap().powers = powers.to_vec();
+        let a = g.actors.get_mut(&foe).unwrap();
+        (a.brain, a.life, a.sheet.life_max, a.sheet.armor, a.sheet.taken) = (None, life, 1000.0, 0.0, taken);
+        a.ailments.freeze = if frozen { 1.0 } else { 0.0 };
+        let dmg = Damage { source: Some(hero), ailment_mult: 1.0, ..dmg };
+        pav_core::arpg::debug_hit(&mut sim, &mut g, foe, &dmg, &mut Vec::new());
+        let now = g.actors[&foe].life;
+        sim.state.game = Some(g);
+        sim.run(60, &InputFrame::default());
+        (life - now, now - game(&sim).actors[&foe].life)
+    };
+    let p = |kind, a| Power { kind, a, b: 0.0 };
+    let scratch = Damage { amount: [1.0, 0.0, 0.0, 0.0, 0.0], ..Default::default() };
+    assert!(hit(&[p(P::Execute, 18.0)], 220.0, 1.0, scratch.clone(), false).0 < 2.0);
+    assert_eq!(hit(&[p(P::Execute, 18.0), p(P::Execute, 10.0)], 220.0, 1.0, scratch, false).0, 220.0);
+    let crit = Damage { amount: [100.0, 0.0, 0.0, 0.0, 0.0], crit: true, ..Default::default() };
+    let both = hit(&[p(P::FrostCrits, 25.0), p(P::FrostCrits, 30.0)], 900.0, 1.0, crit, true).0;
+    assert!((both - 155.0).abs() < 1.0, "{both}");
+    let fire = Damage { amount: [0.0, 100.0, 0.0, 0.0, 0.0], ailment: [0.0, 1.0, 0.0, 0.0, 0.0], ..Default::default() };
+    let (plain, eased) = (hit(&[], 900.0, 1.0, fire.clone(), false), hit(&[], 900.0, 0.6, fire, false));
+    assert!((eased.0 / plain.0 - 0.6).abs() < 0.01 && (eased.1 / plain.1 - 0.6).abs() < 0.01, "{plain:?} {eased:?}");
+}

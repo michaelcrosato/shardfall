@@ -28,6 +28,7 @@ fn hero_json(s: &Session) -> Result<Value> {
         "name": g.hero.name,
         "character": g.hero.character_key(&d),
         "level": g.hero.level,
+        "hardness": g.hardness().name(),
         "xp": g.hero.xp.floor(),
         "xp_next": pav_core::arpg::hero::xp_to_next(g.hero.level).ceil(),
         "gold": g.hero.gold,
@@ -126,6 +127,7 @@ pub fn t_hero(s: &mut Session, a: &Args) -> Result<Output> {
         g.hero.potions = g.hero.potion_max;
     }
     pav_core::arpg::refresh_hero(&mut s.sim, &mut g, heal);
+    g.relive(&mut s.sim);
     s.sim.state.game = Some(g);
     r?;
     Ok(Output::Json(hero_json(s)?))

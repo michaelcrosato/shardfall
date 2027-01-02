@@ -82,8 +82,8 @@ impl Made {
         self
     }
 
-    fn power(&self, k: PowerKind) -> Option<&Power> {
-        self.powers.iter().rfind(|p| p.kind == k)
+    fn power(&self, k: PowerKind) -> Option<Power> {
+        super::powers::combined(&self.powers, k)
     }
 
     fn uses(&self, s: &Sheet) -> Vec<Use> {
