@@ -2268,6 +2268,9 @@ impl App {
         if keys_first != self.input.keys_first {
             self.input.keys_first = keys_first;
             self.input.last_device = if keys_first { Device::KeyboardMouse } else { self.input.last_device };
+            if let Some(host) = self.host.as_ref().filter(|_| !keys_first) {
+                self.couch.give_up_one(host);
+            }
         }
         self.couch.pointings = others;
         self.game_choice = self.game_choice.take().or(game_choice);
@@ -2769,7 +2772,7 @@ impl App {
                 }
                 // (As the one they stood before.)
                 if let (Some(who), Some(host)) = (pav_core::plaza::plays(key), &self.host) {
-                    host.exec(move |sim| pav_core::arpg::hall::play_as(sim, who));
+                    host.exec(move |sim| sim.play_as(who));
                 }
             }
             "trials" => lead(self, true),

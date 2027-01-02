@@ -219,7 +219,7 @@ impl Session {
         match pav_core::plaza::leads_to(key, false) {
             Some(scene) => {
                 self.go(scene, self.sim.state.seed)?;
-                pav_core::plaza::plays(key).into_iter().for_each(|who| pav_core::arpg::hall::play_as(&mut self.sim, who));
+                pav_core::plaza::plays(key).into_iter().for_each(|who| self.sim.play_as(who));
                 Ok(())
             }
             None => Ok(()),

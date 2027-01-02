@@ -278,8 +278,8 @@ pub fn switch(g: &mut Game, sim: &mut Sim, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// In a freshly built place of the game: the one who is played is `key` from here on (nothing, if they are already).
-pub fn play_as(sim: &mut Sim, key: &str) {
+/// `Sim::play_as`.
+pub(super) fn play_as(sim: &mut Sim, key: &str) {
     let Some(mut g) = sim.state.game.take() else { return };
     // (The only way it fails is that they are. And the place has its own name to say.)
     if switch(&mut g, sim, key).is_ok() {

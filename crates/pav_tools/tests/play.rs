@@ -120,6 +120,9 @@ fn a_level_is_checked() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Which device the words are for is one for the program: who asks `ui` for it takes turns.
+static UI: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Several things asked for at once: all of them, or none when one can't be had.
 #[test]
 fn a_command_that_fails_has_not_happened() {
@@ -140,6 +143,7 @@ fn a_recording_knows_who_is_against_whom() {
     assert_eq!(call(&mut s, "record_save", json!({"path": path})).unwrap()["matches"], true);
     assert_eq!(call(&mut s, "replay", json!({"path": path})).unwrap()["matches"], true);
     // A level gained is told with the key of whoever reads it, and is the same world for all.
+    let _one = UI.lock().unwrap();
     let mut s = Session::new("level/1", 3).unwrap();
     let told = |s: &mut Session, device: &str| {
         call(s, "ui", json!({"device": device})).unwrap();
@@ -232,6 +236,7 @@ fn a_jump_can_be_seen_from_the_side() {
 /// What a game says is in the tools' answers as it is on the player's screen: for as long as it is up there.
 #[test]
 fn what_is_said_is_told() {
+    let _one = UI.lock().unwrap();
     let mut s = Session::new("starter", 1).unwrap();
     s.step(5);
     s.sim.say("Mio: take my bell across the water.");

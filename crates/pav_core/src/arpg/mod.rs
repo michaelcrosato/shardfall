@@ -530,6 +530,12 @@ impl Sim {
         true
     }
 
+    /// In a freshly built place of the game: who is played is the character `key` from here on (nothing, if they are already).
+    pub fn play_as(&mut self, key: &str) {
+        self.note(|| crate::history::Act::As(key.into()));
+        hall::play_as(self, key);
+    }
+
     /// Puts the heroes of the other playable characters (a save's) in the Hall of Heroes.
     pub fn load_roster(&mut self, roster: BTreeMap<String, Hero>) {
         self.note(|| crate::history::Act::Roster(roster.clone()));
