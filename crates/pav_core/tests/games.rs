@@ -398,6 +398,20 @@ blocks = [{ y0 = -0.5, y1 = 2, color = "#777777" }]
     rest(&mut sim, 60);
     let held = at(&sim, load).y - sim.feet(guard).unwrap().y;
     assert!((held - 1.2).abs() < 0.02, "still in their hands: {held}");
+    // A friend in their arms goes on without them, on their own feet; who is carried along has with them what they carry.
+    sim.carry(guard, me, Vec3::new(0.0, 1.0, 0.6));
+    sim.carry(me, lamb, Vec3::new(0.0, 1.9, 0.0));
+    let parcel = sim.put("LIB/core/urn", feet, 0.0).unwrap();
+    sim.carry(lamb, parcel, Vec3::new(0.0, 0.5, 0.3));
+    sim.enter_set("starter", "");
+    let from = sim.feet(me).unwrap();
+    sim.run(40, &InputFrame { move_dir: Vec2::X, ..Default::default() });
+    assert!(sim.carrier(me).is_none() && sim.feet(me).unwrap().distance(from) > 1.0, "they walk");
+    assert_eq!((sim.carrier(lamb), sim.carrier(parcel)), (Some(me), Some(lamb)));
+    assert!(at(&sim, parcel).distance(sim.feet(lamb).unwrap()) < 1.0, "all three are here");
+    sim.let_go(lamb);
+    sim.enter_set("yard", "");
+    rest(&mut sim, 5);
     sim.despawn(guard);
     rest(&mut sim, 90);
     assert!(sim.carrier(load).is_none() && (at(&sim, load).y - 0.2).abs() < 0.05, "on the floor: {}", at(&sim, load).y);

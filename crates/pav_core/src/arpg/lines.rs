@@ -275,7 +275,7 @@ pub fn fell_to(d: &Data, who: &str, blow: Blow) -> (String, String) {
         Blow::Skill(i) => {
             let s = d.skill(i);
             let tip = match s.behavior {
-                Behavior::Melee => crate::t!("fell.tip.swing"),
+                Behavior::Melee if !s.power => crate::t!("fell.tip.swing"),
                 Behavior::Projectile | Behavior::Wave | Behavior::Charge | Behavior::Dash => crate::t!("fell.tip.line"),
                 _ => crate::t!("fell.tip.ring"),
             };

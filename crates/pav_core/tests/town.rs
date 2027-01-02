@@ -103,6 +103,79 @@ fn what_is_said_in_town_can_be_read() {
     assert!(secs > 1.8, "{secs} s");
 }
 
+/// What comes out of Odo's boxes sells for less than they cost, at any level: nobody gets rich between two shops.
+#[test]
+fn nobody_gets_rich_on_boxes() {
+    for level in [1u32, 4, 8, 13, 22, 45] {
+        let mut sim = Sim::new("town", level as u64).unwrap();
+        let g = sim.state.game.as_mut().unwrap();
+        (g.hero.level, g.hero.gold) = (level, 10_000_000);
+        let gamble = g.spots.iter().find(|s| s.kind == SpotKind::Gamble).unwrap().pos;
+        for _ in 0..12 {
+            walk_to(&mut sim, gamble + Vec3::new(0.0, 0.05, 1.0));
+            for slot in 0..36u8 {
+                sim.step(&InputFrame { cmd: Some(GameCmd::Gamble(slot % 9)), ..Default::default() });
+            }
+            let g = sim.state.game.as_mut().unwrap();
+            assert_eq!(g.hero.inventory.len(), 36);
+            // (Sold whatever it is, also what is better than what they wear.)
+            let gold: u64 = g.hero.inventory.drain(..).map(|it| it.value()).sum();
+            g.hero.gold += gold;
+        }
+        let left = game(&sim).hero.gold;
+        assert!(left < 10_000_000, "level {level}: {left}");
+    }
+}
+
+/// Sold in one go, the dearest of it can be had back as what is sold by itself can; what is better than what is worn stays;
+/// and nobody is sold a stronger brew whose potions heal them whole.
+#[test]
+fn shops_do_nobody_a_bad_turn() {
+    use pav_core::arpg::combat::Rarity;
+    use pav_core::arpg::items::{EquipSlot, Item, RollSpec, Slot, roll_item};
+    let d = pav_core::arpg::data::data();
+    let mut sim = Sim::new("town", 2).unwrap();
+    let mut rng = pav_core::rng::Rng::new(3);
+    let g = sim.state.game.as_mut().unwrap();
+    (g.hero.level, g.hero.gold) = (20, 50_000);
+    for i in 0..30 {
+        let spec = RollSpec { level: 1 + i % 9, rarity: Some(Rarity::Magic), slot: Some(Slot::Helmet), ..Default::default() };
+        g.hero.inventory.push(roll_item(&d, &mut rng, spec, 900 + i).unwrap());
+    }
+    let (bare, smith) = (Item::plain(880, d.base("titan_girdle").unwrap(), 75), SpotKind::Vendor);
+    g.hero.inventory.push(bare);
+    let worn = roll_item(
+        &d,
+        &mut rng,
+        RollSpec { level: 60, rarity: Some(Rarity::Rare), slot: Some(Slot::Helmet), ..Default::default() },
+        881,
+    );
+    g.hero.equipment[EquipSlot::Helmet.index()] = worn;
+    let at = g.spots.iter().find(|s| s.kind == smith).unwrap().pos;
+    walk_to(&mut sim, at + Vec3::new(1.5, 0.05, 0.0));
+    let dearest = game(&sim).hero.inventory.iter().filter(|i| i.id != 880).map(|i| i.value()).max().unwrap();
+    sim.step(&InputFrame { cmd: Some(GameCmd::SellAll(1)), ..Default::default() });
+    let g = game(&sim);
+    assert_eq!(g.hero.inventory.iter().map(|i| i.id).collect::<Vec<_>>(), [880], "a belt for who has none");
+    assert_eq!((g.buyback.len(), g.buyback.last().unwrap().value()), (12, dearest));
+    let id = g.buyback.last().unwrap().id;
+    sim.step(&InputFrame { cmd: Some(GameCmd::Buy(id)), ..Default::default() });
+    assert!(game(&sim).hero.inventory.iter().any(|i| i.id == id));
+    // A brew.
+    let brew = game(&sim).spots.iter().find(|s| s.kind == SpotKind::Alchemist).unwrap().pos;
+    walk_to(&mut sim, brew + Vec3::new(0.5, 0.05, 0.5));
+    sim.state.game.as_mut().unwrap().hero.mods.add(pav_core::arpg::stats::Stat::PotionInc, 0.0);
+    let gold = game(&sim).hero.gold;
+    sim.step(&InputFrame { cmd: Some(GameCmd::Brew(1)), ..Default::default() });
+    assert!(game(&sim).hero.gold < gold, "one that helps is sold");
+    let g = sim.state.game.as_mut().unwrap();
+    let hero = g.hero_id.unwrap();
+    g.actors.get_mut(&hero).unwrap().sheet.potion = 2.3;
+    let gold = g.hero.gold;
+    sim.step(&InputFrame { cmd: Some(GameCmd::Brew(1)), ..Default::default() });
+    assert_eq!(game(&sim).hero.gold, gold, "one that doesn't isn't");
+}
+
 /// The smith brings what is worn up to the hero's level, for the difference in price, and keeps what made it dear: its
 /// modifiers, as good a roll as they were, and a unique's power.
 #[test]

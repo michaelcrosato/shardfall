@@ -399,6 +399,32 @@ fn what_is_thrown_strikes_every_kind_of_body() {
     }
 }
 
+/// What makes a magic or rare monster special changes something for who has it: no more missiles for who throws none.
+#[test]
+fn every_affix_is_of_use_to_who_has_it() {
+    use pav_core::arpg::data::Behavior as B;
+    use pav_core::arpg::genome::roll_affixes;
+    let d = data();
+    let mut rng = pav_core::rng::Rng::new(8);
+    let mut met = std::collections::BTreeSet::new();
+    for f in &d.families {
+        let skills = &f.spec().skills;
+        for _ in 0..300 {
+            let got = roll_affixes(&d, &mut rng, 40, 3, skills);
+            assert_eq!(got.len(), 3);
+            let more = got.iter().filter_map(|k| d.monster_affixes.iter().find(|a| &a.key == k)).flat_map(|a| &a.skills);
+            let all: Vec<_> = skills.iter().copied().chain(more.filter_map(|s| d.skill_id(s))).map(|s| d.skill(s)).collect();
+            let has = |k: &str| got.iter().any(|g| g == k);
+            let throws = all.iter().any(|s| matches!(s.behavior, B::Projectile | B::Wave | B::Rain));
+            assert!(!has("multishot") || throws, "{} {got:?}", f.key);
+            assert!(!has("echoing") || all.iter().any(|s| s.has("melee")), "{} {got:?}", f.key);
+            assert!(!has("quickcast") || all.iter().any(|s| !s.is_attack() || s.cooldown > 0.0), "{} {got:?}", f.key);
+            met.extend(got);
+        }
+    }
+    assert_eq!(met.len(), d.monster_affixes.len(), "and each is somebody's");
+}
+
 /// However many missiles a hero throws at once, one goes where it is aimed: two used to part for either side of whoever stood
 /// farther off than a few steps.
 #[test]
@@ -651,6 +677,40 @@ fn hard_is_counted_once_and_from_the_start() {
         game(&sim).actors.values().find(|a| a.boss.is_some()).unwrap().sheet.life_max
     };
     assert!((guardian(true) / guardian(false) - 1.0).abs() < 0.01, "{} and {}", guardian(true), guardian(false));
+}
+
+/// What one pays for a skill with one's life is nobody's blow; and the burst of a molten monster is that, not a keg's.
+#[test]
+fn a_run_blames_nobody_for_nothing() {
+    use pav_core::arpg::powers::{Power, PowerKind};
+    let mut sim = arena(5);
+    sim.step(&InputFrame { cmd: Some(GameCmd::AutoLoot(4)), ..Default::default() });
+    let hero = game(&sim).hero_id.unwrap();
+    let mut bot = pav_core::arpg::bot::Bot::default();
+    bot.input(&sim);
+    let a = sim.state.game.as_mut().unwrap().actors.get_mut(&hero).unwrap();
+    a.powers.push(Power { kind: PowerKind::BloodMagic, a: 100.0, b: 0.0 });
+    let mut g = sim.state.game.take().unwrap();
+    let at = hero_feet(&sim) + Vec3::X * 5.0;
+    assert!(pav_core::arpg::skills::try_cast(&mut g, &mut sim, hero, data().skill_id("fireball").unwrap(), at));
+    sim.state.game = Some(g);
+    for _ in 0..60 {
+        bot.input(&sim);
+        sim.step(&InputFrame::default());
+    }
+    assert!(bot.stats.hurt_by.is_empty() && bot.stats.damage_taken == 0.0, "{:?}", bot.stats.hurt_by);
+    // A ghoul that bursts beside them, as it falls.
+    let id = sim.spawn_monster("ghoul", 20, Rarity::Normal, hero_feet(&sim) + Vec3::X * 1.2, 7).unwrap();
+    let a = sim.state.game.as_mut().unwrap().actors.get_mut(&id).unwrap();
+    (a.brain, a.life) = (None, 0.01);
+    a.powers = vec![Power { kind: PowerKind::DeathBurst, a: 35.0, b: 2.6 }];
+    a.ailments.ignite = pav_core::arpg::combat::Dot { dps: 1e6, time: 1.0, source: None };
+    for _ in 0..90 {
+        bot.input(&sim);
+        sim.step(&InputFrame::default());
+    }
+    let most = bot.stats.hurt_by.iter().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
+    assert_eq!(most.0, "power_corpse", "{:?}", bot.stats.hurt_by);
 }
 
 /// A bot's run tells what hurt the hero and what felled them, all of it, by names the files of game/ know.

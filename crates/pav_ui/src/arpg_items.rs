@@ -1058,8 +1058,11 @@ impl GameUi {
                 if !inv.buyback.is_empty() {
                     ui.separator();
                     ui.label(t!("vendor.buy_back"));
-                    ui.horizontal(|ui| {
-                        for it in &inv.buyback {
+                    egui::Grid::new("buyback").spacing(EVec2::splat(6.0)).min_col_width(40.0).show(ui, |ui| {
+                        for (i, it) in inv.buyback.iter().enumerate() {
+                            if i > 0 && i % cols == 0 {
+                                ui.end_row();
+                            }
                             let resp = cell(ui, d, Some(it), 40.0, "", false);
                             if touch {
                                 if resp.clicked() {
@@ -1251,7 +1254,13 @@ impl GameUi {
                 ui.add_space(4.0);
                 let rows = [
                     ("flask", t!("alchemist.flask.now", count = inv.potion_max, most = 6)),
-                    ("brew", t!("alchemist.brew.now", percent = (45.0 * inv.sheet.potion).round() as i64)),
+                    (
+                        "brew",
+                        t!(
+                            "alchemist.brew.now",
+                            percent = (100.0 * pav_core::arpg::POTION * inv.sheet.potion).round().min(100.0) as i64
+                        ),
+                    ),
                 ];
                 for (k, (name, now)) in rows.iter().enumerate() {
                     ui.horizontal(|ui| {

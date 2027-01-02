@@ -117,11 +117,13 @@ impl Bot {
         self.stats.ticks += 1;
         if self.last_life > hero.life {
             let lost = self.last_life - hero.life;
-            self.stats.damage_taken += lost;
-            // (A blow flashes as it lands; what hurts between two is a wound.)
+            // (A blow flashes as it lands; what hurts between two is a wound; and without one it is what they pay for a skill.)
             let struck = hero.dead || hero.flash > 0.1;
-            let (by, blow) = if struck { (hero.last_hit, hero.last_blow) } else { (None, hero.ailments.worst()) };
-            *self.stats.hurt_by.entry(source(g, by, blow)).or_default() += lost;
+            if struck || hero.ailments.hurts().iter().any(|h| *h > 0.0) {
+                let (by, blow) = if struck { (hero.last_hit, hero.last_blow) } else { (None, hero.ailments.worst()) };
+                self.stats.damage_taken += lost;
+                *self.stats.hurt_by.entry(source(g, by, blow)).or_default() += lost;
+            }
         }
         if hero.dead && !self.down {
             *self.stats.fell_to.entry(source(g, hero.last_hit, hero.last_blow)).or_default() += 1;
@@ -319,7 +321,7 @@ impl Bot {
         use super::{GameCmd, Place, SpotKind};
         let does = |cmd| Some(InputFrame { cmd: Some(cmd), ..Default::default() });
         let (h, d) = (&g.hero, data());
-        let brew = [0, 1].into_iter().find(|k| super::scene::brew_price(h, *k).is_some_and(|p| h.gold >= p));
+        let brew = [0, 1].into_iter().find(|k| super::scene::brew_price(h, g.potion(), *k).is_some_and(|p| h.gold >= p));
         if let Place::Level(depth) = g.place {
             self.errand = None;
             let early = g.level.as_ref().is_some_and(|l| l.time < 2.0) && g.travel.is_none();

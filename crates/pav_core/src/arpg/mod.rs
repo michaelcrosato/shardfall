@@ -124,6 +124,8 @@ impl Hardness {
     }
 }
 
+/// What a potion gives back, of a hero's life, before what makes it stronger.
+pub const POTION: f32 = 0.45;
 /// Dodge: speed (m/s), duration (s) and recovery (s).
 pub const DODGE_SPEED: f32 = 17.0;
 pub const DODGE_TIME: f32 = 0.26;
@@ -373,7 +375,7 @@ impl Game {
             respec_cost: self.hero.respec_cost(),
             tweaks: self.hero_actor().map(|a| a.tweaks.clone()).unwrap_or_default(),
             max_depth: self.hero.max_depth,
-            brew: [scene::brew_price(&self.hero, 0), scene::brew_price(&self.hero, 1)],
+            brew: [0, 1].map(|k| scene::brew_price(&self.hero, self.potion(), k)),
             potion_max: self.hero.potion_max,
             character: self.hero.character_key(&d).to_string(),
         }
@@ -726,7 +728,7 @@ pub fn spawn_spec_into(
         Rarity::Rare => 2 + sim.state.rng.below(2) as usize,
         _ => 0,
     };
-    let affixes = genome::roll_affixes(&d, &mut sim.state.rng, level, n_affixes);
+    let affixes = genome::roll_affixes(&d, &mut sim.state.rng, level, n_affixes, &spec.skills);
     let mut affixes = affixes;
     // (What its omen gives every foe of the level.)
     if let Some(a) = g.omen_here(&d).and_then(|o| o.affix.as_ref()).filter(|a| !affixes.contains(a)) {
@@ -1055,8 +1057,9 @@ impl Game {
             let a = self.actors.get_mut(&hid).unwrap();
             if a.life < a.sheet.life_max {
                 self.hero.potions -= 1;
-                let heal = a.sheet.life_max * 0.45 * a.sheet.potion;
-                a.life = (a.life + heal).min(a.sheet.life_max);
+                let was = a.life;
+                a.life = (a.life + a.sheet.life_max * POTION * a.sheet.potion).min(a.sheet.life_max);
+                let heal = a.life - was;
                 self.float(feet + Vec3::Y * 2.0, heal, FloatKind::Heal);
                 events.push(SimEvent::Potion { pos: feet });
             }

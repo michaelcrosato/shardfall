@@ -489,18 +489,36 @@ impl super::data::FamilyDef {
     }
 }
 
-/// Picks `n` affixes for a monster of this level (no repeats).
-pub fn roll_affixes(d: &Data, rng: &mut Rng, level: u32, n: usize) -> Vec<String> {
+/// Whether an affix changes anything for who has these skills: more missiles for who throws, an echo for who strikes, quicker
+/// spells for who casts (or has to wait for a skill).
+fn of_use(a: &MonsterAffix, skills: &[&super::data::SkillDef]) -> bool {
+    use super::data::Behavior as B;
+    use super::stats::Stat;
+    let more = a.tweaks.keys().any(|k| k == "count");
+    let echo = a.power.is_some_and(|p| p.kind == super::powers::PowerKind::EchoStrike);
+    let quick = !a.stats.is_empty() && a.stats.iter().all(|(s, _)| matches!(s, Stat::CastSpeed | Stat::CooldownRecovery));
+    let any = |f: &dyn Fn(&super::data::SkillDef) -> bool| skills.iter().any(|s| f(s));
+    (!more || any(&|s| matches!(s.behavior, B::Projectile | B::Wave | B::Rain)))
+        && (!echo || any(&|s| s.has("melee")))
+        && (!quick || any(&|s| !s.is_attack() || s.cooldown > 0.0))
+}
+
+/// Picks `n` affixes for a monster of this level (no repeats, and none that would change nothing for it).
+pub fn roll_affixes(d: &Data, rng: &mut Rng, level: u32, n: usize, skills: &[u16]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    let mut skills: Vec<&super::data::SkillDef> = skills.iter().map(|s| d.skill(*s)).collect();
     for _ in 0..n {
         let cands: Vec<(&str, &MonsterAffix, f32)> = d
             .monster_affixes
             .iter()
-            .filter(|a| a.level <= level && !out.contains(&a.key))
+            .filter(|a| a.level <= level && !out.contains(&a.key) && of_use(a, &skills))
             .map(|a| (a.key.as_str(), a, a.weight))
             .collect();
         match pick_weighted(rng, &cands) {
-            Some((k, _)) => out.push(k.to_string()),
+            Some((k, a)) => {
+                skills.extend(a.skills.iter().filter_map(|s| d.skill_id(s)).map(|s| d.skill(s)));
+                out.push(k.to_string());
+            }
             None => break,
         }
     }

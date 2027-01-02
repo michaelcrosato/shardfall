@@ -78,6 +78,7 @@ impl Sim {
                 self.exit_vehicle(p.id, vid);
             }
         }
+        self.part_from_carriers();
         if from != Some(to) {
             if let Some(from) = from {
                 let saved = std::mem::take(&mut self.state.world.saved_params);
