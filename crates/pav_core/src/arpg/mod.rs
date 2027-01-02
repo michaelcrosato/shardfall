@@ -1198,8 +1198,12 @@ impl Game {
         self.level_flash += raw_dt;
         self.party.iter_mut().for_each(|m| m.level_flash += raw_dt);
         if matches!(self.place, Place::Level(_)) {
-            let heroes = self.party.iter_mut().map(|m| &mut m.hero).chain([&mut self.hero]);
-            if heroes.fold(false, |any, h| h.plays(raw_dt) || any) {
+            // (Everybody's time goes on, whoever's end is told.)
+            let mut told = self.hero.plays(raw_dt);
+            for m in &mut self.party {
+                told |= m.hero.plays(raw_dt);
+            }
+            if told {
                 events.push(SimEvent::sound("course.finish", self.hero_id.and_then(|h| sim.feet(h)).unwrap_or(self.spawn)));
             }
         }
