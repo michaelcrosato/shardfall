@@ -478,8 +478,9 @@ fn from_the_side(sim: &pav_core::Sim) -> Result<serde_json::Value> {
             for (i, at) in row.iter_mut().enumerate() {
                 let x = left + (i as f32 + 0.5) * CELL;
                 // (Nothing thin is lost between two letters; nobody is in the floor they stand on.)
-                let thin = if letter.is_alphabetic() || *letter == '@' { 0.0 } else { 0.24 };
-                if x >= b[0] - thin && x <= b[2] + thin && y >= b[1] - thin && y <= b[3] + thin {
+                let thin = 0.24;
+                let low = if letter.is_alphabetic() || *letter == '@' { 0.0 } else { thin };
+                if x >= b[0] - thin && x <= b[2] + thin && y >= b[1] - low && y <= b[3] + thin {
                     *at = *letter;
                 }
             }
