@@ -289,6 +289,7 @@ body = "dynamic"                # dynamic | fixed | kinematic | none
 # tail_length, antenna_length), animation (stride, step_height, step_time, squash, lean, wobble,
 # anim_fps = 12 for "on twos") and look = "cel" | "flat" | "lit" | "cutout". A biped can hold a
 # library object by its grip socket: look = { weapon = { kind = "staff", asset = "LIB/core/mage_staff" } }.
+# hero = "kestrel" looks and moves like that playable character (game/heroes.toml), look over it.
 # Performers: clips = ["SET/Clip", ...] (the clips tool lists them), moves = [...], hold = 5 (s).
 # seat = "chair" sits it on the room object named chair through that prop's sit socket (its
 # pos and yaw are ignored; give it a sitting clip first, and the seat body = "none").

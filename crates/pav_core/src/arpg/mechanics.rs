@@ -15,7 +15,7 @@ use super::combat::{Buff, BuffKind, Damage, Effect, EffectKind, Rarity, Team};
 use super::levelgen::{Layout, Rect, RoomRole};
 use super::stats::{Mods, Stat};
 use super::world::{LevelPlan, Mechanic, Mood, PackInfo};
-use super::{Game, Place, TeleShape, Telegraph, feet_of, flat};
+use super::{Game, Place, SpotKind, TeleShape, Telegraph, feet_of, flat};
 use crate::color::Color;
 use crate::entity::{EntityId, Spawn};
 use crate::frame::SimEvent;
@@ -189,6 +189,9 @@ pub struct LevelState {
     /// start of a level that is empty by then.
     #[serde(default)]
     pub threshold: Option<Vec3>,
+    /// Somebody has stepped away from the portal they came by.
+    #[serde(default)]
+    pub set_out: bool,
     /// The light each hero carries where it is dark.
     #[serde(default)]
     pub lanterns: BTreeMap<EntityId, EntityId>,
@@ -251,6 +254,7 @@ impl LevelState {
             safe: Vec3::ZERO,
             footing: BTreeMap::new(),
             threshold: None,
+            set_out: false,
             lanterns: BTreeMap::new(),
             folded: BTreeMap::new(),
             time: 0.0,
@@ -450,6 +454,10 @@ pub(crate) fn update_level(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Ve
     }
     for i in 0..lv.features.len() {
         feature(g, sim, &mut lv, i, &heroes, dt, pulse, events);
+    }
+    if !lv.set_out {
+        let home = g.spots.iter().find(|s| s.kind == SpotKind::Portal);
+        lv.set_out = home.is_none_or(|p| heroes.iter().any(|h| flat(h.1 - p.pos).length() > p.reach + 0.5));
     }
     if lv.boss.is_some() && lv.threshold.is_none() {
         let inside = heroes.iter().any(|h| lv.layout.place_of(Vec2::new(h.1.x, h.1.z)) == Some(lv.layout.exit));

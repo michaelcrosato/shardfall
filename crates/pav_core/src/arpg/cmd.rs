@@ -183,6 +183,13 @@ impl Game {
             .map(|x| x.0)
     }
 
+    /// The one that is offered to them. (Not the portal they have just come out of: that leads back from where they want
+    /// to go, and is the first thing a new player would see to press.)
+    pub(crate) fn offered_spot(&self, sim: &Sim) -> Option<usize> {
+        let arriving = self.level.as_ref().is_some_and(|l| !l.set_out);
+        self.near_spot(sim).filter(|i| !(arriving && self.spots[*i].kind == SpotKind::Portal))
+    }
+
     fn near_kind(&self, sim: &Sim, k: SpotKind) -> bool {
         self.near_spot(sim).is_some_and(|i| self.spots[i].kind == k)
     }

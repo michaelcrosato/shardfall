@@ -9,7 +9,7 @@
 //! scenes), and its name and prompt are lines (`plaza.<key>`).
 //!
 //! The layout: the rift stands in its pool in the middle, up a causeway from where the player
-//! starts; the trials and the map of the rooms flank the causeway; the studios are west, the
+//! starts, with the two other heroes of Shardfall on either side of it, to go in as; the trials and the map of the rooms flank the causeway; the studios are west, the
 //! looks, the starter game and tuning east, the guide and the languages north. Every station
 //! faces south, toward the camera's usual side.
 
@@ -27,7 +27,7 @@ pub const START: Vec3 = Vec3::new(0.0, 0.0, 9.6);
 /// One station on the plaza.
 #[derive(Clone, Copy, Debug)]
 pub struct Station {
-    /// What the window opens: `shardfall`, `trials`, `rooms`, `animation`, `object`, `creature`,
+    /// What the window opens: `shardfall`, a hero's (`plays`), `trials`, `rooms`, `animation`, `object`, `creature`,
     /// `starter`, `looks`, `tuning`, `guide` or `language`. Its lines are `plaza.<key>` (the
     /// name) and `plaza.<key>.use` (what using it does).
     pub key: &'static str,
@@ -62,6 +62,8 @@ const fn station_at(key: &'static str, x: f32, z: f32, front: f32, reach: f32, h
 /// Every station, the game first.
 pub const STATIONS: &[Station] = &[
     station_at("shardfall", 0.0, -1.0, 2.0, 1.7, 5.3, "#8fd0ff"),
+    station_at("kestrel", -3.5, 6.4, 1.3, 1.0, 1.9, "#ff8f6a"),
+    station_at("ysolde", 3.5, 6.4, 1.3, 1.0, 2.1, "#8fa4ff"),
     station_at("trials", 5.4, 8.6, 1.5, 1.3, 1.9, "#ffcf5c"),
     station_at("rooms", -5.4, 8.6, 1.5, 1.3, 1.3, "#ff9a6a"),
     station_at("animation", -10.4, 6.6, 2.9, 1.3, 2.3, "#7fc4ff"),
@@ -79,12 +81,17 @@ pub fn station(key: &str) -> Option<&'static Station> {
     STATIONS.iter().find(|s| s.key == key)
 }
 
+/// The playable character one goes into the game as at this station (`game/heroes.toml`), when it is theirs.
+pub fn plays(key: &str) -> Option<&'static str> {
+    ["kestrel", "ysolde"].into_iter().find(|k| *k == key)
+}
+
 /// The scene a station leads to (the others open a panel or a studio of the window's). Into the
 /// game a saved hero arrives in town; a new one goes straight down into the first level.
 pub fn leads_to(key: &str, saved: bool) -> Option<&'static str> {
     Some(match key {
-        "shardfall" if saved => "town",
-        "shardfall" => "level/1",
+        "shardfall" | "kestrel" | "ysolde" if saved => "town",
+        "shardfall" | "kestrel" | "ysolde" => "level/1",
         "trials" => "trials",
         "starter" => "starter",
         _ => return None,

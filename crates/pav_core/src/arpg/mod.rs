@@ -2278,7 +2278,7 @@ impl Game {
                 .iter()
                 .map(|s| SpotView { kind: s.kind, name: s.name.clone(), pos: s.pos, info: s.info.clone() })
                 .collect(),
-            near: self.near_spot(sim),
+            near: self.offered_spot(sim),
             hero,
             actors,
             shots: self.shots.clone(),

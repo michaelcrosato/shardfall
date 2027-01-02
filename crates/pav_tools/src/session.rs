@@ -217,7 +217,11 @@ impl Session {
 
     pub fn open_station(&mut self, key: &str) -> Result<()> {
         match pav_core::plaza::leads_to(key, false) {
-            Some(scene) => self.go(scene, self.sim.state.seed),
+            Some(scene) => {
+                self.go(scene, self.sim.state.seed)?;
+                pav_core::plaza::plays(key).into_iter().for_each(|who| pav_core::arpg::hall::play_as(&mut self.sim, who));
+                Ok(())
+            }
             None => Ok(()),
         }
     }

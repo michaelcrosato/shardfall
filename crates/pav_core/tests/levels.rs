@@ -761,3 +761,21 @@ fn l_steps_from(sim: &Sim, from: Vec3, to: Vec2) -> usize {
     let l = &level(sim).layout;
     l.steps(l.place_of(Vec2::new(from.x, from.z)).unwrap(), l.place_of(to).unwrap()).unwrap().len()
 }
+
+/// Who has just come down isn't offered the way back at once: it is there as soon as they have been away from it.
+#[test]
+fn the_portal_one_comes_by_is_offered_later() {
+    let mut sim = level_sim(1, 3);
+    let portal = game(&sim).spots.iter().position(|s| s.kind == SpotKind::Portal).unwrap();
+    let at = game(&sim).spots[portal].pos;
+    let offered = |sim: &Sim| game(sim).frame(sim).near;
+    put_hero(&mut sim, at + Vec3::new(0.0, 0.05, 1.0));
+    sim.run(30, &InputFrame::default());
+    assert_eq!(offered(&sim), None);
+    assert!(game(&sim).near_spot(&sim) == Some(portal), "it can be used all the same");
+    put_hero(&mut sim, at + Vec3::new(0.0, 0.05, 7.0));
+    sim.run(2, &InputFrame::default());
+    put_hero(&mut sim, at + Vec3::new(0.0, 0.05, 1.0));
+    sim.run(2, &InputFrame::default());
+    assert_eq!(offered(&sim), Some(portal));
+}

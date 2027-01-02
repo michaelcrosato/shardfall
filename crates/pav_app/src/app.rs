@@ -2737,7 +2737,7 @@ impl App {
             }
         };
         match key {
-            "shardfall" => {
+            "shardfall" | "kestrel" | "ysolde" => {
                 // Into the game: the saved hero in Emberwatch, a new one straight down into the
                 // first level. A save this build can't read is not replaced without asking.
                 match crate::save::load() {
@@ -2749,7 +2749,12 @@ impl App {
                     crate::save::Saved::Unreadable => {
                         self.set_menu(true);
                         self.menu_page = crate::menu::Page::NewHero;
+                        return;
                     }
+                }
+                // (As the one they stood before.)
+                if let (Some(who), Some(host)) = (pav_core::plaza::plays(key), &self.host) {
+                    host.exec(move |sim| pav_core::arpg::hall::play_as(sim, who));
                 }
             }
             "trials" => lead(self, true),
