@@ -753,9 +753,7 @@ impl Guest {
     /// The player's hero as it is shown this frame.
     pub fn hero(&self) -> Option<Pose> {
         let (was, now) = (self.was.as_ref()?, self.now.as_ref()?);
-        let mut p = was.toward(now, self.clock.fract() as f32);
-        p.pos += self.slip;
-        Some(p)
+        Some(was.toward(now, self.clock.fract() as f32).moved(self.slip))
     }
 
     /// What goes out this frame: what has come, and this player's inputs the host may lack.
@@ -954,6 +952,42 @@ mod tests {
         assert!(behind < 45, "{behind} inputs behind five seconds later");
         let most = step(3.0, 14.0).into_iter().fold(0.0, f32::max);
         assert!(most < 0.75, "{most} m from one picture to the next");
+    }
+
+    /// What a guest carries is in their hands on their own screen, where their hero is ahead of the world.
+    #[test]
+    fn a_guest_has_what_they_carry_with_them() {
+        let seats = [0u32, 1];
+        let (mut host, mut guest) = (Host::new(seats.to_vec(), Some(0)), Guest::new(seats.to_vec(), Some(1)));
+        let mut sims = [build("starter", &seats), build("starter", &seats)];
+        let mut urn = None;
+        for sim in &mut sims {
+            let who = sim.character_of(1).unwrap();
+            let item = sim.put("LIB/core/urn", sim.feet(who).unwrap(), 0.0).unwrap();
+            sim.carry(who, item, Vec3::new(0.0, 0.9, 0.5));
+            urn = Some(item);
+        }
+        let (mut net, dt) = (Net::new(5), 1.0 / 60.0);
+        let (mut hands, mut world) = (0.0f32, 0.0f32);
+        for n in 0..60 * 6 {
+            let now = n as f64 * dt;
+            net.arrived(now, 0).into_iter().for_each(|(_, text)| host.message(&text, 1));
+            net.arrived(now, 1).into_iter().for_each(|(_, text)| guest.message(&text));
+            let a = now as f32 * 2.0;
+            let input = InputFrame { move_dir: Vec2::new(a.cos(), a.sin()), ..Default::default() };
+            host.frame(&mut sims[0], dt, &InputFrame::default(), &mut |_| {});
+            guest.frame(&mut sims[1], dt, &input, &mut |_| {}, &mut Vec::new());
+            host.send(dt).iter().for_each(|o| net.send(now, 0, 1, o));
+            guest.send(dt).iter().for_each(|o| net.send(now, 1, 0, o));
+            if let Some(h) = guest.hero().filter(|_| now > 2.0) {
+                let (feet, has) =
+                    (h.pos - Vec3::Y * h.feet_offset, h.has.iter().find(|i| Some(i.0) == urn).expect("it is drawn"));
+                let off = |at: Vec3| ((at - feet).length() - Vec3::new(0.0, 0.9, 0.5).length()).abs();
+                hands = hands.max(off(has.1));
+                world = world.max(off(sims[1].state.entities.get(has.0).unwrap().pos));
+            }
+        }
+        assert!(hands < 0.08 && world > 0.2, "{hands} m from their hands, {world} where the world has it");
     }
 
     /// Plays `secs` of a round with two guests at their own frame rates over a poor network.

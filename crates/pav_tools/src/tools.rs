@@ -417,7 +417,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "autoplay",
-        help: "Let a bot play for N seconds (fight, skills, potions, dodge telegraphs); reports kills, deaths, damage taken, xp, gold.",
+        help: "Let a bot play for N seconds (fight, skills, potions, dodge telegraphs); reports kills, deaths, damage taken and by whom, xp, gold.",
         args: &[
             arg("seconds", "number", "how long (default 30)"),
             arg("goal", "array", "[x, y, z] to walk to when no monsters are near"),
@@ -967,7 +967,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "campaign",
-        help: "Balance pass: the bot plays down the levels (from= a depth, to= the last) for up to seconds= of game time, reporting each level: minutes, kills, deaths, damage taken, hero level in/out, gold.",
+        help: "Balance pass: the bot plays down the levels (from= a depth, to= the last) for up to seconds= of game time, reporting each level (minutes, kills, deaths, damage taken, hero level in/out, gold) and what hurt and felled the hero.",
         args: &[
             arg("from", "integer", "start at this depth (default: where the hero is)"),
             arg("to", "integer", "stop after this depth (default 12)"),

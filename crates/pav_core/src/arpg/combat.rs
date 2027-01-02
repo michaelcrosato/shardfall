@@ -141,6 +141,13 @@ impl Ailments {
             || self.freeze > 0.0
             || self.shock.1 > 0.0
     }
+
+    /// Of what goes on hurting by itself, the worst now.
+    pub fn worst(&self) -> Blow {
+        let of = |d: &Dot| if d.time > 0.0 { d.dps } else { 0.0 };
+        let each = [of(&self.bleed), of(&self.ignite), self.poison.iter().map(of).sum()];
+        Blow::Wound((0..3).max_by(|a, b| each[*a].total_cmp(&each[*b])).map_or(0, |i| [0, 1, 4][i]))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

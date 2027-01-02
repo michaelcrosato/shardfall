@@ -6,13 +6,26 @@ state is `docs/PROGRESS.md`. The engine milestones (M1–M10) are in the middle 
 Shardfall's (G1–G6) at the end.
 
 ## An end, a difficulty that stays, and what an outside audit found (round nine) — 2027-01-01
-Our own part first:
+**The largest find of the whole audit came last, from asking who fells the heroes.** `campaign` tells now what hurt them, whose it was and
+what was the end of them (`hurt_by`, `fell_to`), and one stalemate at a guardian's door led to this:
+- **No missile spell ever struck a beast.** Fireball, ice shards and chain lightning fly level at chest height; spiders, beetles, lizards, wolves
+  and slimes have the low body that lets them go under things, 0.66 m however large they are drawn, and the test for a hit asked for both. Half the
+  families and most guardians could not be hit by a caster, since the first day (2026-10-01): the bot walked up to them, and a hundred campaigns
+  were tuned around it. A missile strikes whatever stands on its floor now (`what_is_thrown_strikes_every_kind_of_body`), and not what hides under it. Ysolde's gift,
+  which had been made so large to keep her in step, is a fifth of what it was. For the first time the three are even: 21 to 22 minutes to the end of the twelfth level and 3 falls
+  each at Normal, 13 each at Brutal.
+- **The blow that hurt most was the one nobody could see.** A monster that has a hero's skill had the hero's quickness: a stalker's blade dash struck 0.05 s after it
+  began, without a mark. Every blow of a monster is marked now, and one it has from the heroes takes half a second (`skills::WARNING`; a monster's own keep theirs).
+  Falls at Hard: 62 in six descents before, 40 after; the guardians are what fells a hero, not the crowd.
+- **Shots in games on the hook** meet a character from the feet to the head, as large as it is drawn (they went by a ball at its middle: no head could be hit).
+
+Of our own part besides:
 - **The descent has an end.** Who beat the last of the twelve guardians was told "the way down is open", as after any other. Now the game says
   that it is done, in the player's own minutes, foes and falls (`hero::Done`), and then that the Depths go on. The hero's card in the Hall keeps it.
 - **Difficulty** was a play-tester's panel (five buttons that didn't say which was on, seven sliders) and was forgotten at every reload. It is a
   choice of five now (`Hardness`), kept with the hero and so on every device, and a harder one pays: experience, gold and rarer finds. Trials
-  and rounds are at Normal for everybody. The bot, two heroes, three seeds each, falls 0 times at Story, 1 at Normal, 11 at Hard, 24 at Brutal and 85 at
-  Nightmare. Screen shake is a setting.
+  and rounds are at Normal for everybody. The bot, two heroes, three seeds each, fell 0 times at Story, 1 at Normal, 11 at Hard, 24 at Brutal and 85 at
+  Nightmare (before the two changes above). Screen shake is a setting.
 - **The other heroes stand by the rift**, on the title picture too, and one goes in as them from there. They used to be found in town, after
   the first hour's choice was made. And the portal one comes by isn't offered until one has stepped away from it: "Travel" was the one bright
   button a newcomer saw.
@@ -30,7 +43,7 @@ Then Astra, sent to the newest code, the studios, slow machines, sound, 52in1's 
   first player's map; a broken record is left as it is, and the new one goes beside it; a best from before the saves were named is carried.
 - **What is said is read.** A bounty done as its guardian fell was wiped by the next level: 128 ticks, seen in none. It waits its turn. And what
   matters is heard: pain, a potion, a level sat 10 to 20 dB under a big fight; the rest steps back for them (`over` in `sound/sounds.toml`).
-- **For agents:** `sim.carry`; `said` in `play`; brief answers from `anim_edit`; rewinding goes back as long as it is held, however slow the pictures; a touch the
+- **For agents:** `sim.carry` (an item or a character, through doors, in a friend's hands on their own screen; `games/carry.rs`); `said` in `play`; brief answers from `anim_edit`; rewinding goes back as long as it is held, however slow the pictures; a touch the
   browser won't let go of is no error in the console.
 - **Left:** the plaza's cost on a software renderer (the page runs at 60 on a card and the quality follows the device).
 

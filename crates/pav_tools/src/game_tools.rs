@@ -196,9 +196,12 @@ pub fn t_autoplay(s: &mut Session, a: &Args) -> Result<Output> {
     let stats = bot.run(&mut s.sim, ticks);
     s.keep_events();
     s.sync_camera();
+    let (hurt_by, fell_to) = crate::agent_tools::hurts(&stats);
     // (In a trial `hero.trial` says how it went, and what time was left.)
     Ok(Output::Json(json!({
         "stats": stats,
+        "hurt_by": hurt_by,
+        "fell_to": fell_to,
         "hero": hero_json(s)?,
         "wall_ms": t.elapsed().as_millis(),
     })))

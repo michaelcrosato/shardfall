@@ -150,6 +150,10 @@ Five settings in the pause menu (`Hardness`): foes at 50%, 100%, 160%, 250% and 
 100%, 130%, 170% and 225% of the experience and gold, and rarer finds to match. The choice is the hero's and in their save. Trials and rounds
 are at Normal. The tuning panel's `difficulty.*` multiplies on top, for trying things out.
 
+Whatever it is set to, a monster's blow can be seen coming: each is marked on the ground where it will land, and one that a monster has from the
+heroes' skills takes half a second at least (`skills::WARNING`). `campaign` tells what hurt the bot's hero and what felled them: what shows up
+there more than its share is the next thing to look at.
+
 ## Sound
 Each theme names its music and how long its halls echo (`game/themes.toml`); a fight brings more of
 the track in, a boss brings its own, the town, the plaza and the trials have theirs

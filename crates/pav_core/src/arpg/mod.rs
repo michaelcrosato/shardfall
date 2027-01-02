@@ -1243,7 +1243,9 @@ impl Game {
                     .as_deref()
                     .and_then(|p| crate::moves::attack_move(p, &def.key, c.combo, c.side))
                     .unwrap_or((def.anim, c.side));
-                ch.anim.set_action(anim, t, def.hit, side);
+                // (When it strikes, of the whole: a monster may wind up for longer than the skill says.)
+                let hit = if def.behavior == Behavior::Channel { def.hit } else { c.hit_at / c.dur.max(1e-3) };
+                ch.anim.set_action(anim, t, hit, side);
                 ch.anim.lift = if def.behavior == Behavior::Leap {
                     let start = c.dur * 0.15;
                     let p = ((c.t - start) / (c.hit_at - start).max(1e-3)).clamp(0.0, 1.0);
@@ -1355,10 +1357,7 @@ impl Game {
         }
         // What eats at it most is what fells it, and whoever laid that on gets the kill (also in the tick it
         // burns out).
-        let worst =
-            [(ail.bleed.time, ail.bleed.dps), (ail.ignite.time, ail.ignite.dps), (1.0, ail.poison.iter().map(|p| p.dps).sum())];
-        let worst = worst.map(|(time, dps)| if time > 0.0 { dps } else { 0.0 });
-        let wound = (0..3).max_by(|a, b| worst[*a].total_cmp(&worst[*b])).map_or(0, |i| [0, 1, 4][i]);
+        let worst = ail.worst();
         let mut dot = 0.0;
         let mut eats: Vec<(EntityId, f32)> = Vec::new();
         for x in [&mut ail.ignite, &mut ail.bleed].into_iter().chain(&mut ail.poison).filter(|x| x.time > 0.0) {
@@ -1377,7 +1376,7 @@ impl Game {
         a.mana = (a.mana + a.sheet.mana_regen * dt).min(a.sheet.mana_max);
         if a.life <= 0.0 {
             a.last_hit = killer.or(a.last_hit);
-            a.last_blow = Blow::Wound(wound as u8);
+            a.last_blow = worst;
             self.kill(sim, id, events);
         }
         if buffs_changed {

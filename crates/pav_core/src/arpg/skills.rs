@@ -15,6 +15,10 @@ use crate::sim::Sim;
 /// Seconds a dash or charge takes once it fires.
 const DASH_TIME: f32 = 0.18;
 const CHARGE_SPEED: f32 = 14.0;
+/// From the first sign of a monster's blow to the blow (s), at least, when it has the skill from the heroes: it is as quick
+/// as they like it in their hands, and quicker than anybody can see and step aside. (A monster's own skills, `telegraph`, have
+/// the time that suits them.)
+const WARNING: f32 = 0.55;
 
 fn yaw_dir(y: f32) -> Vec3 {
     Vec3::new(y.sin(), 0.0, y.cos())
@@ -262,7 +266,11 @@ pub fn try_cast(g: &mut Game, sim: &mut Sim, id: EntityId, skill: u16, target: V
     let speed = if def.is_attack() { a.sheet.attack_speed * weapon_aps.map_or(1.0, |aps| aps / 1.4) } else { a.sheet.cast_speed }
         * if a.team == Team::Monster { enemy_speed } else { 1.0 };
     let mut dur = def.time / speed.max(0.1);
-    let hit_at = dur * def.hit;
+    let mut hit_at = dur * def.hit;
+    if a.team == Team::Monster && !def.telegraph {
+        let wait = (WARNING / speed.max(0.1) - hit_at).max(0.0);
+        (dur, hit_at) = (dur + wait, hit_at + wait);
+    }
     if def.behavior == Behavior::Channel {
         // Until the button is let go (the hero) or for its duration (monsters).
         dur = if is_hero { 1.0e6 } else { def.duration.max(def.time) };
@@ -966,6 +974,9 @@ fn sweep_hits(g: &mut Game, sim: &mut Sim, id: EntityId, def: &SkillDef, events:
     }
 }
 
+/// A missile so high over somebody's feet still strikes them (m).
+const TALL: f32 = 2.0;
+
 /// Projectiles: fly, stop at walls, hit, pierce, chain, explode.
 pub fn update_shots(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEvent>) {
     let d = data();
@@ -990,15 +1001,16 @@ pub fn update_shots(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEv
         // Actors along the segment.
         let mut best: Option<(f32, EntityId)> = None;
         for (id, a) in &g.actors {
-            if a.dead || !s.team.hostile(a.team) || s.hit.contains(id) || *id == s.owner {
+            if !a.within_reach() || !s.team.hostile(a.team) || s.hit.contains(id) || *id == s.owner {
                 continue;
             }
             let Some((feet, h)) = feet_of(sim, *id) else { continue };
-            let c = feet + Vec3::Y * (h * 0.55);
-            let t = (c - s.pos).dot(dir).clamp(0.0, len);
+            let t = (feet - s.pos).dot(dir).clamp(0.0, len);
             let p = s.pos + dir * t;
-            let reach = a.radius + s.radius;
-            if flat(p - c).length() <= reach && (p.y - c.y).abs() <= h * 0.6 + s.radius {
+            // (Aimed from above, by where things stand. A beast's body is low in the world however large it is drawn, and
+            // what a hero throws flies at chest height: it strikes whatever stands on the same floor.)
+            let up = p.y - feet.y;
+            if flat(p - feet).length() <= a.radius + s.radius && up > -1.0 && up < h.max(TALL) + s.radius {
                 if best.is_none_or(|b| t < b.0) {
                     best = Some((t, *id));
                 }
@@ -1030,7 +1042,7 @@ pub fn update_shots(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<SimEv
                 let next = g
                     .actors
                     .iter()
-                    .filter(|(o, a)| !a.dead && s.team.hostile(a.team) && !s.hit.contains(o))
+                    .filter(|(o, a)| a.within_reach() && s.team.hostile(a.team) && !s.hit.contains(o))
                     .filter_map(|(o, _)| feet_of(sim, *o).map(|f| (*o, f.0)))
                     .map(|(o, f)| (o, f, flat(f - at).length()))
                     .filter(|x| x.2 < 9.0)
@@ -1154,20 +1166,12 @@ pub fn update_effects(g: &mut Game, sim: &mut Sim, dt: f32, events: &mut Vec<Sim
 /// How much of a missile's way is marked on the ground: past it there is time to see it come.
 const FAR_SHOT: f32 = 14.0;
 
-/// Where a monster's wind-up will land.
+/// Where a monster's wind-up will land: each of its blows is marked.
 pub fn telegraph(a: &Actor, c: &Cast, feet: Vec3) -> Option<Telegraph> {
     if c.fired || a.team != Team::Monster {
         return None;
     }
     let def = sized(a, None, &skill_of(a, c.skill));
-    // Monsters casting the big skills always warn (hero skills have no `telegraph` flag).
-    let big = matches!(
-        def.behavior,
-        Behavior::Meteor | Behavior::Field | Behavior::Rain | Behavior::Wave | Behavior::Nova | Behavior::Slam | Behavior::Leap
-    );
-    if !def.telegraph && !big {
-        return None;
-    }
     let progress = (c.t / c.hit_at.max(1e-3)).clamp(0.0, 1.0);
     let shape = match def.behavior {
         Behavior::Melee => TeleShape::Arc { center: feet, dir: c.dir, range: def.range + 0.3, angle: def.angle },
@@ -1192,7 +1196,9 @@ pub fn telegraph(a: &Actor, c: &Cast, feet: Vec3) -> Option<Telegraph> {
             length: 1.2 + def.count.max(1) as f32 * def.radius * 1.45,
             width: def.radius * 2.0,
         },
-        Behavior::Blink | Behavior::Call => return None,
+        // (It arrives there, and that hurts.)
+        Behavior::Blink => TeleShape::Circle { center: c.target, radius: def.radius.max(1.5) * a.sheet.area.max(0.1).sqrt() },
+        Behavior::Call => return None,
     };
     Some(Telegraph { shape, progress, color: if def.color == "#ffffff" { [1.0, 0.25, 0.15] } else { def.rgb() } })
 }

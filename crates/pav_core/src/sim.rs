@@ -1125,8 +1125,10 @@ impl Sim {
                 .iter()
                 .filter_map(|e| {
                     let c = e.character.as_ref()?;
-                    let radius = if self.plays(e.id) { hitbox } else { RADIUS };
-                    Some(Target { id: e.id, feet: e.pos - Vec3::Y * c.height() * 0.5, height: c.height(), radius })
+                    // (As large as they are drawn.)
+                    let size = c.puppet.as_ref().map_or(1.0, |p| p.scale);
+                    let radius = if self.plays(e.id) { hitbox } else { RADIUS * size };
+                    Some(Target { id: e.id, feet: e.pos - Vec3::Y * c.height() * 0.5, height: c.height() * size, radius })
                 })
                 .collect();
             let enemies: Vec<crate::projectile::Enemy> = self
@@ -1134,10 +1136,16 @@ impl Sim {
                 .entities
                 .iter()
                 .filter(|e| e.health.is_some())
-                .map(|e| crate::projectile::Enemy {
-                    id: e.id,
-                    center: e.pos,
-                    radius: e.visual.as_ref().map(|v| v.shape.half_extents().max_element()).unwrap_or(0.5),
+                .map(|e| match &e.character {
+                    Some(c) => {
+                        let size = c.puppet.as_ref().map_or(1.0, |p| p.scale);
+                        let feet = e.pos - Vec3::Y * c.height() * 0.5;
+                        crate::projectile::Enemy::body(e.id, feet, c.height() * size, 0.5 * size)
+                    }
+                    None => {
+                        let r = e.visual.as_ref().map(|v| v.shape.half_extents().max_element()).unwrap_or(0.5);
+                        crate::projectile::Enemy::ball(e.id, e.pos, r)
+                    }
                 })
                 .collect();
             let physics = &self.state.physics;
@@ -1625,6 +1633,7 @@ impl Sim {
                         && e.vehicle.is_none()
                         && e.soft.is_none()
                         && e.lifetime.is_none()
+                        && !self.state.carried.contains_key(&e.id)
                         && !self.state.game.as_ref().is_some_and(|g| g.actors.contains_key(&e.id));
                     Some(RenderObject {
                         id: e.id,

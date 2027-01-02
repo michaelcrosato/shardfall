@@ -223,6 +223,17 @@ pub fn t_see(s: &mut Session, a: &Args) -> Result<Output> {
     })
 }
 
+/// What hurt the bot's hero most, in percent of it all, and what felled them how often.
+pub(crate) fn hurts(stats: &pav_core::arpg::bot::BotStats) -> (Value, Value) {
+    let all: f32 = stats.hurt_by.values().sum::<f32>().max(1.0);
+    let mut by: Vec<_> = stats.hurt_by.iter().map(|(k, v)| (k.clone(), (v / all * 100.0).round() as i64)).collect();
+    by.sort_by_key(|(_, share)| -share);
+    let most: Vec<String> = by.into_iter().filter(|b| b.1 > 0).take(8).map(|(k, share)| format!("{share}% {k}")).collect();
+    let mut fell: Vec<_> = stats.fell_to.iter().collect();
+    fell.sort_by_key(|(_, n)| -(**n as i64));
+    (json!(most), fell.into_iter().take(12).map(|(k, n)| (k.clone(), json!(n))).collect::<serde_json::Map<_, _>>().into())
+}
+
 /// The bot plays down through the levels: each finished level is a row.
 pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
     let from = get_u64(a, "from", 0)? as u32;
@@ -338,6 +349,8 @@ pub fn t_campaign(s: &mut Session, a: &Args) -> Result<Output> {
             "deaths": g.hero.deaths,
             "kills": g.hero.kills,
         },
+        "hurt_by": hurts(&bot.stats).0,
+        "fell_to": hurts(&bot.stats).1,
         "game_minutes": round3((bot.stats.ticks as f64 / hz / 60.0) as f32),
         "wall_seconds": round3(t0.elapsed().as_secs_f32()),
     })))

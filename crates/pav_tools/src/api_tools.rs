@@ -18,6 +18,7 @@ const MODULES: &[&str] = &[
     "games/screen",
     "games/players",
     "games/sets",
+    "games/carry",
     "input",
     "entity",
     "frame",

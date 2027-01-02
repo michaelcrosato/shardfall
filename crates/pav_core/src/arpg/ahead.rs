@@ -73,12 +73,19 @@ impl Ahead {
             Kind::World(w) => w.state.entities.get(v).map(|v| (v.id, v.pos, v.rot)),
             Kind::Hero(_) => None,
         });
+        let has = match &self.kind {
+            Kind::World(w) => {
+                w.carried_by(self.id).filter_map(|i| w.state.entities.get(i)).map(|e| (e.id, e.pos, e.rot)).collect()
+            }
+            Kind::Hero(_) => Vec::new(),
+        };
         Pose {
             pos: e.pos,
             feet_offset: c.map_or(0.0, |c| c.height() * 0.5),
             state: c.map(|c| c.anim).unwrap_or_default(),
             rig: c.and_then(|c| c.rig.as_ref()).map(|r| r.view()),
             ride,
+            has,
         }
     }
 }
@@ -92,6 +99,8 @@ pub struct Pose {
     pub rig: Option<RigView>,
     /// The vehicle it drives, and where that is.
     pub ride: Option<(EntityId, glam::Vec3, glam::Quat)>,
+    /// What it carries (`Sim::carry`), and where that is.
+    pub has: Vec<(EntityId, glam::Vec3, glam::Quat)>,
 }
 
 impl Pose {
@@ -112,7 +121,18 @@ impl Pose {
                 (Some(a), Some(b)) if a.0 == b.0 => Some((b.0, a.1.lerp(b.1, t), a.2.slerp(b.2, t))),
                 _ => o.ride,
             },
+            has: {
+                let was = |id| self.has.iter().find(|h| h.0 == id);
+                o.has.iter().map(|b| was(b.0).map_or(*b, |a| (b.0, a.1.lerp(b.1, t), a.2.slerp(b.2, t)))).collect()
+            },
         }
+    }
+
+    /// The whole of it somewhere else, by so much.
+    pub fn moved(mut self, by: glam::Vec3) -> Pose {
+        self.pos += by;
+        self.ride.iter_mut().chain(&mut self.has).for_each(|o| o.1 += by);
+        self
     }
 
     /// The frame's object `of` standing so.
@@ -127,10 +147,12 @@ impl Pose {
         o
     }
 
-    /// The vehicle it drives standing so, of the frame's object `of`.
-    pub fn ride_object(&self, of: &RenderObject) -> Option<RenderObject> {
-        let (_, pos, rot) = self.ride.filter(|r| r.0 == of.id)?;
-        Some(RenderObject { pos, rot, ..of.clone() })
+    /// The vehicle it drives and what it carries standing so, of the frame's objects.
+    pub fn things<'a>(&'a self, of: &'a [RenderObject]) -> impl Iterator<Item = RenderObject> + 'a {
+        self.ride.iter().chain(&self.has).filter_map(|(id, pos, rot)| {
+            let o = of.iter().find(|o| o.id == *id)?;
+            Some(RenderObject { pos: *pos, rot: *rot, ..o.clone() })
+        })
     }
 }
 
