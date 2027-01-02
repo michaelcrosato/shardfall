@@ -1161,7 +1161,8 @@ impl App {
             return true;
         }
         let now = Instant::now();
-        let dt = self.round_at.map_or(0.0, |t| (now - t).as_secs_f32()).min(0.25);
+        // (Out of sight a page is called once a second: a round goes by the clock all the same.)
+        let dt = self.round_at.map_or(0.0, |t| (now - t).as_secs_f32()).min(2.0);
         self.round_at = Some(now);
         host.pump();
         let (_, curr, _, _) = host.frames();
@@ -3230,6 +3231,7 @@ fn round_frame(
     if round.info.is_none() && !crate::hub::waiting() && !crate::hub::active() {
         // No hub answered after all: play on as usual.
         *slot = None;
+        host.set_control(|c| c.on_time = false);
         return true;
     }
     let out = round.update(curr, dt);
@@ -3261,7 +3263,7 @@ fn round_frame(
         *scene_name = c.scene().into();
         round.built();
     }
-    host.set_control(|c| c.paused = out.hold);
+    host.set_control(|c| (c.paused, c.on_time) = (out.hold, !out.hold));
     let playing = round.phase == crate::round::Phase::Playing;
     let depth = round.standing.0;
     if let Some(c) = round.coop.as_mut() {

@@ -56,6 +56,12 @@ impl Sim {
         self.state.carried.iter().filter(move |(_, c)| c.by == who).map(|(i, _)| *i)
     }
 
+    /// What somebody rides and carries.
+    pub fn holds(&self, who: EntityId) -> Vec<EntityId> {
+        let ride = self.state.entities.get(who).and_then(|e| e.character.as_ref()).and_then(|c| c.riding);
+        ride.into_iter().chain(self.carried_by(who)).collect()
+    }
+
     /// Everything that is carried is where its carrier is. What they had who are no more lies on the ground.
     pub(crate) fn hold_carried(&mut self) {
         let all: Vec<(EntityId, Carried)> = self.state.carried.iter().map(|(i, c)| (*i, *c)).collect();
