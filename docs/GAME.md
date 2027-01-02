@@ -151,7 +151,7 @@ Five settings in the pause menu (`Hardness`): foes at 50%, 100%, 160%, 250% and 
 are at Normal. The tuning panel's `difficulty.*` multiplies on top, for trying things out.
 
 Whatever it is set to, a monster's blow can be seen coming: each is marked on the ground where it will land, and one that a monster has from the
-heroes' skills takes half a second at least (`skills::WARNING`). `campaign` tells what hurt the bot's hero and what felled them: what shows up
+heroes' skills takes half a second at least, a heavy one longer (`skills::warning`). `campaign` tells what hurt the bot's hero and what felled them: what shows up
 there more than its share is the next thing to look at.
 
 ## Sound

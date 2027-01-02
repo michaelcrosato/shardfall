@@ -172,8 +172,14 @@ impl Bot {
                     )
                 }
             };
-            if inside && t.progress > 0.35 && hero.dodge_cd <= 0.0 {
+            if inside && t.progress > 0.35 {
                 let a = away.normalize_or(Vec3::X);
+                // (With the roll not ready yet, a step out of it, as anybody would.)
+                if hero.dodge_cd > 0.0 {
+                    let a = steer(sim, me, a, 1.2);
+                    f.move_dir = Vec2::new(a.x, a.z);
+                    return f;
+                }
                 f.move_dir = Vec2::new(a.x, a.z);
                 f.pressed |= buttons::DODGE;
                 f.held |= buttons::DODGE;

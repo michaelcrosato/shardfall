@@ -427,6 +427,40 @@ fn one_more_missile_is_no_worse() {
     }
 }
 
+/// A fissure strikes whoever stands in its way once, wherever on it, and nobody beside its mark.
+#[test]
+fn a_wave_strikes_once() {
+    let d = data();
+    for along in 0..14 {
+        for (aside, struck) in [(0.0, 1), (1.6, 1), (1.85, 0)] {
+            let mut sim = arena(5);
+            let feet = hero_feet(&sim);
+            let mut g = sim.state.game.take().unwrap();
+            let at = feet + Vec3::new(1.0 + along as f32 * 0.83, 0.0, aside);
+            let f = d.family("ghoul").unwrap();
+            let id = pav_core::arpg::spawn_spec_into(&mut sim, &mut g, &f.spec(), 20, Rarity::Normal, at, 50).unwrap();
+            let a = g.actors.get_mut(&id).unwrap();
+            (a.brain, a.life, a.sheet.life_max, a.radius) = (None, 1e6, 1e6, 0.42);
+            let hero = g.hero_id.unwrap();
+            let h = g.actors.get_mut(&hero).unwrap();
+            (h.mana, h.sheet.mana_max, h.sheet.area) = (1e4, 1e4, 1.0);
+            let quake = d.skill_id("earthsplitter").unwrap();
+            assert!(pav_core::arpg::skills::try_cast(&mut g, &mut sim, hero, quake, feet + Vec3::X * 5.0));
+            sim.state.game = Some(g);
+            let (mut blows, mut was) = (0, 1e6);
+            for _ in 0..120 {
+                sim.step(&InputFrame::default());
+                let now = game(&sim).actors[&id].life;
+                // (What bleeds from then on is no blow.)
+                blows += (now < was - 1.0) as u32;
+                was = now;
+            }
+            let now = sim.feet(id).unwrap() - feet;
+            assert_eq!(blows, struck, "{along} along, {aside} m aside: put at {}, now at {now}", at - feet);
+        }
+    }
+}
+
 /// Whatever a monster does is marked where it will land, and comes late enough to be stepped out of: what it has from the
 /// heroes' skills no sooner than half a second after.
 #[test]
@@ -445,7 +479,9 @@ fn every_blow_can_be_seen_coming() {
         let a = &g.actors[&id];
         let c = a.cast.as_ref().unwrap();
         assert!(skills::telegraph(a, c, at).is_some(), "{} is not marked", s.key);
-        assert!(c.hit_at >= if s.telegraph { 0.33 } else { 0.5 } && c.dur > c.hit_at, "{}: {} s", s.key, c.hit_at);
+        // (The heavier, the longer: a cleave takes three quarters of a second.)
+        let least = if s.telegraph { 0.33 } else { (0.34 + 0.22 * s.effect).clamp(0.49, 0.99) };
+        assert!(c.hit_at >= least && c.dur > c.hit_at, "{}: {} s", s.key, c.hit_at);
     }
 }
 

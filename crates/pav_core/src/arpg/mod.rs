@@ -167,6 +167,9 @@ pub struct Game {
     pub actors: BTreeMap<EntityId, Actor>,
     pub shots: Vec<Shot>,
     pub effects: Vec<Effect>,
+    /// Whom a wave has struck (`Behavior::Wave`): which one, by who sent it and how old it is now.
+    #[serde(default)]
+    pub(crate) struck: Vec<(EntityId, (Option<EntityId>, f32))>,
     pub floaters: Vec<Floater>,
     /// Hit-stop (seconds of near-frozen time left) and screen shake (decaying strength).
     pub hitstop: f32,
@@ -275,6 +278,7 @@ impl Game {
             actors: BTreeMap::new(),
             shots: Vec::new(),
             effects: Vec::new(),
+            struck: Vec::new(),
             floaters: Vec::new(),
             hitstop: 0.0,
             shake: 0.0,
@@ -456,6 +460,7 @@ impl Sim {
         g.actors.clear();
         g.shots.clear();
         g.effects.clear();
+        g.struck.clear();
         g.floaters.clear();
         g.loot.clear();
         g.gold.clear();
