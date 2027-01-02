@@ -38,6 +38,11 @@ pub const SEATS: usize = 4;
 const HASH_EVERY: u32 = 120;
 /// Ticks without a word from a player after which their hero does nothing (half a second).
 const SILENT: u32 = 30;
+/// So many of a player's inputs the host has not heard of (a second and a quarter) are what they did while the line was
+/// down: that is over, and they go on with the last few. (A packet holds twenty or so: behind by more, they would stay
+/// behind for good.)
+const STALE: u32 = 75;
+const LAST_FEW: u32 = 12;
 /// A message that carries a piece of a world says so where others have the tick of a hash; the seconds between two
 /// worlds sent, at least.
 const WORLD: u32 = u32::MAX;
@@ -53,12 +58,20 @@ const FRESH: u32 = 6;
 const CATCH_UP: usize = 9_000;
 
 /// One tick of the world: each seat's input (in seat order), how many of that player's own
-/// inputs it used, and the seats whose heroes leave at it (bits).
+/// inputs it used (up to 3) and how many more it let go (`STALE`), and the seats whose heroes leave at it (bits).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tick {
     pub inputs: [InputFrame; SEATS],
     pub used: [u8; SEATS],
+    pub over: [u8; SEATS],
     pub gone: u8,
+}
+
+impl Tick {
+    /// So many of a player's inputs are behind them with this tick.
+    fn spent(&self, seat: usize) -> u32 {
+        (self.used[seat] + self.over[seat]) as u32
+    }
 }
 
 /// What every copy does to its world for a tick.
@@ -75,10 +88,14 @@ fn apply(sim: &mut Sim, seats: &[u32], t: &Tick) {
 fn put_tick(w: &mut Writer, t: &Tick, before: &Tick, seats: usize) {
     let new: Vec<bool> = (0..seats).map(|k| t.inputs[k] != carried(&before.inputs[k])).collect();
     let mask = new.iter().enumerate().fold(0u8, |m, (k, n)| m | (*n as u8) << k);
-    w.u8(mask | if t.gone != 0 { 0x10 } else { 0 });
+    let over = t.over.iter().any(|o| *o > 0);
+    w.u8(mask | if t.gone != 0 { 0x10 } else { 0 } | if over { 0x20 } else { 0 });
     w.u8((0..seats).fold(0, |u, k| u | (t.used[k] & 3) << (2 * k)));
     if t.gone != 0 {
         w.u8(t.gone);
+    }
+    if over {
+        t.over[..seats].iter().for_each(|o| w.u8(*o));
     }
     for k in (0..seats).filter(|k| new[*k]) {
         put_input(w, &t.inputs[k], &before.inputs[k]);
@@ -91,6 +108,9 @@ fn get_tick(r: &mut Reader, before: &Tick, seats: usize) -> Tick {
     let used = r.u8();
     if mask & 0x10 != 0 {
         t.gone = r.u8();
+    }
+    if mask & 0x20 != 0 {
+        t.over[..seats].iter_mut().for_each(|o| *o = r.u8());
     }
     for k in 0..seats {
         t.used[k] = used >> (2 * k) & 3;
@@ -116,6 +136,8 @@ struct Remote {
     waiting: BTreeMap<u32, InputFrame>,
     next: u32,
     last: InputFrame,
+    /// The first input they still stand by.
+    from: u32,
     /// How many are kept waiting to ride out late packets, and ticks since they last ran out.
     cushion: f32,
     /// Every tick before this one has reached them.
@@ -200,6 +222,7 @@ impl Host {
         }
         m.have = m.have.max(have.min(self.tick));
         m.astray = astray;
+        m.from = m.from.max(first);
         for (n, i) in inputs.into_iter().enumerate() {
             let n = first + n as u32;
             if n >= m.next && n < m.next + 600 {
@@ -210,7 +233,13 @@ impl Host {
 
     /// The next of a player's inputs for a tick: usually one, two when they have piled up, none
     /// when they are late (what they last did goes on).
-    fn take(m: &mut Remote) -> (InputFrame, u8) {
+    fn take(m: &mut Remote) -> (InputFrame, u8, u8) {
+        // (They go on from a later one: `STALE`.)
+        let gone = m.from.saturating_sub(m.next).min(200) as u8;
+        if gone > 0 {
+            m.next += gone as u32;
+            m.waiting = m.waiting.split_off(&m.next);
+        }
         let mut ready = 0;
         while ready < 12 && m.waiting.contains_key(&(m.next + ready)) {
             ready += 1;
@@ -222,7 +251,7 @@ impl Host {
             // (What they held goes on over a late packet, not over a break: they may have let go long ago.)
             m.silent += 1;
             m.last = if m.silent <= SILENT { carried(&m.last) } else { InputFrame::default() };
-            return (m.last, 0);
+            return (m.last, 0, gone);
         }
         m.silent = 0;
         m.cushion = (m.cushion - 0.004).max(2.0);
@@ -237,7 +266,7 @@ impl Host {
             used += 1;
         }
         m.last = i;
-        (i, used)
+        (i, used, gone)
     }
 
     /// Runs the ticks that are due and shows the last two; returns how far the clock is into
@@ -255,7 +284,7 @@ impl Host {
                     let i = quantized(input);
                     t.inputs[seat] = if k == 0 { i } else { carried(&i) };
                 } else {
-                    (t.inputs[seat], t.used[seat]) = Self::take(m);
+                    (t.inputs[seat], t.used[seat], t.over[seat]) = Self::take(m);
                 }
             }
             apply(sim, &self.seats, &t);
@@ -432,8 +461,14 @@ pub struct Guest {
     /// many the ticks run have used, and the ticks come.
     mine: VecDeque<InputFrame>,
     mine_from: u32,
+    /// The first of them that still counts (`STALE`).
+    from: u32,
     used: u32,
     heard: u32,
+    /// When the host last used one of them, as far as is known here.
+    heard_at: f64,
+    /// The world went on without some of them: the hero is taken from it again.
+    let_go: bool,
     clock: f64,
     /// The player's own hero, ahead of the world: as it was a tick ago and is now, where it was
     /// after each input, and how much of a correction is still to slide over.
@@ -461,8 +496,9 @@ pub struct Guest {
 
 /// The least and the most a guest's world is behind the newest tick it has.
 const CUSHION: (f64, f64) = (4.0, 16.0);
-/// Further ahead than this the player's hero waits for the host.
-const AHEAD_MOST: usize = 100;
+/// Further ahead than this (a second) the player's hero waits for the host: with the line down they don't get so far that
+/// it shows when it is back.
+const AHEAD_MOST: usize = 60;
 
 impl Guest {
     pub fn new(seats: Vec<u32>, me: Option<u32>) -> Self {
@@ -507,7 +543,8 @@ impl Guest {
             self.waiting.entry(at).or_insert(t);
         }
         while let Some(t) = self.waiting.get(&self.have) {
-            self.heard += self.me.map_or(0, |m| t.used[m] as u32);
+            let spent = self.me.map_or(0, |m| t.spent(m));
+            (self.heard, self.heard_at) = (self.heard + spent, if spent > 0 { self.time } else { self.heard_at });
             self.have += 1;
         }
         while self.mine_from < self.heard && !self.mine.is_empty() && self.mine_from < self.used {
@@ -571,7 +608,8 @@ impl Guest {
             let Some(t) = self.waiting.remove(&self.run) else { break };
             apply(sim, &self.seats, &t);
             self.run += 1;
-            self.used += self.me.map_or(0, |m| t.used[m] as u32);
+            self.used += self.me.map_or(0, |m| t.spent(m));
+            self.let_go |= self.me.is_some_and(|m| t.over[m] > 0);
             if self.desync {
                 self.since.push_back((self.run - 1, t));
             }
@@ -604,7 +642,9 @@ impl Guest {
         let feet = self.now.as_ref().map(|p| p.pos - Vec3::Y * p.feet_offset);
         let own = events[first..].iter().filter(|e| feet.is_some_and(|f| e.of_mover(f)));
         self.made.extend(own.map(|e| (discriminant(e), self.time)));
-        self.slip *= (-dt as f32 * 11.0).exp();
+        // (A long way, after a break in the line, is no leap either.)
+        let pace = if self.slip.length() > 3.0 { 5.0 } else { 11.0 };
+        self.slip *= (-dt as f32 * pace).exp();
         self.play.fract() as f32
     }
 
@@ -634,7 +674,8 @@ impl Guest {
         // (Behind the host's world: what was to come before it has been.)
         while self.run < at {
             let Some(t) = self.waiting.remove(&self.run) else { break };
-            self.used += self.me.map_or(0, |m| t.used[m] as u32);
+            self.used += self.me.map_or(0, |m| t.spent(m));
+            self.let_go |= self.me.is_some_and(|m| t.over[m] > 0);
             self.run += 1;
         }
         self.play = self.play.max(at as f64);
@@ -653,6 +694,8 @@ impl Guest {
         };
         // Does the world, having used the same inputs, have the hero where it was then?
         let mut agrees = self.hero.as_ref().is_some_and(|h| h.id == id && h.dead() == dead);
+        let broken = std::mem::take(&mut self.let_go);
+        agrees &= !broken;
         if agrees && moved && self.used > 0 {
             while self.trail.front().is_some_and(|t| t.0 + 1 < self.used) {
                 self.trail.pop_front();
@@ -681,7 +724,7 @@ impl Guest {
             self.step_ahead(sim, start..last, &mut Vec::new());
             self.step_ahead(sim, last..total, events);
             self.slip = match (shown, &self.now) {
-                (Some(s), Some(n)) if s.distance(n.pos) < 3.0 => s - n.pos,
+                (Some(s), Some(n)) if s.distance(n.pos) < if broken { 9.0 } else { 3.0 } => s - n.pos,
                 _ => Vec3::ZERO,
             };
             if start == total {
@@ -717,7 +760,12 @@ impl Guest {
 
     /// What goes out this frame: what has come, and this player's inputs the host may lack.
     pub fn send(&mut self, dt: f64) -> Vec<Out> {
-        let from = self.heard.max(self.mine_from);
+        let (total, heard) = (self.mine_from + self.mine.len() as u32, self.heard.max(self.mine_from));
+        let down = self.time - self.heard_at > 1.0 && self.heard > 0;
+        if down || total.saturating_sub(heard.max(self.from)) > STALE {
+            self.from = self.from.max(total.saturating_sub(LAST_FEW));
+        }
+        let from = heard.max(self.from);
         (0..self.pace.due(dt, SHARED))
             .map(|_| {
                 let mut w = Writer::default();
@@ -859,6 +907,53 @@ mod tests {
 
     fn seat_places(sim: &Sim, seats: &[u32]) -> BTreeMap<u32, Vec3> {
         seats.iter().filter_map(|s| Some((*s, sim.feet(sim.character_of(*s)?)?))).collect()
+    }
+
+    /// Three seconds in which nothing of a guest's gets through: their hero waits after a second of it, goes on soon after
+    /// the line is back, and is nowhere else from one picture to the next.
+    #[test]
+    fn a_break_in_the_line_is_over_when_it_is_over() {
+        let seats = [0u32, 1];
+        let (mut host, mut guest) = (Host::new(seats.to_vec(), Some(0)), Guest::new(seats.to_vec(), Some(1)));
+        let mut sims = [build("shardfall", &seats), build("shardfall", &seats)];
+        let mut net = Net::new(5);
+        let (cut, back) = (6.0, 9.0);
+        let mut track: Vec<(f64, Vec3)> = Vec::new();
+        for n in 0..60 * 14 {
+            let now = n as f64 / 60.0;
+            let dt = 1.0 / 60.0;
+            net.arrived(now, 0).into_iter().for_each(|(_, text)| host.message(&text, 1));
+            net.arrived(now, 1).into_iter().for_each(|(_, text)| guest.message(&text));
+            // (Walking round and round, and nothing else.)
+            let a = now as f32 * 0.9;
+            let input = InputFrame { move_dir: Vec2::new(a.cos(), a.sin()), ..Default::default() };
+            host.frame(&mut sims[0], dt, &InputFrame::default(), &mut |_| {});
+            guest.frame(&mut sims[1], dt, &input, &mut |_| {}, &mut Vec::new());
+            for o in host.send(dt) {
+                net.send(now, 0, 1, &o);
+            }
+            for o in guest.send(dt) {
+                if !(cut..back).contains(&now) {
+                    net.send(now, 1, 0, &o);
+                }
+            }
+            if let Some(h) = guest.hero() {
+                track.push((now, h.pos));
+            }
+        }
+        let step = |from: f64, to: f64| {
+            let of = track.windows(2).filter(|w| w[0].0 >= from && w[1].0 < to);
+            of.map(|w| w[0].1.distance(w[1].1)).collect::<Vec<f32>>()
+        };
+        let (stood, went) = (step(7.3, back), step(back + 0.6, 14.0));
+        assert!(stood.iter().filter(|d| **d < 0.005).count() > stood.len() * 9 / 10, "they wait for the host");
+        // (Now and then they slide along a wall.)
+        let still = went.iter().filter(|d| **d < 0.005).count();
+        assert!(still < 40, "and go on: {still} pictures of {} the same as the last", went.len());
+        let behind = guest.mine_from + guest.mine.len() as u32 - guest.used;
+        assert!(behind < 45, "{behind} inputs behind five seconds later");
+        let most = step(3.0, 14.0).into_iter().fold(0.0, f32::max);
+        assert!(most < 0.75, "{most} m from one picture to the next");
     }
 
     /// Plays `secs` of a round with two guests at their own frame rates over a poor network.

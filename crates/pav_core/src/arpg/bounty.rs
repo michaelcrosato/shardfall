@@ -144,7 +144,10 @@ impl Game {
             self.drop_item(sim, item, at, events);
         }
         events.push(SimEvent::sound("loot.unique", at));
-        self.say(crate::t!("bounty.done", what = b.what()), 3.0);
+        // (To everybody at this screen, in its turn: it stays to be told where the deed led them.)
+        let done = crate::t!("bounty.done", what = b.what());
+        self.party.iter_mut().for_each(|m| m.words.push_back((done.clone(), 3.0)));
+        self.tell(done, 3.0);
     }
 
     /// Deals the first one, when a hero arrives without.

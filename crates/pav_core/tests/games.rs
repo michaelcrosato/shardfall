@@ -262,6 +262,17 @@ body = "dynamic"
     assert_eq!((sim.set(), sim.state_hash()), ("cellar", hash));
     assert!(sim.rewind_to(end));
     assert_eq!((sim.set(), sim.state_hash()), ("cellar", last));
+    // A place that sleeps is part of the world: two that differ only there are two worlds, and nobody is told they are one.
+    let kept = sim.state_bytes().unwrap();
+    let left = |sim: &mut Sim, by: f32| {
+        sim.load_bytes(&kept).unwrap();
+        let at = sim.feet(keeper).unwrap();
+        sim.set_position(keeper, at + Vec3::X * by);
+        assert!(sim.enter_set("starter", ""));
+        sim.state_hash()
+    };
+    assert_eq!(left(&mut sim, 0.5), left(&mut sim, 0.5));
+    assert_ne!(left(&mut sim, 0.5), left(&mut sim, 0.0));
 }
 
 #[test]

@@ -5,6 +5,7 @@
 # A sound:
 #   volume   vary = semitones each playing differs by (0.6)   takes = different noises (3)
 #   wet = share sent through the reverb (0.15)   most = at once (6)
+#   over = how far everything else steps back as it begins, 0 to 1 (0): what has to be heard in any fight
 #   layer = [ {..}, {..} ]   played together:
 #     wave      sine triangle saw square noise fm pluck voice
 #     freq      Hz, or [from, to]; left out in an instrument: the note's own pitch, times `ratio`
@@ -145,6 +146,7 @@ layer = [{ wave = "square", freq = [300, 150], duty = 0.3, decay = 0.25, volume 
 vary = 0
 layer = [{ wave = "square", freq = 880, decay = 0.14, volume = 0.08, cutoff = 2600 }]
 [sound.course.finish]
+over = 0.5
 vary = 0
 wet = 0.3
 layer = [
@@ -347,6 +349,7 @@ layer = [{ wave = "sine", freq = [520, 390], decay = 0.08, volume = 0.10 }]
 wet = 0.35
 layer = [{ wave = "fm", freq = 1318, fm = [2, 0.8, 0.12], decay = 0.35, volume = 0.10 }]
 [sound.loot.rare]
+over = 0.35
 vary = 0
 wet = 0.5
 layer = [
@@ -354,6 +357,7 @@ layer = [
   { wave = "fm", freq = 2093, fm = [2, 0.9, 0.25], delay = 0.09, decay = 1.1, volume = 0.11 },
 ]
 [sound.loot.unique]
+over = 0.5
 vary = 0
 wet = 0.6
 layer = [
@@ -370,6 +374,7 @@ layer = [
   { wave = "noise", decay = 0.03, volume = 0.06, cutoff = 3000 },
 ]
 [sound.potion]
+over = 0.5
 vary = 0.4
 layer = [
   { wave = "sine", freq = [300, 560], glide = 0.08, decay = 0.1, volume = 0.18 },
@@ -378,6 +383,7 @@ layer = [
   { wave = "fm", freq = 1046, fm = [2, 0.6, 0.2], delay = 0.3, decay = 0.5, volume = 0.05 },
 ]
 [sound.level_up]
+over = 0.5
 vary = 0
 takes = 1
 wet = 0.5
@@ -822,30 +828,35 @@ layer = [
 
 # --- the heroes: a blow that hurts, and the last one
 [sound.hurt]
+over = 0.55
 vary = 1.5
 takes = 3
 wet = 0.12
 most = 1
 layer = [{ wave = "voice", say = "hau", freq = [205, 132], size = 1.0, growl = 0.25, breath = 0.3, attack = 0.006, decay = 0.26, volume = 0.95, cutoff = 5200 }]
 [sound.hurt.kestrel]
+over = 0.55
 vary = 1.5
 takes = 3
 wet = 0.12
 most = 1
 layer = [{ wave = "voice", say = "heu", freq = [180, 118], size = 1.05, growl = 0.4, breath = 0.25, attack = 0.006, decay = 0.24, volume = 1.0, cutoff = 4800 }]
 [sound.hurt.ysolde]
+over = 0.55
 vary = 1.5
 takes = 3
 wet = 0.12
 most = 1
 layer = [{ wave = "voice", say = "hae", freq = [350, 236], size = 0.86, growl = 0.15, breath = 0.3, attack = 0.006, decay = 0.26, volume = 0.95, cutoff = 6000 }]
 [sound.death]
+over = 0.6
 vary = 0.8
 takes = 2
 wet = 0.25
 most = 1
 layer = [{ wave = "voice", say = "aaaouh", freq = [190, 84], size = 1.0, growl = 0.3, breath = 0.45, attack = 0.01, decay = 0.2, sustain = 0.6, hold = 0.25, release = 0.45, volume = 0.46, cutoff = 4800 }]
 [sound.death.ysolde]
+over = 0.6
 vary = 0.8
 takes = 2
 wet = 0.25

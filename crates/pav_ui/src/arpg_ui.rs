@@ -480,6 +480,25 @@ fn fitted(p: &egui::Painter, line: &str, font: FontId, width: f32) -> FontId {
     FontId { size: font.size * k.clamp(0.5, 1.0), ..font }
 }
 
+/// How far down the block in the top left goes (the place, the goal, the bounty, what is special here): friends' cards go
+/// under it.
+pub fn card_end(screen: Rect, g: &GameFrame, touch: bool) -> f32 {
+    let (k, m) = touch_scale(screen);
+    let bounty = g.hero.as_ref().is_some_and(|h| h.bounty.is_some()) as usize;
+    match (&g.level, touch) {
+        (Some(l), false) => {
+            let special = if l.time < 40.0 { l.mechanics.len() } else { 0 };
+            screen.top() + 92.0 + 19.0 * (bounty + l.omen.is_some() as usize) as f32 + 18.0 * special as f32
+        }
+        (Some(l), true) => {
+            let sealed = !l.exit_open && !l.boss_name.is_empty() && g.boss.is_none();
+            screen.top() + m + (64.0 + 15.0 * (bounty + sealed as usize) as f32) * k
+        }
+        (None, false) => screen.top() + 78.0,
+        (None, true) => screen.top() + m + 66.0 * k,
+    }
+}
+
 /// What the HUD has of a screen without touch: the names of places keep out of it.
 pub(crate) fn covers(screen: Rect, g: &GameFrame) -> Vec<Rect> {
     let mut all = vec![Rect::from_min_max(screen.center_bottom() - EVec2::new(HUD_WIDTH * 0.5, 118.0), screen.max)];

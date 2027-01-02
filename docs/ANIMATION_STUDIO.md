@@ -172,7 +172,7 @@ All tools work through MCP, the live bridge, and the headless CLI.
 |---|---|---|
 | `create` | `name`, `duration`, `loop` | New clip with neutral start and end poses |
 | `copy` | `name`, `from` | Copy of an existing `SET/Clip`, with source credits |
-| `inspect` | `name` | Full clip data, legend, source, revision, and history counts |
+| `inspect` | `name`, `detail` | Length, key times, channels, source, revision and history counts; `detail=clip` every key and the legend (what `replace` takes), `detail=text` the same as text, `detail=full` all. Edits answer in brief as well |
 | `key` | `name`, `time`, `pose` | Insert or replace a key; `{}` inserts the sampled pose |
 | `delete_key` | `name`, `time` | Remove the key at that stored time |
 | `replace` | `name`, `clip` | Replace complete clip data and retain its source information |

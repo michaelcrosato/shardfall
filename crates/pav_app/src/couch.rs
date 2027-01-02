@@ -86,9 +86,10 @@ impl Couch {
         let mut said = Vec::new();
         let game = now.game.as_deref();
         let most = seats(now);
-        // Out of the game, or a controller unplugged: those players leave.
+        // Out of the game, into one with fewer seats, or a controller unplugged: those players leave.
+        let room = |p: &&Local| most > 1 && p.seat < most;
         let gone: Vec<u32> =
-            self.players.iter().filter(|p| most < 2 || !pads.iter().any(|x| x.id == p.pad)).map(|p| p.seat).collect();
+            self.players.iter().filter(|p| !room(p) || !pads.iter().any(|x| x.id == p.pad)).map(|p| p.seat).collect();
         for seat in gone {
             self.remove(seat, host);
             said.push(pav_core::t!("couch.left", player = seat as i64 + 1));
@@ -219,17 +220,26 @@ impl Couch {
     }
 
     /// Each local player's name over their character, in Shardfall their card too (top left,
-    /// under the hero's line); the waiting controllers' "join" prompt.
-    pub fn hud(&self, ctx: &egui::Context, now: &RenderFrame, proj: &pav_ui::arpg_ui::Projector, style: PadStyle, allowed: bool) {
+    /// under the place and the goal); the waiting controllers' "join" prompt.
+    pub fn hud(
+        &self,
+        ctx: &egui::Context,
+        now: &RenderFrame,
+        proj: &pav_ui::arpg_ui::Projector,
+        style: PadStyle,
+        allowed: bool,
+        touch: bool,
+    ) {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("couch")));
         let screen = ctx.content_rect();
+        let cards = now.game.as_deref().map_or(54.0, |g| pav_ui::arpg_ui::card_end(screen, g, touch));
         // (In a split screen each has a picture of their own, and no name over themselves.)
         for (k, pl) in self.players.iter().enumerate().filter(|_| now.beside.is_empty()) {
             let color = crate::round::seat_color(pl.seat);
             let name = pav_core::t!("couch.player", player = pl.seat as i64 + 1);
             let actor = now.game.as_ref().and_then(|g| hero_id(g, pl.seat).and_then(|id| g.actors.iter().find(|a| a.id == id)));
             if let Some(a) = actor {
-                let top = egui::pos2(14.0, 54.0 + k as f32 * 40.0);
+                let top = egui::pos2(14.0, cards + k as f32 * 40.0);
                 p.circle_filled(top + egui::vec2(8.0, 10.0), 7.0, color);
                 p.text(
                     top + egui::vec2(22.0, 0.0),
@@ -461,6 +471,23 @@ mod tests {
         frame(&mut couch, &[Pad::Cross], &[]);
         let up = host.query(|sim| sim.play().unwrap().status(sim)["up"].clone()).unwrap();
         assert_eq!(up, serde_json::json!([to - 10]), "the stone they were on is turned");
+    }
+
+    /// Into a game with fewer seats come as many as it has; the others' controllers wait to join again.
+    #[test]
+    fn a_smaller_game_takes_whom_it_has_room_for() {
+        let host = SimHost::start(pav_core::Sim::new("town", 1).unwrap());
+        let (mut couch, rig) = (Couch::default(), CameraRig::default());
+        let pads = |tap: &[Pad]| [7, 8, 9].map(|id| ExtraPad { id, taps: tap.to_vec(), state: Default::default() });
+        let now = |host: &SimHost| host.query(|sim| sim.frame()).unwrap();
+        couch.frame(&pads(&[Pad::Cross]), &now(&host), &host, &rig, 1.78, 0.1, true, false);
+        assert_eq!(couch.players.len(), 3);
+        let mut small = now(&host);
+        (small.game, small.hud.play) = (None, Some("starter"));
+        let most = seats(&small);
+        couch.players.push(Local { seat: most, who: "x", pad: 9, leave: 0.0, aim: Vec2::Y });
+        couch.frame(&pads(&[]), &small, &host, &rig, 1.78, 0.1, true, false);
+        assert!(couch.players.iter().all(|p| p.seat < most), "{:?}", couch.players.iter().map(|p| p.seat).collect::<Vec<_>>());
     }
 
     /// Somebody comes in from the menu's page for it, and from no other.

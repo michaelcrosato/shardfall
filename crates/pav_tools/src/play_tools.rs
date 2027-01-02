@@ -228,6 +228,8 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
         "time": round2(s.sim.time()),
         "hud": g.hud(&s.sim),
         "screen": g.screen(&s.sim).read(),
+        // (What was said last, while it is up.)
+        "said": said(&s.sim),
         "score": g.score(&s.sim),
         "status": g.status(&s.sim),
     });
@@ -235,6 +237,12 @@ fn play(s: &mut Session, a: &Args) -> Result<Output> {
         reply["log"] = log.told(hz);
     }
     Ok(Output::Json(reply))
+}
+
+/// What the level says now (`sim.say`): it is up for two and a half seconds.
+fn said(sim: &pav_core::Sim) -> Option<String> {
+    let (words, at) = sim.state.courses.message.as_ref()?;
+    ((sim.state.tick.saturating_sub(*at)) as f32 * sim.dt() < 2.5).then(|| words.clone())
 }
 
 /// What happened in a run, and when: each change of the game's own status, what was heard and said.

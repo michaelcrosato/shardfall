@@ -386,10 +386,15 @@ impl Clock {
                 self.next = now;
             }
         } else if ctl.rewinding {
+            let n = (((now.saturating_duration_since(self.next)).as_secs_f32() / sim.dt()) as u64 + 1).min(8);
             if now >= self.next {
-                self.next = now + Duration::from_secs_f32(sim.dt());
+                // (As many ticks back as have gone by, however few frames there were.)
+                self.next += Duration::from_secs_f32(sim.dt() * n as f32);
+                if now > self.next {
+                    self.next = now;
+                }
                 let oldest = sim.history.oldest_tick().unwrap_or(sim.state.tick);
-                let target = sim.state.tick.saturating_sub(ctl.rewind_speed.max(1) as u64).max(oldest);
+                let target = sim.state.tick.saturating_sub(n * ctl.rewind_speed.max(1) as u64).max(oldest);
                 if target < sim.state.tick && sim.rewind_to(target) {
                     self.rewound = true;
                 }
@@ -536,6 +541,22 @@ mod tests {
         let f = shared.frames.lock().unwrap();
         assert_eq!((f.prev.tick, f.curr.tick, f.curr_at), (2, 3, at));
         assert!((f.curr.player.unwrap() == id) && f.curr.objects.iter().any(|o| o.id == id && (o.pos.x - 1.0).abs() < 0.01));
+    }
+
+    /// Going back goes as far as the time it is held, however few pictures are drawn meanwhile.
+    #[test]
+    fn rewinding_keeps_its_own_time() {
+        let mut sim = Sim::new("starter", 1).unwrap();
+        (0..240).for_each(|_| sim.step(&InputFrame::default()));
+        let shared = shared_for(&mut sim);
+        shared.control.lock().unwrap().rewinding = true;
+        let mut clock = Clock::new();
+        // (A picture every 50 ms: three ticks' time each.)
+        for _ in 0..20 {
+            clock.next -= Duration::from_millis(50);
+            clock.advance(&mut sim, &shared);
+        }
+        assert!((175..=185).contains(&sim.state.tick), "a second back from 240 is {}", sim.state.tick);
     }
 
     #[test]

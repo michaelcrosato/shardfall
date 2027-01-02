@@ -1632,6 +1632,7 @@ impl App {
         };
         {
             let mut i = host.shared.input.lock().unwrap();
+            let waits = *i;
             if game_input {
                 let mut axis = (self.input.move_axis() + intent.move_axis).clamp_length_max(1.0);
                 // A touch screen's assist at the wheel: steering is enough, the car keeps its
@@ -1662,7 +1663,7 @@ impl App {
                     // (R2 and L2 are the bomb and slow walk on foot: not at the wheel.)
                     i.held &= !(pav_core::input::buttons::USE | pav_core::input::buttons::FOCUS);
                 }
-                i.pressed |= pressed;
+                i.pressed = pressed;
                 i.aim = aim;
                 let pad = &self.input.pad;
                 i.raw.left = axis;
@@ -1676,6 +1677,9 @@ impl App {
                     i.raw.taken = taken;
                 }
                 i.raw.menu |= self.game_pause.as_mut().is_some_and(std::mem::take);
+                // (Frames come faster than ticks: what was pressed in the last one is still to be done, as it was meant.)
+                i.as_meant_by(&waits);
+                i.pressed |= waits.pressed;
                 if let Some(t) = self.latency.pending.take() {
                     host.shared.input_stamp.lock().unwrap().get_or_insert(t);
                 }
@@ -2089,7 +2093,7 @@ impl App {
             }
             if crate::couch::seats(&curr) > 1 {
                 let proj = crate::arpg_ui::Projector { vp: view_proj, size: ctx.content_rect().size() };
-                couch.hud(&ctx, &curr, &proj, pad_style, couch_allowed);
+                couch.hud(&ctx, &curr, &proj, pad_style, couch_allowed, touch_ui);
             }
             if let Some(v) = &plaza_view {
                 let proj = crate::arpg_ui::Projector { vp: view_proj, size: ctx.content_rect().size() };
@@ -2132,7 +2136,7 @@ impl App {
             if !menu_open && !hook {
                 crate::guide_ui::pad_note(&ctx, hud_ctx.hud, hud_ctx.tick, hud_ctx.dt, touch_ui.then_some(&mut touch.swipes));
             }
-            crate::hud::course_hud(&ctx, &hud_ctx);
+            pav_ui::course::course_hud(&ctx, hud_ctx.hud, hud_ctx.tick, hud_ctx.dt);
             pav_ui::game_lines(&ctx, hud_ctx.hud);
             let own = pav_ui::screen::Part::first(&ctx, &beside);
             pav_ui::screen::prompts(&ctx, &own, &hud_ctx.hud.prompts);

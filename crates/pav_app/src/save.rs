@@ -73,14 +73,13 @@ impl Slot {
         kept
     }
 
-    /// Keeps `text` where something may lie that can't be read: that is put aside first, under another name.
-    fn put_over(&self, text: &str) -> bool {
-        let broken = self.get().filter(|t| serde_json::from_str::<serde_json::Value>(t).map_or(true, |v| !v.is_object()));
-        if let Some(old) = broken {
-            log::warn!("{} can't be read: it is kept as {0}_unread", self.0);
-            Slot(format!("{}_unread", self.0).into()).put(&old);
+    /// Where a record goes, and is read from: here, or beside it while something lies here that can't be read. (Nobody was
+    /// asked whether that may go.)
+    fn readable(&self, reads: fn(&str) -> bool) -> Slot {
+        match self.get() {
+            Some(t) if !reads(&t) => Slot(format!("{}_2", self.0).into()),
+            _ => self.clone(),
         }
-        self.put(text)
     }
 
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
@@ -268,7 +267,7 @@ pub fn save_from(sim: &pav_core::Sim) {
     if let Some((key, Some(v))) = sim.play().map(|g| (g.key(), g.keep())) {
         let (new, mut last) = ((key.to_string(), v.to_string()), LAST.lock().unwrap());
         if *last != new {
-            kept(key).put_over(&new.1);
+            kept(key).readable(is_object).put(&new.1);
             *last = new;
         }
     }
@@ -287,13 +286,15 @@ static LAST: Mutex<(String, String)> = Mutex::new((String::new(), String::new())
 /// Puts what was saved into a freshly built game scene: the player's hero, a run's best.
 pub fn restore_into(sim: &mut pav_core::Sim) -> Option<u32> {
     if let Some(g) = &mut sim.state.play {
-        // (Before 2027-01-01 both had the one name.)
-        let text = kept(g.key()).get().or_else(|| Slot(format!("{}_save", g.key()).into()).get());
-        if let Some(v) = text.and_then(|t| serde_json::from_str(&t).ok()) {
+        // (Before 2027-01-01 both had the one name: what is there goes over to its own with the next save.)
+        let text = kept(g.key()).readable(is_object).get();
+        let old = text.is_none();
+        let text = text.or_else(|| Slot(format!("{}_save", g.key()).into()).get());
+        if let Some(v) = text.as_ref().and_then(|t| serde_json::from_str(t).ok()) {
             g.restore(&v);
         }
         // (Opened and left alone, the save stays as it was.)
-        if let Some(v) = g.keep() {
+        if let Some(v) = g.keep().filter(|_| !(old && text.is_some())) {
             *LAST.lock().unwrap() = (g.key().to_string(), v.to_string());
         }
     }
@@ -310,14 +311,22 @@ pub fn restore_into(sim: &mut pav_core::Sim) -> Option<u32> {
 }
 
 pub fn best() -> Best {
-    BEST.get().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    BEST.readable(is_best).get().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn is_best(text: &str) -> bool {
+    serde_json::from_str::<Best>(text).is_ok()
+}
+
+fn is_object(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.is_object())
 }
 
 /// Keeps a run's best (never a lower one over it, nor anything over a newer build's).
 fn keep_best(run: u32) {
     let old = best();
     if run > old.run && old.version <= VERSION {
-        BEST.put_over(&serde_json::to_string(&Best { version: VERSION, run }).unwrap_or_default());
+        BEST.readable(is_best).put(&serde_json::to_string(&Best { version: VERSION, run }).unwrap_or_default());
     }
 }
 
@@ -495,16 +504,19 @@ mod tests {
         let _one = alone();
         let hub: serde_json::Value = serde_json::from_str(include_str!("../../../web/hub.json")).unwrap();
         let carried: Vec<&str> = hub["saves"].as_array().unwrap().iter().filter_map(|s| s.as_str()).collect();
-        assert!([HERO, BEST].iter().all(|s| carried.contains(&&*s.0)) && !carried.contains(&&*PREFS.0));
+        assert!(carried.contains(&"shardfall_save") && carried.contains(&"shardfall_best*") && !carried.contains(&&*PREFS.0));
         page_of("world");
         for g in pav_core::games::GAMES {
-            assert!(carried.contains(&&*kept(g.key).0), "web/hub.json: saves: {}", kept(g.key).0);
+            let name = format!("{}*", kept(g.key).0);
+            assert!(carried.contains(&&*name), "web/hub.json: saves: {name}");
         }
         // One it kept under its old name is still known.
         Slot("starter_save".into()).put(r#"{"best":7.5}"#);
         let mut sim = pav_core::Sim::new("starter", 1).unwrap();
         restore_into(&mut sim);
         assert_eq!(sim.play().unwrap().keep().unwrap()["best"], 7.5);
+        save_from(&sim);
+        assert!(kept("starter").get().is_some_and(|t| t.contains("7.5")), "and is carried from now on");
         page_of("starter");
         assert_eq!(kept("starter").0, "starter_save");
     }
@@ -545,16 +557,19 @@ mod tests {
         assert_eq!(SHELF.with_borrow(|s| s.tries), tries, "nothing changed, nothing written");
     }
 
-    /// What can't be read is left alone until there is something to keep, and then put aside, not lost.
+    /// What can't be read is left alone; what there is to keep from then on is kept beside it.
     #[test]
-    fn a_broken_record_is_put_aside_not_written_over() {
+    fn a_broken_record_is_not_written_over() {
         let _one = alone();
         BEST.put("x");
         assert_eq!(best(), Best::default(), "nothing to go on with, no error");
         keep_best(0);
         assert_eq!(BEST.get().as_deref(), Some("x"), "nothing to keep yet");
         keep_best(4);
-        assert_eq!((best().run, slot("shardfall_best_unread").get().as_deref()), (4, Some("x")));
+        assert_eq!((best().run, BEST.get().as_deref()), (4, Some("x")));
+        BEST.put(r#"{"version":1,"run":"many"}"#);
+        keep_best(6);
+        assert_eq!((best().run, BEST.get().as_deref()), (6, Some(r#"{"version":1,"run":"many"}"#)), "nor one that says nonsense");
         // A game on the hook alike: opened and left alone, what is there stays.
         kept("starter").put("x");
         let mut sim = pav_core::Sim::new("starter", 1).unwrap();
@@ -563,8 +578,10 @@ mod tests {
         assert_eq!(kept("starter").get().as_deref(), Some("x"));
         sim.run_bot(3600);
         save_from(&sim);
-        assert_ne!(kept("starter").get().as_deref(), Some("x"), "a best time to keep");
-        assert_eq!(slot("starter_save_unread").get().as_deref(), Some("x"));
+        assert_eq!(kept("starter").get().as_deref(), Some("x"));
+        let mut again = pav_core::Sim::new("starter", 1).unwrap();
+        restore_into(&mut again);
+        assert_eq!(again.play().unwrap().keep(), sim.play().unwrap().keep(), "a best time to keep");
     }
 
     /// No room on the device: the hero goes from place to place as they are, not as they were last saved, and

@@ -1723,6 +1723,9 @@ impl Sim {
         h.data(&s.game);
         h.data(&s.play);
         h.data(&s.players);
+        // (Places that sleep as well: whoever went on left them as they are, and comes back to that.)
+        h.u64(s.world.current_room.map_or(0, |r| r as u64 + 1));
+        h.data(&s.world.dormant_entities.iter().collect::<Vec<_>>());
         h.0
     }
 

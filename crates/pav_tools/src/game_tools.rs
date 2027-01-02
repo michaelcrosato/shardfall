@@ -68,7 +68,8 @@ pub fn t_game(s: &mut Session, _: &Args) -> Result<Output> {
         "projectiles": g.shots.len(),
         "effects": g.effects.len(),
         "wave": g.arena.as_ref().map(|a| a.wave),
-        "message": g.message.as_ref().map(|m| m.0.clone()),
+        // (What is on the screen: the hero's own come first, one after another.)
+        "message": g.words.front().or(g.message.as_ref()).map(|m| pav_core::lines::display(m.0.clone())),
         "tick": s.sim.state.tick,
     })))
 }

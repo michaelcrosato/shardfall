@@ -226,6 +226,7 @@ fn check_args(a: &Args) -> Result<()> {
             "factor",
             "if_revision",
             "preview",
+            "detail",
             "scene",
             "seed",
             "ticks",
@@ -234,7 +235,7 @@ fn check_args(a: &Args) -> Result<()> {
         {
             bail!("unknown anim_edit argument '{name}'");
         }
-        if ["action", "name", "from", "if_revision"].contains(&name.as_str()) && !value.is_string() {
+        if ["action", "name", "from", "if_revision", "detail"].contains(&name.as_str()) && !value.is_string() {
             bail!("{name} must be text");
         }
     }
@@ -505,11 +506,46 @@ fn required_time(a: &Args) -> Result<f32> {
     get_f32(a, "time", 0.0)
 }
 
+/// What of a clip's report is asked for (`detail=`): in `brief` its length, the times of its keys and the channels they move,
+/// for a whole clip is ten thousand characters, and as many again as text.
+fn told(mut result: Value, detail: &str) -> Result<Value> {
+    let keep: &[&str] = match detail {
+        "brief" => &[],
+        "clip" => &["clip", "legend"],
+        "text" => &["text", "legend"],
+        "full" => return Ok(result),
+        other => bail!("detail: \"{other}\" is not brief, clip, text or full"),
+    };
+    let clip = result["clip"].take();
+    if let Some(r) = result.as_object_mut() {
+        r.retain(|k, _| !["text", "legend", "clip"].contains(&k.as_str()) || keep.contains(&k.as_str()));
+    }
+    if keep.contains(&"clip") || clip.is_null() {
+        result["clip"] = clip;
+        return Ok(result);
+    }
+    let keys = clip["keys"].as_array().cloned().unwrap_or_default();
+    let moved: std::collections::BTreeSet<&String> =
+        keys.iter().filter_map(|k| k.as_object()).flat_map(|k| k.keys()).filter(|k| *k != "t").collect();
+    let times: Vec<&Value> = keys.iter().map(|k| &k["t"]).collect();
+    result["clip"] = json!({
+        "clip": clip["clip"], "dur": clip["dur"], "loop": clip["loop"], "tags": clip["tags"], "desc": clip["desc"],
+        "keys": times.len(), "times": times, "channels": moved,
+    });
+    if detail == "brief" {
+        result["more"] =
+            json!("detail=clip: every key (what `replace` takes); detail=text; anim_preview action=pose time=T: one pose");
+    }
+    Ok(result)
+}
+
 /// `anim_edit`: create, copy, inspect, and edit animation clips. Writes are automatic; every
 /// response returns the new revision for a later guarded edit.
 pub fn t_anim_edit(s: &mut Session, a: &Args) -> Result<Output> {
     // Parse all options that could fail before the disk operation begins.
     let preview = get_bool(a, "preview", true)?;
+    let detail = get_str(a, "detail").unwrap_or("brief");
+    told(json!({ "clip": null }), detail)?;
     let mut result = edit_at(&root_dir(), a)?;
     if get_str(a, "action").unwrap_or("inspect") != "inspect" && preview {
         let mut args = Args::new();
@@ -528,7 +564,7 @@ pub fn t_anim_edit(s: &mut Session, a: &Args) -> Result<Output> {
             }
         }
     }
-    Ok(Output::Json(result))
+    Ok(Output::Json(told(result, detail)?))
 }
 
 #[cfg(test)]
@@ -537,6 +573,27 @@ mod tests {
 
     fn args(value: Value) -> Args {
         value.as_object().unwrap().clone()
+    }
+
+    /// A look at a clip costs a few hundred characters, and all of it is there for the asking.
+    #[test]
+    fn a_clip_is_told_in_brief_unless_asked_for() {
+        let of = |detail: &str| {
+            let mut s = Session::new("empty", 1).unwrap();
+            let a = json!({"action": "inspect", "name": "CMU/Wave_Hello", "detail": detail});
+            match t_anim_edit(&mut s, a.as_object().unwrap()) {
+                Ok(Output::Json(v)) => Ok(v),
+                Ok(_) => unreachable!(),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        let (brief, clip) = (of("brief").unwrap(), of("clip").unwrap());
+        assert!(brief.to_string().len() < 2600, "{}", brief.to_string().len());
+        let keys = clip["clip"]["keys"].as_array().unwrap();
+        assert_eq!(brief["clip"]["keys"], keys.len());
+        assert!(brief["clip"]["channels"].as_array().unwrap().contains(&json!("armR")) && brief["revision"] == clip["revision"]);
+        assert!(clip["text"].is_null() && of("full").unwrap()["text"].is_string());
+        assert!(of("all").unwrap_err().contains("brief, clip, text or full"));
     }
 
     #[test]

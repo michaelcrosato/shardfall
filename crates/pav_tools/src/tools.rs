@@ -729,6 +729,7 @@ pub static TOOLS: &[Tool] = &[
             arg("factor", "number", "duration multiplier (retime); below 1 is faster"),
             arg("if_revision", "string", "expected clip revision from inspect or the last edit"),
             arg("preview", "boolean", "show it in the live preview (default true)"),
+            arg("detail", "string", "brief (length, key times, channels) | clip | text | full"),
         ],
         run: crate::animation_tools::t_anim_edit,
     },

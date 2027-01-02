@@ -397,7 +397,7 @@ fn controls_page(ui: &mut egui::Ui, device: Device, style: PadStyle, game: bool,
 fn together_page(ui: &mut egui::Ui, w: f32, t: Together, style: PadStyle) {
     choice(ui, w, &t!("together.you"), t.keys, &[(false, t!("together.pad")), (true, t!("together.keys"))]);
     ui.add_space(8.0);
-    ui.label(RichText::new(t!("together.about", count = t.most.max(4) as i64)).size(17.0));
+    ui.label(RichText::new(t!("together.about", count = if t.most > 1 { t.most } else { 4 } as i64)).size(17.0));
     egui::Grid::new("together_grid").spacing([18.0, 10.0]).show(ui, |ui| {
         for (pad, what) in [(pav_ui::glyph::Pad::Cross, "together.join"), (pav_ui::glyph::Pad::Options, "together.leave")] {
             glyph_cell(ui, &[Glyph::Pad(pad)], 26.0, style);
