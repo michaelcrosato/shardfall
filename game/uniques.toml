@@ -214,3 +214,117 @@ level = 16
 mods = { crit_chance = [40, 60], crit_multi = [20, 30], attack_speed = [8, 12] }
 power = { kind = "execute", a = 22 }
 lore = "Everyone gets one."
+
+# What the first two dozen left open: a helmet, an amulet and a belt worth looking for, something for bare hands, and a reason
+# to go on below the twelfth level.
+
+[brannocs_medal]
+name = "Brannoc's Medal"
+base = "copper_amulet"
+level = 12
+mods = { all_attributes = [5, 8], life = [12, 18], block = [3, 5] }
+power = { kind = "stand_firm", a = 15 }
+lore = "He says he lost it. He left it where it was needed."
+
+[hood_of_nine_whispers]
+name = "Hood of Nine Whispers"
+base = "iron_helm"
+level = 13
+mods = { mana = [15, 25], cast_speed = [5, 8], mana_regen = [15, 25] }
+power = { kind = "storm_call", a = 1, b = 30 }
+lore = "Nine voices. One of them is yours."
+
+[dockside_promise]
+name = "Dockside Promise"
+base = "chain_gauntlets"
+level = 23
+mods = { attack_speed = [8, 12], melee_inc = [18, 28], life_leech = [0.5, 1] }
+power = { kind = "frenzy", a = 8 }
+lore = "Knuckles first. Questions, perhaps, later."
+
+[wrens_bandolier]
+name = "Mother Wren's Bandolier"
+base = "studded_belt"
+level = 24
+mods = { potion_inc = [30, 45], life = [30, 45], life_on_kill = [6, 10] }
+lore = "Six pockets, and she has filled them all, dear."
+
+[twice_told]
+name = "Twice-Told"
+base = "silver_ring"
+level = 25
+mods = { melee_inc = [15, 25], mana_on_hit = [2, 3], attack_speed = [4, 7] }
+power = { kind = "echo_strike", a = 30 }
+lore = "Said once, meant twice."
+
+[seven_step_boots]
+name = "Seven-Step Boots"
+base = "chain_boots"
+level = 27
+mods = { move_speed = [18, 24], cooldown_recovery = [8, 12], evasion = [3, 5] }
+power = { kind = "quickening", a = 0.3 }
+lore = "The eighth step is up to you."
+
+[brothers_keepers]
+name = "Brother's Keepers"
+base = "ripper"
+level = 30
+mods = { phys_inc = [80, 110], crit_chance = [25, 35], dodge_recovery = [15, 25] }
+power = { kind = "echo_strike", a = 45 }
+lore = "One for each hand, and one for whoever asks."
+
+[tide_and_ebb]
+name = "Tide and Ebb"
+base = "silver_ring"
+level = 34
+mods = { mana = [30, 45], life = [30, 45], mana_on_hit = [2, 4] }
+power = { kind = "mana_shield", a = 20 }
+lore = "What it takes from the one, it gives to the other."
+
+[laughing_skull]
+name = "The Laughing Skull"
+base = "great_helm"
+level = 36
+mods = { crit_chance = [25, 35], life_on_kill = [12, 18], fire_inc = [15, 25] }
+power = { kind = "corpse_burst", a = 30, b = 35 }
+lore = "It has heard the one about the hero."
+
+[widows_tether]
+name = "Widow's Tether"
+base = "heavy_belt"
+level = 39
+mods = { life = [60, 80], attack_speed = [6, 10], crit_multi = [15, 25] }
+power = { kind = "orbit_blades", a = 2, b = 35 }
+lore = "They still turn where he stood."
+
+[mirror_of_the_first_shard]
+name = "Mirror of the First Shard"
+base = "skull_focus"
+level = 41
+mods = { spell_inc = [40, 55], all_res = [12, 18], crit_chance = [25, 35] }
+power = { kind = "quickening", a = 0.5 }
+lore = "Look away before it does."
+
+[heart_of_the_hollow_king]
+name = "Heart of the Hollow King"
+base = "gold_amulet"
+level = 43
+mods = { damage_inc = [20, 30], life_on_kill = [14, 20], strength = [20, 30] }
+power = { kind = "execute", a = 12 }
+lore = "It never beat. It waited."
+
+[mantle_of_the_last_descent]
+name = "Mantle of the Last Descent"
+base = "plate_cuirass"
+level = 47
+mods = { life = [90, 120], all_res = [14, 20], evasion = [4, 7] }
+power = { kind = "dodge_reset", a = 35 }
+lore = "Whoever wore it went farther than the maps."
+
+[drowned_tower]
+name = "The Drowned Tower"
+base = "arcane_staff"
+level = 50
+mods = { spell_levels = [2, 2], added_spell = [14, 22], mana = [60, 90], cast_speed = [10, 15] }
+power = { kind = "storm_call", a = 3, b = 45 }
+lore = "Her teachers are still in it."
